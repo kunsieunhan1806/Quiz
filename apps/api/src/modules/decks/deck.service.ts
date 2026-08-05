@@ -1,7 +1,7 @@
 import type { ApiValidationField, CardInput, DeckDetail, DeckInput, HskLevel } from '@hanzi/shared'
 import { AppError } from '../../errors.js'
 import type { HskLevel as DatabaseHskLevel } from '../../generated/prisma/client.js'
-import { DeckRepository, type DeckRecord, type DeckWrite } from './deck.repository.js'
+import { DeckRepository, type DeckRecord, type DeckWrite, type OwnedMutation } from './deck.repository.js'
 
 type DeckPatch = Partial<DeckInput>
 
@@ -26,31 +26,25 @@ export class DeckService {
   }
 
   async updateDeck(id: string, ownerId: string, input: DeckPatch): Promise<DeckDetail> {
-    const current = await this.requireOwner(id, ownerId)
     const data = normalizeDeck(input, false)
-    const becomingPublic = data.visibility === 'PUBLIC' || (current.visibility === 'PUBLIC' && data.visibility === undefined)
-    if (becomingPublic && current.cards.length < 2) throw publishRequiresCards()
-    return present(await this.repository.updateOwned(id, ownerId, data), ownerId)
+    return presentOwned(await this.repository.updateOwned(id, ownerId, data), ownerId)
   }
 
   async deleteDeck(id: string, ownerId: string): Promise<void> {
-    await this.requireOwner(id, ownerId)
-    try { await this.repository.deleteOwned(id, ownerId) } catch { throw notFound() }
+    const result = await this.repository.deleteOwned(id, ownerId)
+    if (result === 'missing') throw notFound()
+    if (result === 'forbidden') throw forbidden()
   }
 
   async replaceCards(id: string, ownerId: string, cards: CardInput[]): Promise<DeckDetail> {
-    await this.requireOwner(id, ownerId)
     const normalized = cards.map(normalizeCard)
-    try { return present(await this.repository.replaceCardsOwned(id, ownerId, normalized), ownerId) } catch (error) {
-      if (error instanceof Error && error.message === 'OWNERSHIP_LOST') throw notFound()
-      throw error
-    }
+    return presentOwned(await this.repository.replaceCardsOwned(id, ownerId, normalized), ownerId)
   }
 
   async copyDeck(id: string, ownerId: string): Promise<DeckDetail> {
-    const source = await this.repository.findVisibleById(id, ownerId)
-    if (!source) throw notFound()
-    return present(await this.repository.copy(source, ownerId), ownerId)
+    const copy = await this.repository.copyPublic(id, ownerId)
+    if (!copy) throw notFound()
+    return present(copy, ownerId)
   }
 
   async searchPublicDecks(input: { q?: string; tag?: string; hskLevel?: HskLevel; page?: number; pageSize?: number }): Promise<{ items: DeckDetail[]; page: number; pageSize: number; total: number }> {
@@ -62,14 +56,6 @@ export class DeckService {
     return { items: records.map((deck) => present(deck)), page, pageSize, total }
   }
 
-  private async requireOwner(id: string, ownerId: string): Promise<DeckRecord> {
-    const deck = await this.repository.findById(id)
-    if (!deck) throw notFound()
-    if (deck.ownerId !== ownerId) throw new AppError(403, 'DECK_FORBIDDEN', 'You do not have permission to modify this deck')
-    const owned = await this.repository.findOwnedById(id, ownerId)
-    if (!owned) throw notFound()
-    return owned
-  }
 }
 
 function normalizeDeck(input: DeckInput | DeckPatch, creating: boolean) {
@@ -108,6 +94,7 @@ function optionalText(value: string | undefined, maxLength: number, field: strin
 
 function validation(field: string): never { throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed', [{ field: field as ApiValidationField }]) }
 function notFound(): AppError { return new AppError(404, 'DECK_NOT_FOUND', 'Deck not found') }
+function forbidden(): AppError { return new AppError(403, 'DECK_FORBIDDEN', 'You do not have permission to modify this deck') }
 function publishRequiresCards(): AppError { return new AppError(400, 'PUBLISH_REQUIRES_CARDS', 'A public deck requires at least two cards') }
 function positiveInteger(value: number | undefined, fallback: number): number { return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback }
 
@@ -123,6 +110,13 @@ function present(deck: DeckRecord, viewerId?: string): DeckDetail {
       ...(card.exampleVi === null ? {} : { exampleVi: card.exampleVi }),
     })),
     canEdit: deck.ownerId === viewerId,
-    canCopy: true,
+    canCopy: deck.visibility === 'PUBLIC',
   }
+}
+
+function presentOwned(result: OwnedMutation, ownerId: string): DeckDetail {
+  if (result === 'missing') throw notFound()
+  if (result === 'forbidden') throw forbidden()
+  if (result === 'public_minimum') throw publishRequiresCards()
+  return present(result, ownerId)
 }

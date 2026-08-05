@@ -16,20 +16,20 @@ export const DeckVisibility = Type.Union([Type.Literal('PRIVATE'), Type.Literal(
 export const HskLevel = Type.Union(['HSK1', 'HSK2', 'HSK3', 'HSK4', 'HSK5', 'HSK6'].map((level) => Type.Literal(level)))
 
 export const DeckInput = Type.Object({
-  title: Type.String({ minLength: 1, maxLength: deckConstraints.titleMaxLength }),
-  description: Type.Optional(Type.String({ maxLength: deckConstraints.descriptionMaxLength })),
+  title: Type.String({ minLength: 1, maxLength: deckConstraints.titleMaxLength + 128 }),
+  description: Type.Optional(Type.String({ maxLength: deckConstraints.descriptionMaxLength + 256 })),
   visibility: Type.Optional(DeckVisibility),
   hskLevel: Type.Optional(Type.Union([HskLevel, Type.Null()])),
-  tags: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: deckConstraints.tagMaxLength }), { maxItems: deckConstraints.tagMaxCount })),
+  tags: Type.Optional(Type.Array(Type.String({ minLength: 1, maxLength: deckConstraints.tagMaxLength + 90 }), { maxItems: 100 })),
 }, { additionalProperties: false })
 
 export const CardInput = Type.Object({
-  hanzi: Type.String({ minLength: 1, maxLength: deckConstraints.hanziMaxLength }),
-  pinyin: Type.String({ minLength: 1, maxLength: deckConstraints.pinyinMaxLength }),
-  meaningVi: Type.String({ minLength: 1, maxLength: deckConstraints.meaningMaxLength }),
-  exampleZh: Type.Optional(Type.String({ maxLength: deckConstraints.exampleMaxLength })),
-  examplePinyin: Type.Optional(Type.String({ maxLength: deckConstraints.exampleMaxLength })),
-  exampleVi: Type.Optional(Type.String({ maxLength: deckConstraints.exampleMaxLength })),
+  hanzi: Type.String({ minLength: 1, maxLength: deckConstraints.hanziMaxLength + 64 }),
+  pinyin: Type.String({ minLength: 1, maxLength: deckConstraints.pinyinMaxLength + 128 }),
+  meaningVi: Type.String({ minLength: 1, maxLength: deckConstraints.meaningMaxLength + 256 }),
+  exampleZh: Type.Optional(Type.String({ maxLength: deckConstraints.exampleMaxLength + 256 })),
+  examplePinyin: Type.Optional(Type.String({ maxLength: deckConstraints.exampleMaxLength + 256 })),
+  exampleVi: Type.Optional(Type.String({ maxLength: deckConstraints.exampleMaxLength + 256 })),
 }, { additionalProperties: false })
 
 export const ReplaceCardsInput = Type.Object({

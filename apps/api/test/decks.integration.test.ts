@@ -21,7 +21,7 @@ describe('deck and card API', () => {
     const instance = await app(); const accessToken = await token(instance)
     const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title: '  My deck  ', description: '  Notes  ', tags: [' HSK 1 ', 'hsk 1', 'Travel'] } })
     expect(created.statusCode).toBe(201)
-    expect(created.json()).toMatchObject({ title: 'My deck', description: 'Notes', visibility: 'PRIVATE', tags: ['hsk 1', 'travel'], canEdit: true, canCopy: true })
+    expect(created.json()).toMatchObject({ title: 'My deck', description: 'Notes', visibility: 'PRIVATE', tags: ['hsk 1', 'travel'], canEdit: true, canCopy: false })
     const id = created.json().id as string
     const updated = await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(accessToken), payload: { visibility: 'PUBLIC', title: ' Published ' } })
     expect(updated.statusCode).toBe(400)
@@ -77,5 +77,39 @@ describe('deck and card API', () => {
     expect(response.statusCode).toBe(200)
     expect(response.json()).toMatchObject({ page: 1, pageSize: 50, total: 1 })
     expect(response.json().items).toEqual([expect.objectContaining({ title: 'Dragon travel', visibility: 'PUBLIC', canEdit: false, canCopy: true })])
+  })
+
+  it('rejects invalid explore filters instead of silently broadening results', async () => {
+    const instance = await app()
+    for (const query of ['hskLevel=HSK9', 'page=0', 'pageSize=0', 'page=hello', 'page=999999999999999999999999', 'tag=   ']) {
+      const response = await instance.inject({ method: 'GET', url: `/api/v1/explore/decks?${query}` })
+      expect(response.statusCode).toBe(400)
+      expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED', requestId: expect.any(String) })
+    }
+  })
+
+  it('normalizes before semantic tag limits and keeps a copied title within 120 characters', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const title = 'x'.repeat(120)
+    const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title, tags: Array.from({ length: 11 }, () => ' HSK ') } })
+    expect(created.statusCode).toBe(201)
+    expect(created.json().tags).toEqual(['hsk'])
+    const id = created.json().id as string
+    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: [{ hanzi: '甲', pinyin: 'jiǎ', meaningVi: 'một' }, { hanzi: '乙', pinyin: 'yǐ', meaningVi: 'hai' }] } })
+    await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(accessToken), payload: { visibility: 'PUBLIC' } })
+    const copy = await instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(accessToken) })
+    expect(copy.statusCode).toBe(201)
+    expect(copy.json().title).toHaveLength(120)
+    expect(copy.json().title).toMatch(/\u2014 B\u1ea3n sao$/)
+  })
+
+  it('accepts exactly 500 cards and rejects 501 without replacing the prior complete set', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const deck = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title: 'Capacity' } }); const id = deck.json().id as string
+    const cards = Array.from({ length: 500 }, (_, index) => ({ hanzi: `字${index}`, pinyin: 'pīn', meaningVi: 'nghĩa' }))
+    expect((await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards } })).statusCode).toBe(200)
+    const rejected = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: [...cards, { hanzi: 'extra', pinyin: 'pīn', meaningVi: 'nghĩa' }] } })
+    expect(rejected.statusCode).toBe(400)
+    expect(await prisma.card.count({ where: { deckId: id } })).toBe(500)
   })
 })

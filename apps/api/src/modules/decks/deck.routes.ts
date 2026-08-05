@@ -29,9 +29,18 @@ async function optionalViewerId(request: FastifyRequest): Promise<string | undef
 
 function parseSearch(query: unknown): { q?: string; tag?: string; hskLevel?: 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6'; page?: number; pageSize?: number } {
   const values = query as Record<string, unknown>
-  const hsk = typeof values.hskLevel === 'string' && ['HSK1', 'HSK2', 'HSK3', 'HSK4', 'HSK5', 'HSK6'].includes(values.hskLevel) ? values.hskLevel as 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6' : undefined
-  return { q: stringValue(values.q), tag: stringValue(values.tag), hskLevel: hsk, page: numberValue(values.page), pageSize: numberValue(values.pageSize) }
+  const hsk = values.hskLevel === undefined ? undefined : typeof values.hskLevel === 'string' && ['HSK1', 'HSK2', 'HSK3', 'HSK4', 'HSK5', 'HSK6'].includes(values.hskLevel) ? values.hskLevel as 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6' : invalidQuery()
+  const tag = stringValue(values.tag)
+  if (values.tag !== undefined && (!tag || !tag.trim())) invalidQuery()
+  return { q: stringValue(values.q), tag, hskLevel: hsk, page: positiveQuery(values.page), pageSize: positiveQuery(values.pageSize) }
 }
 
 function stringValue(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined }
-function numberValue(value: unknown): number | undefined { return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : undefined }
+function positiveQuery(value: unknown): number | undefined {
+  if (value === undefined) return undefined
+  if (typeof value !== 'string' || !/^[1-9]\d*$/.test(value)) invalidQuery()
+  const number = Number(value)
+  if (!Number.isSafeInteger(number)) invalidQuery()
+  return number
+}
+function invalidQuery(): never { throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed') }

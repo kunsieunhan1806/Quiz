@@ -8,6 +8,8 @@ const deckInclude = {
 export type DeckRecord = Prisma.DeckGetPayload<{ include: typeof deckInclude }>
 export type DeckWrite = Pick<Prisma.DeckUncheckedCreateInput, 'title' | 'description' | 'visibility' | 'hskLevel' | 'tags'>
 export type CardWrite = Omit<Prisma.CardUncheckedCreateInput, 'deckId' | 'position'>
+type LockedDeck = { id: string; ownerId: string; visibility: 'PRIVATE' | 'PUBLIC' }
+export type OwnedMutation = DeckRecord | 'missing' | 'forbidden' | 'public_minimum'
 
 export class DeckRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -19,14 +21,6 @@ export class DeckRepository {
     })
   }
 
-  findById(id: string): Promise<{ id: string; ownerId: string } | null> {
-    return this.client.deck.findUnique({ where: { id }, select: { id: true, ownerId: true } })
-  }
-
-  findOwnedById(id: string, ownerId: string): Promise<DeckRecord | null> {
-    return this.client.deck.findFirst({ where: { id, ownerId }, include: deckInclude })
-  }
-
   listOwned(ownerId: string): Promise<DeckRecord[]> {
     return this.client.deck.findMany({ where: { ownerId }, include: deckInclude, orderBy: [{ updatedAt: 'desc' }, { id: 'asc' }] })
   }
@@ -35,32 +29,53 @@ export class DeckRepository {
     return this.client.deck.create({ data: { ...data, ownerId }, include: deckInclude })
   }
 
-  updateOwned(id: string, ownerId: string, data: Prisma.DeckUpdateInput): Promise<DeckRecord> {
-    return this.client.deck.update({ where: { id, ownerId }, data, include: deckInclude })
-  }
-
-  deleteOwned(id: string, ownerId: string): Promise<void> {
-    return this.client.deck.delete({ where: { id, ownerId } }).then(() => undefined)
-  }
-
-  async replaceCardsOwned(id: string, ownerId: string, cards: CardWrite[]): Promise<DeckRecord> {
+  async updateOwned(id: string, ownerId: string, data: Prisma.DeckUpdateInput): Promise<OwnedMutation> {
     return this.client.$transaction(async (transaction) => {
-      const deck = await transaction.deck.findFirst({ where: { id, ownerId }, select: { id: true } })
-      if (!deck) throw new Error('OWNERSHIP_LOST')
+      const deck = await lockDeck(transaction, id)
+      if (!deck) return 'missing'
+      if (deck.ownerId !== ownerId) return 'forbidden'
+      const cardCount = await transaction.card.count({ where: { deckId: id } })
+      const visibility = data.visibility === 'PUBLIC' ? 'PUBLIC' : data.visibility === 'PRIVATE' ? 'PRIVATE' : deck.visibility
+      if (visibility === 'PUBLIC' && cardCount < 2) return 'public_minimum'
+      return transaction.deck.update({ where: { id }, data, include: deckInclude })
+    })
+  }
+
+  async deleteOwned(id: string, ownerId: string): Promise<'deleted' | 'missing' | 'forbidden'> {
+    return this.client.$transaction(async (transaction) => {
+      const deck = await lockDeck(transaction, id)
+      if (!deck) return 'missing'
+      if (deck.ownerId !== ownerId) return 'forbidden'
+      await transaction.deck.delete({ where: { id } })
+      return 'deleted'
+    })
+  }
+
+  async replaceCardsOwned(id: string, ownerId: string, cards: CardWrite[]): Promise<OwnedMutation> {
+    return this.client.$transaction(async (transaction) => {
+      const deck = await lockDeck(transaction, id)
+      if (!deck) return 'missing'
+      if (deck.ownerId !== ownerId) return 'forbidden'
+      if (deck.visibility === 'PUBLIC' && cards.length < 2) return 'public_minimum'
       await transaction.card.deleteMany({ where: { deckId: id } })
       if (cards.length) await transaction.card.createMany({ data: cards.map((card, index) => ({ ...card, deckId: id, position: index + 1 })) })
       return transaction.deck.findUniqueOrThrow({ where: { id }, include: deckInclude })
     })
   }
 
-  async copy(source: DeckRecord, ownerId: string): Promise<DeckRecord> {
+  async copyPublic(sourceId: string, ownerId: string): Promise<DeckRecord | null> {
     return this.client.$transaction(async (transaction) => {
+      const source = await lockDeck(transaction, sourceId, 'PUBLIC')
+      if (!source) return null
+      const sourceRecord = await transaction.deck.findUniqueOrThrow({ where: { id: source.id }, include: deckInclude })
+      const suffix = ' \u2014 B\u1ea3n sao'
+      const title = `${sourceRecord.title.slice(0, 120 - suffix.length)}${suffix}`
       const copy = await transaction.deck.create({
-        data: { ownerId, title: `${source.title} \u2014 B\u1ea3n sao`, description: source.description, hskLevel: source.hskLevel, tags: source.tags, sourceDeckId: source.id },
+        data: { ownerId, title, description: sourceRecord.description, hskLevel: sourceRecord.hskLevel, tags: sourceRecord.tags, sourceDeckId: sourceRecord.id },
         include: deckInclude,
       })
-      if (source.cards.length) await transaction.card.createMany({
-        data: source.cards.map(({ id: _id, deckId: _deckId, position: _position, createdAt: _createdAt, updatedAt: _updatedAt, ...card }, index) => ({ ...card, deckId: copy.id, position: index + 1 })),
+      if (sourceRecord.cards.length) await transaction.card.createMany({
+        data: sourceRecord.cards.map(({ id: _id, deckId: _deckId, position: _position, createdAt: _createdAt, updatedAt: _updatedAt, ...card }, index) => ({ ...card, deckId: copy.id, position: index + 1 })),
       })
       return transaction.deck.findUniqueOrThrow({ where: { id: copy.id }, include: deckInclude })
     })
@@ -79,4 +94,9 @@ export class DeckRepository {
     ])
     return { records, total }
   }
+}
+
+async function lockDeck(transaction: Prisma.TransactionClient, id: string, visibility?: 'PUBLIC'): Promise<LockedDeck | null> {
+  const rows = await transaction.$queryRaw<LockedDeck[]>(Prisma.sql`SELECT id, "ownerId", visibility FROM "Deck" WHERE id = ${id}${visibility ? Prisma.sql` AND visibility = ${visibility}::"DeckVisibility"` : Prisma.empty} FOR UPDATE`)
+  return rows[0] ?? null
 }
