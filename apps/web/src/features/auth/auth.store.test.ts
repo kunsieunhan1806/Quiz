@@ -1,0 +1,116 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { authorizedFetch } from './auth.api'
+import { useAuthStore } from './auth.store'
+
+const user = {
+  id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a7d',
+  email: 'mai@example.com',
+  displayName: 'Mai',
+  timezone: 'Asia/Ho_Chi_Minh',
+}
+
+function jsonResponse(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'content-type': 'application/json' },
+  })
+}
+
+describe('auth store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    localStorage.clear()
+    sessionStorage.clear()
+    vi.stubGlobal('fetch', vi.fn())
+  })
+
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('keeps a successful login access token in memory instead of browser storage', async () => {
+    const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ accessToken: 'memory-only', user }))
+    const store = useAuthStore()
+
+    await store.login({ email: user.email, password: 'correct-password' })
+
+    expect(store.accessToken).toBe('memory-only')
+    expect(store.user).toEqual(user)
+    expect(store.isAuthenticated).toBe(true)
+    expect(localStorage.getItem('accessToken')).toBeNull()
+    expect(sessionStorage.getItem('accessToken')).toBeNull()
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({ credentials: 'include' }))
+  })
+
+  it('bootstraps an authenticated session by refreshing its credentialed cookie once', async () => {
+    const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ accessToken: 'refreshed-token', user }))
+    const store = useAuthStore()
+
+    await store.bootstrap()
+
+    expect(store.accessToken).toBe('refreshed-token')
+    expect(store.user).toEqual(user)
+    expect(store.isBootstrapped).toBe(true)
+    expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/refresh', expect.objectContaining({
+      method: 'POST', credentials: 'include',
+    }))
+  })
+
+  it('retries one unauthorized request after a single successful refresh', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'renewed-token', user }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }))
+    const store = useAuthStore()
+    store.accessToken = 'expired-token'
+
+    const response = await authorizedFetch('/api/v1/protected', { method: 'GET' }, store)
+
+    expect(response.status).toBe(200)
+    expect(fetch).toHaveBeenNthCalledWith(1, '/api/v1/protected', expect.objectContaining({ credentials: 'include' }))
+    expect((vi.mocked(fetch).mock.calls[0]?.[1]?.headers as Headers).get('Authorization')).toBe('Bearer expired-token')
+    expect(fetch).toHaveBeenNthCalledWith(2, '/api/v1/auth/refresh', expect.objectContaining({ credentials: 'include' }))
+    expect((vi.mocked(fetch).mock.calls[2]?.[1]?.headers as Headers).get('Authorization')).toBe('Bearer renewed-token')
+  })
+
+  it('does not repeat refresh after the retry is also unauthorized', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'renewed-token', user }))
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    const store = useAuthStore()
+    store.accessToken = 'expired-token'
+
+    const response = await authorizedFetch('/api/v1/protected', {}, store)
+
+    expect(response.status).toBe(401)
+    expect(fetch).toHaveBeenCalledTimes(3)
+  })
+
+  it('shares one refresh request between concurrent callers', async () => {
+    let resolveRefresh: ((response: Response) => void) | undefined
+    vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))
+    const store = useAuthStore()
+
+    const first = store.refresh()
+    const second = store.refresh()
+    resolveRefresh?.(jsonResponse({ accessToken: 'shared-token', user }))
+
+    await expect(Promise.all([first, second])).resolves.toEqual([true, true])
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('logs out with credentials and clears its in-memory session', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = useAuthStore()
+    store.accessToken = 'token-to-clear'
+    store.user = user
+
+    await store.logout()
+
+    expect(store.accessToken).toBeNull()
+    expect(store.user).toBeNull()
+    expect(fetch).toHaveBeenCalledWith('/api/v1/auth/logout', expect.objectContaining({
+      method: 'POST', credentials: 'include',
+    }))
+  })
+})

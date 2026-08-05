@@ -2,6 +2,8 @@ import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import App from '../App.vue'
 import { router } from './router'
+import { pinia } from './pinia'
+import { useAuthStore } from '../features/auth/auth.store'
 
 describe('application routes', () => {
   beforeEach(() => {
@@ -10,6 +12,7 @@ describe('application routes', () => {
 
   afterEach(() => {
     vi.restoreAllMocks()
+    vi.unstubAllGlobals()
   })
 
   it('resolves every required named route to its path', () => {
@@ -63,5 +66,28 @@ describe('application routes', () => {
     await link?.trigger('click')
     await flushPromises()
     expect(router.currentRoute.value).toMatchObject({ name: 'landing', hash: '#lo-trinh' })
+  })
+
+  it('redirects an unauthenticated guest to login with its intended app path', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
+    const auth = useAuthStore(pinia)
+    auth.$reset()
+
+    await router.push('/app')
+
+    expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/app')
+  })
+
+  it('keeps authenticated users out of guest-only login routes', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(JSON.stringify({
+      accessToken: 'restored-token',
+      user: { id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a7d', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' },
+    }), { status: 200, headers: { 'content-type': 'application/json' } })))
+    const auth = useAuthStore(pinia)
+    auth.$reset()
+
+    await router.push('/login')
+
+    expect(router.currentRoute.value.path).toBe('/app')
   })
 })

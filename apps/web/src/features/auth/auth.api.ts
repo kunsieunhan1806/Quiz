@@ -1,0 +1,59 @@
+import type { ApiErrorEnvelope } from '@hanzi/shared'
+import { AuthApiError, type AuthResponse, type LoginInput, type RegisterInput } from './auth.types'
+
+type RefreshingSession = {
+  accessToken: string | null
+  refresh: () => Promise<boolean>
+}
+
+const authEndpoint = '/api/v1/auth'
+
+async function readError(response: Response): Promise<AuthApiError> {
+  const fallback = new AuthApiError(response.status, 'REQUEST_FAILED', 'Request failed')
+  try {
+    const body = await response.json() as ApiErrorEnvelope
+    return new AuthApiError(response.status, body.error.code, body.error.message)
+  } catch {
+    return fallback
+  }
+}
+
+async function authRequest<T>(path: string, body?: object): Promise<T> {
+  let response: Response
+  try {
+    response = await fetch(`${authEndpoint}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: body ? { 'content-type': 'application/json' } : undefined,
+      body: body ? JSON.stringify(body) : undefined,
+    })
+  } catch {
+    throw new AuthApiError(0, 'NETWORK_ERROR', 'Network request failed')
+  }
+  if (!response.ok) throw await readError(response)
+  if (response.status === 204) return undefined as T
+  return response.json() as Promise<T>
+}
+
+export const authApi = {
+  login(input: LoginInput): Promise<AuthResponse> { return authRequest<AuthResponse>('/login', input) },
+  register(input: RegisterInput): Promise<AuthResponse> { return authRequest<AuthResponse>('/register', input) },
+  refresh(): Promise<AuthResponse> { return authRequest<AuthResponse>('/refresh') },
+  async logout(): Promise<void> { await authRequest<void>('/logout') },
+}
+
+export async function authorizedFetch(
+  input: RequestInfo | URL,
+  init: RequestInit = {},
+  session: RefreshingSession,
+): Promise<Response> {
+  const send = async (): Promise<Response> => {
+    const headers = new Headers(init.headers)
+    if (session.accessToken) headers.set('Authorization', `Bearer ${session.accessToken}`)
+    return fetch(input, { ...init, headers, credentials: 'include' })
+  }
+
+  const firstResponse = await send()
+  if (firstResponse.status !== 401) return firstResponse
+  return await session.refresh() ? send() : firstResponse
+}
