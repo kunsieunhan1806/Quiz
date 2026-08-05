@@ -9,8 +9,8 @@
     "pretest:integration": "npm --prefix ../.. run prisma:generate",
     "pretypecheck": "npm --prefix ../.. run prisma:generate",
     "build": "tsc -p tsconfig.json",
-    "test": "vitest run",
-    "test:integration": "vitest run",
+    "test": "vitest run --config vitest.config.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {

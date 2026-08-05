@@ -1,5 +1,4 @@
 import Fastify, { type FastifyInstance } from 'fastify'
-import { prisma } from './db/prisma.js'
 
 type DatabaseHealthCheck = {
   $queryRaw(query: TemplateStringsArray): Promise<unknown>
@@ -16,8 +15,8 @@ export async function buildApp(
     reply.header('x-request-id', request.id)
     return payload
   })
-  const database = options.database ?? prisma
   app.get('/api/health', async () => {
+    const database = options.database ?? (await import('./db/prisma.js')).prisma
     await database.$queryRaw`SELECT 1`
     return { status: 'ok' as const, database: 'ok' as const }
   })
