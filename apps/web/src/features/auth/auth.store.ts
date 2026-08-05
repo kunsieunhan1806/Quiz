@@ -12,7 +12,8 @@ export const useAuthStore = defineStore('auth', () => {
   const refreshAllowed = ref(true)
   let refreshPromise: Promise<boolean> | null = null
   let refreshController: AbortController | null = null
-  let logoutPromise: Promise<void> | null = null
+  let mutationTail: Promise<void> | null = null
+  const mutationTimeoutMs = 10_000
 
   function applySession(session: AuthResponse): void {
     user.value = session.user
@@ -34,22 +35,23 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function login(input: LoginInput): Promise<void> {
-    if (logoutPromise) await waitForPendingLogout()
-    establishSession(await authApi.login(input))
+    const epoch = refreshEpoch.value
+    const session = await enqueueMutation((signal) => authApi.login(input, signal))
+    if (epoch === refreshEpoch.value) establishSession(session)
   }
 
   async function register(input: RegisterInput): Promise<void> {
-    if (logoutPromise) await waitForPendingLogout()
-    establishSession(await authApi.register(input))
+    const epoch = refreshEpoch.value
+    const session = await enqueueMutation((signal) => authApi.register(input, signal))
+    if (epoch === refreshEpoch.value) establishSession(session)
   }
 
   async function refresh(): Promise<boolean> {
-    if (logoutPromise) await waitForPendingLogout()
     if (!refreshAllowed.value) return false
     if (!refreshPromise) {
       const versionAtStart = refreshEpoch.value
       const controller = new AbortController()
-      const pendingRefresh = authApi.refresh(controller.signal)
+      const pendingRefresh = enqueueMutation((signal) => authApi.refresh(signal))
         .then((session) => {
           if (versionAtStart !== refreshEpoch.value || !refreshAllowed.value) return false
           applySession(session)
@@ -85,11 +87,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshController?.abort()
     refreshController = null
     refreshPromise = null
-    const pendingLogout = authApi.logout().catch(() => undefined)
-    logoutPromise = pendingLogout
-    void pendingLogout.finally(() => {
-      if (logoutPromise === pendingLogout) logoutPromise = null
-    })
+    void enqueueMutation((signal) => authApi.logout(signal)).catch(() => undefined)
     return Promise.resolve()
   }
 
@@ -107,8 +105,23 @@ export const useAuthStore = defineStore('auth', () => {
     return refreshAllowed.value && refreshEpoch.value === epoch
   }
 
-  async function waitForPendingLogout(): Promise<void> {
-    while (logoutPromise) await logoutPromise
+  function enqueueMutation<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const run = (): Promise<T> => runWithTimeout(operation)
+    const result = mutationTail ? mutationTail.then(run) : run()
+    const settled = result.then(() => undefined, () => undefined)
+    mutationTail = settled
+    void settled.finally(() => {
+      if (mutationTail === settled) mutationTail = null
+    })
+    return result
+  }
+
+  function runWithTimeout<T>(operation: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const controller = new AbortController()
+    return new Promise<T>((resolve, reject) => {
+      const timeout = setTimeout(() => { controller.abort(); reject(new Error('Authentication mutation timed out')) }, mutationTimeoutMs)
+      operation(controller.signal).then(resolve, reject).finally(() => clearTimeout(timeout))
+    })
   }
 
   return { user, accessToken, isAuthenticated, isBootstrapped, refreshEpoch, canRefresh, login, register, refresh, bootstrap, logout, $reset }

@@ -39,10 +39,10 @@ async function authRequest<T>(path: string, body?: object, signal?: AbortSignal)
 }
 
 export const authApi = {
-  login(input: LoginInput): Promise<AuthResponse> { return authRequest<AuthResponse>('/login', input) },
-  register(input: RegisterInput): Promise<AuthResponse> { return authRequest<AuthResponse>('/register', input) },
+  login(input: LoginInput, signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/login', input, signal) },
+  register(input: RegisterInput, signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/register', input, signal) },
   refresh(signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/refresh', undefined, signal) },
-  async logout(): Promise<void> { await authRequest<void>('/logout') },
+  async logout(signal?: AbortSignal): Promise<void> { await authRequest<void>('/logout', undefined, signal) },
 }
 
 export async function authorizedFetch(

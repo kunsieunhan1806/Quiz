@@ -201,4 +201,57 @@ describe('auth store', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(store.accessToken).toBe('registered-token')
   })
+
+  it('serializes two logouts before a later login mutation', async () => {
+    let resolveFirst: ((response: Response) => void) | undefined
+    let resolveSecond: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveSecond = resolve }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'new-token', user }))
+    const store = useAuthStore()
+
+    store.logout()
+    store.logout()
+    const login = store.login({ email: user.email, password: 'correct-password' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    resolveFirst?.(new Response(null, { status: 204 }))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    resolveSecond?.(new Response(null, { status: 204 }))
+    await login
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(store.isAuthenticated).toBe(true)
+  })
+
+  it('does not apply a login that resolves after a later queued logout', async () => {
+    let resolveLogin: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLogin = resolve }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = useAuthStore()
+
+    const login = store.login({ email: user.email, password: 'correct-password' })
+    store.logout()
+    resolveLogin?.(jsonResponse({ accessToken: 'stale-token', user }))
+    await login
+    expect(store.isAuthenticated).toBe(false)
+    await Promise.resolve()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('advances the queue after an aborted hanging logout', async () => {
+    vi.useFakeTimers()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'after-timeout', user }))
+    const store = useAuthStore()
+
+    store.logout()
+    const login = store.login({ email: user.email, password: 'correct-password' })
+    await vi.advanceTimersByTimeAsync(10_000)
+    await login
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(store.accessToken).toBe('after-timeout')
+    vi.useRealTimers()
+  })
 })
