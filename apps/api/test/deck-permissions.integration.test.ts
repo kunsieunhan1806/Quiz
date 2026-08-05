@@ -169,6 +169,28 @@ describe('deck privacy and copy API', () => {
       expect(response.json().error.code).toBe('DECK_NOT_FOUND')
     })
   })
+
+  it('serializes two overlapping replacements behind an observed deck lock', async () => {
+    const instance = await app(); const ownerToken = await token(instance, owner)
+    const id = await publicSource(instance, ownerToken, 'Staged replacement lock')
+    const a = [{ hanzi: 'A1', pinyin: 'a1', meaningVi: 'one' }, { hanzi: 'A2', pinyin: 'a2', meaningVi: 'two' }]
+    const b = [{ hanzi: 'B1', pinyin: 'b1', meaningVi: 'one' }, { hanzi: 'B2', pinyin: 'b2', meaningVi: 'two' }]
+    await withDeckBlocker(id, async (blocker) => {
+      let settledA = false; let settledB = false
+      const first = instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: a } }).finally(() => { settledA = true })
+      await waitForLockWait(blocker)
+      const second = instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: b } }).finally(() => { settledB = true })
+      await new Promise<void>((resolve) => queueMicrotask(resolve))
+      expect(settledA).toBe(false); expect(settledB).toBe(false)
+      await blocker.query('COMMIT')
+      expect((await first).statusCode).toBe(200); expect((await second).statusCode).toBe(200)
+      const rows = await prisma.card.findMany({ where: { deckId: id }, orderBy: { position: 'asc' } })
+      const actual = rows.map((card) => ({ hanzi: card.hanzi, pinyin: card.pinyin, meaningVi: card.meaningVi, position: card.position }))
+      const expected = [a, b].map((cards) => cards.map((card, index) => ({ ...card, position: index + 1 })))
+      expect(expected).toContainEqual(actual)
+    })
+  })
+
 })
 
 async function publicSource(instance: Awaited<ReturnType<typeof buildApp>>, token: string, title: string): Promise<string> {
@@ -184,7 +206,7 @@ async function withDeckBlocker(id: string, body: (client: Client) => Promise<voi
   try { await client.query('SELECT id FROM "Deck" WHERE id = $1 FOR UPDATE', [id]); await body(client) } finally { try { await client.query('ROLLBACK') } catch {} await client.end() }
 }
 
-async function waitForLockWait(blocker: Client): Promise<void> {
+async function waitForLockWait(blocker: Client, minimum = 1): Promise<void> {
   const pid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid
   const observer = new Client({ connectionString: process.env.TEST_DATABASE_URL })
   await observer.connect()
@@ -192,9 +214,9 @@ async function waitForLockWait(blocker: Client): Promise<void> {
     const deadline = Date.now() + 5_000
     while (Date.now() < deadline) {
       const result = await observer.query<{ pid: number }>('SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event_type = \'Lock\'', [pid])
-      if (result.rowCount) return
+      if ((result.rowCount ?? 0) >= minimum) return
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
-    throw new Error(`No API backend reached a Lock wait blocked by ${pid}`)
+    throw new Error(`Expected ${minimum} API backend lock waiters blocked by ${pid}`)
   } finally { await observer.end() }
 }
