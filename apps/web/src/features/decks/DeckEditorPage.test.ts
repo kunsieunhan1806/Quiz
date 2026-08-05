@@ -1,4 +1,4 @@
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createMemoryHistory, createRouter } from 'vue-router'
@@ -12,8 +12,10 @@ const detail = {
 }
 
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
+function deferred<T>() { let resolve!: (value: T) => void; return { promise: new Promise<T>((done) => { resolve = done }), resolve } }
 
 let testPinia: Pinia
+let mountedPages: VueWrapper[]
 async function mountPage(path = '/decks/new') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/decks/new', name: 'deck-new', component: DeckEditorPage },
@@ -23,12 +25,15 @@ async function mountPage(path = '/decks/new') {
   ] })
   await router.push(path)
   await router.isReady()
-  return { router, wrapper: mount(DeckEditorPage, { global: { plugins: [testPinia, router] } }) }
+  const wrapper = mount(DeckEditorPage, { global: { plugins: [testPinia, router] } })
+  mountedPages.push(wrapper)
+  return { router, wrapper }
 }
 
 describe('deck editor', () => {
   beforeEach(() => {
     testPinia = createPinia()
+    mountedPages = []
     setActivePinia(testPinia)
     localStorage.clear()
     const auth = useAuthStore()
@@ -36,7 +41,7 @@ describe('deck editor', () => {
     auth.accessToken = 'token'
     vi.stubGlobal('fetch', vi.fn())
   })
-  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
+  afterEach(() => { for (const wrapper of mountedPages) { try { wrapper.unmount() } catch { /* Already unmounted by the test. */ } }; vi.restoreAllMocks(); vi.unstubAllGlobals(); localStorage.clear() })
 
   it('adds, removes, and reorders card rows with button controls', async () => {
     const { wrapper } = await mountPage()
@@ -110,6 +115,43 @@ describe('deck editor', () => {
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit).method === 'POST')).toHaveLength(1)
   })
 
+  it('persists live edits with the created ID and patches that deck after refresh', async () => {
+    const replacing = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }, 201))
+      .mockImplementationOnce(() => replacing.promise)
+    const first = await mountPage()
+    await first.wrapper.get('#deck-title').setValue('Submitted')
+    await first.wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    await first.wrapper.get('#deck-title').setValue('Live edit')
+    replacing.resolve(response({ ...detail, id: 'created', title: 'Submitted' }))
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 550))
+
+    expect(first.router.currentRoute.value.fullPath).toBe('/decks/new')
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', recoveryId: 'created', form: { title: 'Live edit' },
+    })
+    first.wrapper.unmount()
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Live edit' }))
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Live edit' }))
+    const refreshed = await mountPage()
+    await flushPromises()
+    expect((refreshed.wrapper.get('#deck-title').element as HTMLInputElement).value).toBe('Live edit')
+    await refreshed.wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    const calls = vi.mocked(fetch).mock.calls
+    expect(calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    const patch = calls.find(([input, init]) => input === '/api/v1/decks/created' && init?.method === 'PATCH')
+    expect(JSON.parse(String(patch?.[1]?.body))).toMatchObject({ title: 'Live edit' })
+    expect(localStorage.getItem('hanzi:draft:user-1:new')).toBeNull()
+  })
+
   it('never reuses a failed edit recovery when navigating to a new deck', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(response({ ...detail, id: 'deck-a', title: 'Bộ A' }))
     const { router, wrapper } = await mountPage('/decks/deck-a/edit')
@@ -140,6 +182,107 @@ describe('deck editor', () => {
     await flushPromises(); await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
     expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v1/decks/created')
     expect((vi.mocked(fetch).mock.calls[0][1] as RequestInit).method).toBe('PATCH')
+  })
+
+  it('keeps the same recovery ID through repeated retry failures', async () => {
+    localStorage.setItem('hanzi:draft:user-1:new', JSON.stringify({ intent: 'new', recoveryId: 'created', form: { title: 'Bản nháp', description: '', visibility: 'PRIVATE', hskLevel: null, tags: [], cards: [] } }))
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ error: { code: 'REQUEST_FAILED', message: 'first', details: null, requestId: 'r1' } }, 500))
+      .mockResolvedValueOnce(response({ ...detail, id: 'created' }))
+      .mockResolvedValueOnce(response({ error: { code: 'REQUEST_FAILED', message: 'second', details: null, requestId: 'r2' } }, 500))
+    const { wrapper } = await mountPage()
+    await flushPromises()
+
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}').recoveryId).toBe('created')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}').recoveryId).toBe('created')
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0)
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(2)
+  })
+
+  it('aborts an edit load when the editor unmounts', async () => {
+    let signal: AbortSignal | null | undefined
+    let observedAbort = false
+    vi.mocked(fetch).mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+      signal = init?.signal
+      init?.signal?.addEventListener('abort', () => {
+        observedAbort = true
+        reject(init.signal?.reason)
+      }, { once: true })
+    }))
+    const { wrapper } = await mountPage('/decks/deck-1/edit')
+    await vi.waitFor(() => expect(signal).toBeInstanceOf(AbortSignal))
+
+    wrapper.unmount()
+
+    expect(signal?.aborted).toBe(true)
+    expect(observedAbort).toBe(true)
+  })
+
+  it('aborts a save when the editor unmounts', async () => {
+    let signal: AbortSignal | null | undefined
+    let observedAbort = false
+    vi.mocked(fetch).mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+      signal = init?.signal
+      init?.signal?.addEventListener('abort', () => {
+        observedAbort = true
+        reject(init.signal?.reason)
+      }, { once: true })
+    }))
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Saving')
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(signal).toBeInstanceOf(AbortSignal))
+
+    wrapper.unmount()
+
+    expect(signal?.aborted).toBe(true)
+    expect(observedAbort).toBe(true)
+  })
+
+  it('persists the created ID when unmount aborts card replacement', async () => {
+    let replaceSignal: AbortSignal | null | undefined
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Saving' }, 201))
+      .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+        replaceSignal = init?.signal
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+      }))
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Saving')
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    await wrapper.get('#deck-title').setValue('Latest live edit')
+    wrapper.unmount()
+    await flushPromises()
+
+    expect(replaceSignal?.aborted).toBe(true)
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', recoveryId: 'created', form: { title: 'Latest live edit' },
+    })
+  })
+
+  it('persists a live form returned to baseline when unmount aborts replacement', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Saving' }, 201))
+      .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+        init?.signal?.addEventListener('abort', () => reject(init.signal?.reason), { once: true })
+      }))
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Saving')
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    await wrapper.get('#deck-title').setValue('')
+    wrapper.unmount()
+    await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', recoveryId: 'created', form: { title: '' },
+    })
   })
 
   it('does not expose raw server text in the save alert', async () => {

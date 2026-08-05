@@ -52,13 +52,34 @@ export async function authorizedFetch(
 ): Promise<Response> {
   const requestEpoch = session.refreshEpoch
   const send = async (): Promise<Response> => {
+    throwIfAborted(init.signal)
     const headers = new Headers(init.headers)
     if (session.accessToken) headers.set('Authorization', `Bearer ${session.accessToken}`)
     return fetch(input, { ...init, headers, credentials: 'include' })
   }
 
   const firstResponse = await send()
+  throwIfAborted(init.signal)
   if (firstResponse.status !== 401) return firstResponse
   if (!session.canRefresh(requestEpoch)) return firstResponse
-  return await session.refresh() ? send() : firstResponse
+  const refreshed = await waitForRefresh(session.refresh(), init.signal)
+  throwIfAborted(init.signal)
+  return refreshed ? send() : firstResponse
+}
+
+function throwIfAborted(signal: AbortSignal | null | undefined): void {
+  if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+}
+
+function waitForRefresh(refresh: Promise<boolean>, signal: AbortSignal | null | undefined): Promise<boolean> {
+  if (!signal) return refresh
+  throwIfAborted(signal)
+  return new Promise<boolean>((resolve, reject) => {
+    const aborted = (): void => { reject(signal.reason ?? new DOMException('Aborted', 'AbortError')) }
+    signal.addEventListener('abort', aborted, { once: true })
+    refresh.then(
+      (value) => { signal.removeEventListener('abort', aborted); resolve(value) },
+      (cause) => { signal.removeEventListener('abort', aborted); reject(cause) },
+    )
+  })
 }

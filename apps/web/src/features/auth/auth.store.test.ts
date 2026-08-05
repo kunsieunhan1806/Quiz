@@ -86,6 +86,52 @@ describe('auth store', () => {
     expect(fetch).toHaveBeenCalledTimes(3)
   })
 
+  it('does not start refresh when the caller aborts before a deferred 401 settles', async () => {
+    const controller = new AbortController()
+    const reason = new DOMException('Route changed', 'AbortError')
+    let resolveProtected: ((response: Response) => void) | undefined
+    const refresh = vi.fn().mockResolvedValue(true)
+    vi.mocked(fetch).mockImplementationOnce((_input, init) => new Promise((resolve) => {
+      expect(init?.signal).toBe(controller.signal)
+      init?.signal?.addEventListener('abort', () => undefined, { once: true })
+      resolveProtected = resolve
+    }))
+
+    const request = authorizedFetch('/api/v1/protected', { signal: controller.signal }, {
+      accessToken: 'expired-token', refresh, refreshEpoch: 0, canRefresh: () => true,
+    })
+    controller.abort(reason)
+    resolveProtected?.(new Response(null, { status: 401 }))
+
+    await expect(request).rejects.toBe(reason)
+    expect(refresh).not.toHaveBeenCalled()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not retry a protected request when its caller aborts during refresh', async () => {
+    const controller = new AbortController()
+    const reason = new DOMException('Route changed', 'AbortError')
+    let resolveRefresh: ((refreshed: boolean) => void) | undefined
+    const refresh = vi.fn().mockImplementation(() => new Promise<boolean>((resolve) => { resolveRefresh = resolve }))
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+    const request = authorizedFetch('/api/v1/protected', { signal: controller.signal }, {
+      accessToken: 'expired-token', refresh, refreshEpoch: 0, canRefresh: () => true,
+    })
+    await vi.waitFor(() => expect(refresh).toHaveBeenCalledTimes(1))
+    controller.abort(reason)
+    const promptResult = await Promise.race([
+      request.catch((cause) => cause),
+      new Promise((resolve) => setTimeout(() => resolve('still pending'), 10)),
+    ])
+
+    expect(promptResult).toBe(reason)
+    resolveRefresh?.(true)
+
+    await expect(request).rejects.toBe(reason)
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
   it('shares one refresh request between concurrent callers', async () => {
     let resolveRefresh: ((response: Response) => void) | undefined
     vi.mocked(fetch).mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))

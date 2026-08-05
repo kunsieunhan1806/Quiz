@@ -10,20 +10,53 @@ import { useAuthStore } from '../auth/auth.store'
 const route = useRoute(); const router = useRouter(); const store = useDeckStore(); const auth = useAuthStore(); const copying = ref(false); const error = ref<string | null>(null)
 const id = computed(() => String(route.params.deckId))
 const deleting = ref(false); const deletingNow = ref(false); const deleteDialog = ref<HTMLElement | null>(null); const deleteTrigger = ref<HTMLElement | null>(null)
-let loadGeneration = 0
-async function load(): Promise<void> { const generation = ++loadGeneration; error.value = null; store.clearCurrent(); try { await store.load(id.value) } catch (cause) { if (cause instanceof DeckContextInvalidated) return; if (generation === loadGeneration) error.value = cause instanceof DeckApiError && cause.status === 404 ? 'Không tìm thấy bộ thẻ hoặc bạn không có quyền xem.' : 'Không thể tải bộ thẻ. Vui lòng thử lại.' } }
+let mounted = true; let loadController: AbortController | undefined; let copyController: AbortController | undefined; let deleteController: AbortController | undefined; let deletePending = false
+async function load(): Promise<void> {
+  loadController?.abort(); copyController?.abort(); if (deletePending) deleteController?.abort()
+  deleteController = undefined; deletePending = false; deletingNow.value = false; deleting.value = false
+  const controller = new AbortController(); loadController = controller; const deckId = id.value
+  error.value = null; store.clearCurrent()
+  try { await store.load(deckId, controller.signal) }
+  catch (cause) { if (cause instanceof DeckContextInvalidated) return; if (mounted && loadController === controller && !controller.signal.aborted && id.value === deckId) error.value = cause instanceof DeckApiError && cause.status === 404 ? 'Không tìm thấy bộ thẻ hoặc bạn không có quyền xem.' : 'Không thể tải bộ thẻ. Vui lòng thử lại.' }
+}
 watch(id, () => { void load() }, { immediate: true })
-onBeforeUnmount(() => { loadGeneration += 1 })
+watch(() => auth.user?.id, () => { if (mounted) void load() })
+onBeforeUnmount(() => { mounted = false; loadController?.abort(); copyController?.abort(); if (deletePending) deleteController?.abort() })
 watch(deleting, async (open) => { if (open) { await nextTick(); deleteDialog.value?.focus() } })
-async function copy(): Promise<void> { if (copying.value) return; const userId = auth.user?.id; const sourceId = id.value; copying.value = true; error.value = null; try { const copied = await store.copy(sourceId); if (auth.user?.id !== userId || id.value !== sourceId) return; await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) } catch (cause) { if (cause instanceof DeckContextInvalidated || auth.user?.id !== userId || id.value !== sourceId) return; if (cause instanceof DeckApiError && cause.status === 401) await router.push({ name: 'login', query: { redirect: `/decks/${sourceId}` } }); else error.value = 'Không thể sao chép bộ thẻ. Vui lòng thử lại.' } finally { if (auth.user?.id === userId && id.value === sourceId) copying.value = false } }
-async function remove(): Promise<void> { if (deletingNow.value) return; deletingNow.value = true; try { await store.deleteDeck(id.value); await router.replace({ name: 'decks' }) } catch { error.value = 'Không thể xóa bộ thẻ. Vui lòng thử lại.' } finally { deletingNow.value = false } }
+async function copy(): Promise<void> {
+  if (copying.value) return
+  copyController?.abort(); const controller = new AbortController(); copyController = controller
+  const userId = auth.user?.id; const sourceId = id.value
+  const active = (): boolean => mounted && copyController === controller && !controller.signal.aborted && auth.user?.id === userId && id.value === sourceId
+  copying.value = true; error.value = null
+  try { const copied = await store.copy(sourceId, controller.signal); if (!active()) return; await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) }
+  catch (cause) { if (cause instanceof DeckContextInvalidated || !active()) return; if (cause instanceof DeckApiError && cause.status === 401) await router.push({ name: 'login', query: { redirect: `/decks/${sourceId}` } }); else error.value = 'Không thể sao chép bộ thẻ. Vui lòng thử lại.' }
+  finally { if (active()) copying.value = false }
+}
+async function remove(): Promise<void> {
+  if (deletingNow.value) return
+  deleteController?.abort(); const controller = new AbortController(); deleteController = controller
+  const userId = auth.user?.id; const sourceId = id.value
+  const active = (): boolean => mounted && deleteController === controller && !controller.signal.aborted && auth.user?.id === userId && id.value === sourceId
+  deletingNow.value = true; deletePending = true; error.value = null
+  try {
+    await store.deleteDeck(sourceId, controller.signal)
+    deletePending = false
+    if (!active()) return
+    await router.push('/decks')
+    if (!controller.signal.aborted && auth.user?.id === userId && router.currentRoute.value.fullPath === '/decks') {
+      document.querySelector<HTMLElement>('[data-deck-list-focus]')?.focus()
+    }
+  } catch (cause) { if (!(cause instanceof DeckContextInvalidated) && active()) error.value = 'Không thể xóa bộ thẻ. Vui lòng thử lại.' }
+  finally { deletePending = false; if (deleteController === controller && !controller.signal.aborted && mounted) deletingNow.value = false }
+}
 function openDelete(trigger: Event): void { deleteTrigger.value = trigger.currentTarget as HTMLElement; deleting.value = true }
-async function closeDelete(): Promise<void> { deleting.value = false; await nextTick(); deleteTrigger.value?.focus() }
+async function closeDelete(): Promise<void> { if (deletingNow.value) return; deleting.value = false; await nextTick(); deleteTrigger.value?.focus() }
 function trapFocus(event: KeyboardEvent): void { if (event.key !== 'Tab' || !deleteDialog.value) return; const nodes = [...deleteDialog.value.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')]; if (!nodes.length) { event.preventDefault(); deleteDialog.value.focus(); return } const first = nodes[0]; const last = nodes.at(-1)!; if (document.activeElement === deleteDialog.value) { event.preventDefault(); (event.shiftKey ? last : first).focus() } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() } }
 </script>
 
 <template>
-  <section aria-labelledby="deck-title"><div :aria-hidden="deleting || undefined" :inert="deleting || undefined"><p v-if="store.loading" class="status">Đang tải bộ thẻ…</p><div v-else-if="error" class="empty" role="alert"><p>{{ error }}</p><HButton type="button" @click="router.push({ name: 'explore' })">Khám phá bộ thẻ</HButton></div>
+  <section aria-labelledby="deck-title"><div :aria-hidden="deleting || undefined" :inert="deleting || undefined"><p v-if="store.detailLoading" class="status">Đang tải bộ thẻ…</p><div v-else-if="error" class="empty" role="alert"><p>{{ error }}</p><HButton type="button" @click="router.push({ name: 'explore' })">Khám phá bộ thẻ</HButton></div>
     <template v-else-if="store.current"><header class="deck-header"><div><div class="badges"><HBadge>{{ store.current.visibility === 'PUBLIC' ? 'Công khai' : 'Riêng tư' }}</HBadge><HBadge v-if="store.current.hskLevel">{{ store.current.hskLevel }}</HBadge></div><h1 id="deck-title">{{ store.current.title }}</h1><p>{{ store.current.description || 'Chưa có mô tả.' }}</p><p class="owner">Tạo bởi {{ store.current.owner.displayName }}</p></div><div class="actions"><template v-if="store.current.canEdit"><HButton type="button" @click="router.push({ name: 'deck-edit', params: { deckId: store.current.id } })">Chỉnh sửa</HButton><HButton type="button" variant="danger" @click="openDelete($event)">Xóa bộ thẻ</HButton></template><HButton v-else-if="store.current.canCopy" type="button" :disabled="copying" @click="copy">{{ copying ? 'Đang sao chép…' : 'Sao chép về thư viện' }}</HButton></div></header>
       <p v-if="error" role="alert" class="alert">{{ error }}</p><div v-if="store.current.tags.length" class="tags"><span v-for="tag in store.current.tags" :key="tag">#{{ tag }}</span></div><section class="card-list" aria-label="Danh sách thẻ"><article v-for="card in store.current.cards" :key="card.id" class="study-card"><div class="hanzi">{{ card.hanzi }}</div><div><h2>{{ card.pinyin }}</h2><p>{{ card.meaningVi }}</p><div v-if="card.exampleZh || card.exampleVi" class="example"><p v-if="card.exampleZh">{{ card.exampleZh }}</p><p v-if="card.examplePinyin">{{ card.examplePinyin }}</p><p v-if="card.exampleVi">{{ card.exampleVi }}</p></div></div><button type="button" disabled aria-label="Nghe phát âm (sắp ra mắt)">🔊</button></article></section><div v-if="!store.current.cards.length" class="empty"><p>Bộ thẻ này chưa có từ nào.</p><HButton v-if="store.current.canEdit" type="button" @click="router.push({ name: 'deck-edit', params: { deckId: store.current.id } })">Thêm thẻ</HButton></div>
     </template></div><div v-if="deleting" class="dialog-backdrop" @keydown.esc="closeDelete" @keydown.tab="trapFocus"><section ref="deleteDialog" role="dialog" aria-modal="true" aria-labelledby="delete-title" class="dialog" tabindex="-1"><h2 id="delete-title">Xóa bộ thẻ?</h2><p>Thao tác này không thể hoàn tác.</p><div><button type="button" :disabled="deletingNow" @click="closeDelete">Hủy</button><button type="button" class="danger" :disabled="deletingNow" @click="remove">{{ deletingNow ? 'Đang xóa…' : 'Xóa bộ thẻ' }}</button></div></section></div>

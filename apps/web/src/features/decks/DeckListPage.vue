@@ -1,23 +1,50 @@
 <script setup lang="ts">
-import { nextTick, onMounted, ref, watch } from 'vue'
+import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'
 import DeckCard from './components/DeckCard.vue'
-import { useDeckStore } from './decks.store'
+import { DeckContextInvalidated, useDeckStore } from './decks.store'
+import { useAuthStore } from '../auth/auth.store'
 
-const store = useDeckStore(); const router = useRouter(); const deleting = ref<string | null>(null); const deletingNow = ref(false); const deleteDialog = ref<HTMLElement | null>(null); const deleteTrigger = ref<HTMLElement | null>(null)
-onMounted(() => { void store.loadOwned().catch(() => undefined) })
-async function confirmDelete(): Promise<void> { if (!deleting.value || deletingNow.value) return; deletingNow.value = true; try { await store.deleteDeck(deleting.value); deleting.value = null; await nextTick(); (document.querySelector('[data-testid="create-deck"]') as HTMLElement | null)?.focus() } finally { deletingNow.value = false } }
+const store = useDeckStore(); const auth = useAuthStore(); const router = useRouter(); const deleting = ref<string | null>(null); const deletingNow = ref(false); const deletionError = ref<string | null>(null); const deleteDialog = ref<HTMLElement | null>(null); const deleteTrigger = ref<HTMLElement | null>(null); const pageRoot = ref<HTMLElement | null>(null)
+let mounted = false; let loadController: AbortController | undefined; let deleteController: AbortController | undefined
+async function loadOwned(): Promise<void> { loadController?.abort(); const controller = new AbortController(); loadController = controller; deletionError.value = null; try { await store.loadOwned(controller.signal) } catch (cause) { if (!(cause instanceof DeckContextInvalidated) && mounted) deletionError.value = 'Không thể tải bộ thẻ. Vui lòng thử lại.' } }
+onMounted(() => { mounted = true; void loadOwned() })
+onBeforeUnmount(() => { mounted = false; loadController?.abort(); deleteController?.abort() })
+watch(() => auth.user?.id, () => { if (mounted) { deleteController?.abort(); deleteController = undefined; deletingNow.value = false; deleting.value = null; void loadOwned() } })
+async function confirmDelete(): Promise<void> {
+  const id = deleting.value
+  if (!id || deletingNow.value) return
+  const deletedIndex = store.owned.findIndex((deck) => deck.id === id)
+  deleteController?.abort(); const controller = new AbortController(); deleteController = controller
+  const active = (): boolean => mounted && deleteController === controller && !controller.signal.aborted && deleting.value === id
+  deletingNow.value = true; deletionError.value = null
+  try {
+    await store.deleteDeck(id, controller.signal)
+    if (!active()) return
+    deleting.value = null
+    await nextTick()
+    if (!mounted || controller.signal.aborted) return
+    const nextDeck = store.owned[deletedIndex] ?? store.owned[deletedIndex - 1]
+    const items = [...(pageRoot.value?.querySelectorAll<HTMLElement>('[data-deck-id]') ?? [])]
+    const target = nextDeck
+      ? items.find((item) => item.dataset.deckId === nextDeck.id)?.querySelector<HTMLElement>('[data-deck-primary-focus]')
+      : pageRoot.value?.querySelector<HTMLElement>('[data-deck-list-create-focus]')
+    target?.focus()
+  } catch (cause) {
+    if (!(cause instanceof DeckContextInvalidated) && active()) deletionError.value = 'Không thể xóa bộ thẻ. Vui lòng thử lại.'
+  } finally { if (deleteController === controller && !controller.signal.aborted) deletingNow.value = false }
+}
 watch(deleting, async (id) => { if (id) { await nextTick(); deleteDialog.value?.focus() } })
 function openDelete(id: string, trigger: Event): void { deleteTrigger.value = trigger.currentTarget as HTMLElement; deleting.value = id }
-async function closeDelete(): Promise<void> { deleting.value = null; await nextTick(); deleteTrigger.value?.focus() }
+async function closeDelete(): Promise<void> { if (deletingNow.value) return; deleting.value = null; await nextTick(); if (mounted) deleteTrigger.value?.focus() }
 function trapFocus(event: KeyboardEvent): void { if (event.key !== 'Tab' || !deleteDialog.value) return; const nodes = [...deleteDialog.value.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')]; if (!nodes.length) { event.preventDefault(); deleteDialog.value.focus(); return } const first = nodes[0]; const last = nodes.at(-1)!; if (document.activeElement === deleteDialog.value) { event.preventDefault(); (event.shiftKey ? last : first).focus() } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() } }
 </script>
 
 <template>
-  <section aria-labelledby="decks-title"><div :aria-hidden="Boolean(deleting) || undefined" :inert="Boolean(deleting) || undefined"><div class="heading"><div><p class="eyebrow">Thư viện cá nhân</p><h1 id="decks-title">Bộ thẻ của tôi</h1></div><HButton type="button" data-testid="create-deck" @click="router.push({ name: 'deck-new' })">Tạo bộ thẻ</HButton></div>
-    <p v-if="store.loading" class="status">Đang tải bộ thẻ…</p><p v-else-if="store.error" role="alert" class="alert">Không thể tải bộ thẻ. <button type="button" @click="store.loadOwned().catch(() => undefined)">Thử lại</button></p>
-    <div v-else-if="store.owned.length" class="deck-grid"><div v-for="deck in store.owned" :key="deck.id" class="deck-item"><DeckCard :deck="deck" /><div class="owner-actions"><button type="button" @click="router.push({ name: 'deck-edit', params: { deckId: deck.id } })">Chỉnh sửa</button><button type="button" class="danger" @click="openDelete(deck.id, $event)">Xóa</button></div></div></div>
+  <section ref="pageRoot" aria-labelledby="decks-title"><div :aria-hidden="Boolean(deleting) || undefined" :inert="Boolean(deleting) || undefined"><div class="heading"><div><p class="eyebrow">Thư viện cá nhân</p><h1 id="decks-title" data-deck-list-focus tabindex="-1">Bộ thẻ của tôi</h1></div><HButton type="button" data-testid="create-deck" data-deck-list-create-focus @click="router.push({ name: 'deck-new' })">Tạo bộ thẻ</HButton></div>
+    <p v-if="store.ownedLoading" class="status">Đang tải bộ thẻ…</p><p v-else-if="store.ownedError" role="alert" class="alert">Không thể tải bộ thẻ. <button type="button" @click="loadOwned">Thử lại</button></p><p v-else-if="deletionError" role="alert" class="alert">{{ deletionError }}</p>
+    <div v-else-if="store.owned.length" class="deck-grid"><div v-for="deck in store.owned" :key="deck.id" class="deck-item" :data-deck-id="deck.id"><DeckCard :deck="deck" /><div class="owner-actions"><button type="button" data-deck-primary-focus @click="router.push({ name: 'deck-edit', params: { deckId: deck.id } })">Chỉnh sửa</button><button type="button" class="danger" @click="openDelete(deck.id, $event)">Xóa</button></div></div></div>
     <div v-else class="empty"><h2>Chưa có bộ thẻ nào</h2><p>Tạo bộ thẻ đầu tiên để bắt đầu học theo cách của bạn.</p><HButton type="button" @click="router.push({ name: 'deck-new' })">Tạo bộ thẻ</HButton></div></div>
     <div v-if="deleting" class="dialog-backdrop" @keydown.esc="closeDelete" @keydown.tab="trapFocus"><section ref="deleteDialog" role="dialog" aria-modal="true" aria-labelledby="delete-title" class="dialog" tabindex="-1"><h2 id="delete-title">Xóa bộ thẻ?</h2><p>Thao tác này sẽ xóa toàn bộ thẻ bên trong và không thể hoàn tác.</p><div><button type="button" :disabled="deletingNow" @click="closeDelete">Hủy</button><button type="button" class="danger" :disabled="deletingNow" @click="confirmDelete">{{ deletingNow ? 'Đang xóa…' : 'Xóa bộ thẻ' }}</button></div></section></div>
   </section>
