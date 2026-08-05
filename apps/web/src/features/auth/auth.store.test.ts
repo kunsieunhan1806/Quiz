@@ -270,20 +270,42 @@ describe('auth store', () => {
     expect(store.user?.email).toBe('b@example.com')
   })
 
+  it('keeps a deferred registration ahead of a later login and applies the login session last', async () => {
+    let resolveRegister: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRegister = resolve }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'login-token', user: { ...user, email: 'login@example.com' } }))
+    const store = useAuthStore()
+
+    const registration = store.register({ displayName: 'Register', email: 'register@example.com', password: 'correct-password' })
+    const login = store.login({ email: 'login@example.com', password: 'correct-password' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+    resolveRegister?.(jsonResponse({ accessToken: 'register-token', user: { ...user, email: 'register@example.com' } }))
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await Promise.all([registration, login])
+
+    expect(store.accessToken).toBe('login-token')
+    expect(store.user?.email).toBe('login@example.com')
+  })
+
   it('aborts the active refresh request when logout begins and later login still runs', async () => {
-    let abortRefresh: (() => void) | undefined
+    let refreshSignal: AbortSignal | undefined
     vi.mocked(fetch)
       .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
-        ;(init?.signal as AbortSignal).addEventListener('abort', () => { abortRefresh = () => reject(new DOMException('Aborted', 'AbortError')) }, { once: true })
+        const signal = init?.signal
+        if (!(signal instanceof AbortSignal)) throw new Error('refresh request requires an AbortSignal')
+        refreshSignal = signal
+        signal.addEventListener('abort', () => reject(new DOMException('Aborted', 'AbortError')), { once: true })
       }))
       .mockResolvedValueOnce(new Response(null, { status: 204 }))
       .mockResolvedValueOnce(jsonResponse({ accessToken: 'after-abort', user }))
     const store = useAuthStore()
 
     const refresh = store.refresh()
+    expect(refreshSignal).toBeInstanceOf(AbortSignal)
     store.logout()
-    abortRefresh?.()
     await expect(refresh).resolves.toBe(false)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
     await store.login({ email: user.email, password: 'correct-password' })
     expect(store.accessToken).toBe('after-abort')
   })
