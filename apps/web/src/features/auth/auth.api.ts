@@ -12,13 +12,13 @@ async function readError(response: Response): Promise<AuthApiError> {
   const fallback = new AuthApiError(response.status, 'REQUEST_FAILED', 'Request failed')
   try {
     const body = await response.json() as ApiErrorEnvelope
-    return new AuthApiError(response.status, body.error.code, body.error.message)
+    return new AuthApiError(response.status, body.error.code, body.error.message, body.error.details)
   } catch {
     return fallback
   }
 }
 
-async function authRequest<T>(path: string, body?: object): Promise<T> {
+async function authRequest<T>(path: string, body?: object, signal?: AbortSignal): Promise<T> {
   let response: Response
   try {
     response = await fetch(`${authEndpoint}${path}`, {
@@ -26,6 +26,7 @@ async function authRequest<T>(path: string, body?: object): Promise<T> {
       credentials: 'include',
       headers: body ? { 'content-type': 'application/json' } : undefined,
       body: body ? JSON.stringify(body) : undefined,
+      signal,
     })
   } catch {
     throw new AuthApiError(0, 'NETWORK_ERROR', 'Network request failed')
@@ -38,7 +39,7 @@ async function authRequest<T>(path: string, body?: object): Promise<T> {
 export const authApi = {
   login(input: LoginInput): Promise<AuthResponse> { return authRequest<AuthResponse>('/login', input) },
   register(input: RegisterInput): Promise<AuthResponse> { return authRequest<AuthResponse>('/register', input) },
-  refresh(): Promise<AuthResponse> { return authRequest<AuthResponse>('/refresh') },
+  refresh(signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/refresh', undefined, signal) },
   async logout(): Promise<void> { await authRequest<void>('/logout') },
 }
 

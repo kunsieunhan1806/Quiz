@@ -1,20 +1,28 @@
 import { type Static, Type } from '@sinclair/typebox'
 
+export const authConstraints = {
+  emailMaxLength: 254,
+  passwordMinLength: 8,
+  passwordMaxLength: 72,
+  displayNameMinLength: 2,
+  displayNameMaxLength: 50,
+} as const
+
 export const RegisterInput = Type.Object({
-  email: Type.String({ format: 'email', maxLength: 254 }),
-  password: Type.String({ minLength: 8, maxLength: 72 }),
-  displayName: Type.String({ minLength: 2, maxLength: 50 }),
+  email: Type.String({ format: 'email', maxLength: authConstraints.emailMaxLength }),
+  password: Type.String({ minLength: authConstraints.passwordMinLength, maxLength: authConstraints.passwordMaxLength }),
+  displayName: Type.String({ minLength: authConstraints.displayNameMinLength, maxLength: authConstraints.displayNameMaxLength }),
 })
 
 export const LoginInput = Type.Object({
-  email: Type.String({ format: 'email', maxLength: 254 }),
-  password: Type.String({ minLength: 8, maxLength: 72 }),
+  email: Type.String({ format: 'email', maxLength: authConstraints.emailMaxLength }),
+  password: Type.String({ minLength: authConstraints.passwordMinLength, maxLength: authConstraints.passwordMaxLength }),
 })
 
 export const AuthUser = Type.Object({
   id: Type.String({ format: 'uuid' }),
-  email: Type.String({ format: 'email', maxLength: 254 }),
-  displayName: Type.String({ minLength: 2, maxLength: 50 }),
+  email: Type.String({ format: 'email', maxLength: authConstraints.emailMaxLength }),
+  displayName: Type.String({ minLength: authConstraints.displayNameMinLength, maxLength: authConstraints.displayNameMaxLength }),
   timezone: Type.String(),
 })
 

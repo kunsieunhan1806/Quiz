@@ -49,6 +49,18 @@ describe('authentication pages', () => {
     expect(fetch).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({ method: 'POST', credentials: 'include' }))
   })
 
+  it('does not follow an encoded backslash redirect after login', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ accessToken: 'access-token', user }))
+    const { router, wrapper } = await mountPage(LoginPage, '/login?redirect=/%255Cevil.example')
+
+    await wrapper.get('input[type="email"]').setValue(user.email)
+    await wrapper.get('input[type="password"]').setValue('correct-password')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/app')
+  })
+
   it('renders Vietnamese credential errors and exposes native accessible labels', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({
       error: { code: 'INVALID_CREDENTIALS', message: 'Invalid email or password', details: null, requestId: 'request-1' },
@@ -64,6 +76,48 @@ describe('authentication pages', () => {
     expect(wrapper.get('input[type="email"]').attributes('autocomplete')).toBe('email')
     expect(wrapper.get('input[type="password"]').attributes('autocomplete')).toBe('current-password')
     expect(wrapper.get('[role="alert"]').text()).toContain('Email hoặc mật khẩu không đúng')
+  })
+
+  it('uses the shared field limits in login and registration controls', async () => {
+    const login = await mountPage(LoginPage)
+    const register = await mountPage(RegisterPage, '/register')
+
+    expect(login.wrapper.get('input[type="email"]').attributes()).toMatchObject({ maxlength: '254' })
+    expect(login.wrapper.get('input[type="password"]').attributes()).toMatchObject({ minlength: '8', maxlength: '72' })
+    expect(register.wrapper.get('input[name="displayName"]').attributes()).toMatchObject({ minlength: '2', maxlength: '50' })
+    expect(register.wrapper.get('input[type="email"]').attributes()).toMatchObject({ maxlength: '254' })
+    expect(register.wrapper.get('input[type="password"]').attributes()).toMatchObject({ minlength: '8', maxlength: '72' })
+  })
+
+  it('maps API validation details to an accessible login field error', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({
+      error: { code: 'VALIDATION_FAILED', message: 'Request validation failed', details: [{ field: 'password' }], requestId: 'request-3' },
+    }, 400))
+    const { wrapper } = await mountPage(LoginPage)
+
+    await wrapper.get('input[type="email"]').setValue(user.email)
+    await wrapper.get('input[type="password"]').setValue('short')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(wrapper.get('input[type="password"]').attributes()).toMatchObject({
+      'aria-invalid': 'true', 'aria-describedby': 'login-password-error',
+    })
+    expect(wrapper.get('#login-password-error').text()).toContain('Mật khẩu cần có từ 8 đến 72 ký tự')
+  })
+
+  it('keeps a safe Vietnamese summary for validation details without a field', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({
+      error: { code: 'VALIDATION_FAILED', message: 'Request validation failed', details: [{ field: 'unrecognized' }], requestId: 'request-4' },
+    }, 400))
+    const { wrapper } = await mountPage(LoginPage)
+
+    await wrapper.get('input[type="email"]').setValue(user.email)
+    await wrapper.get('input[type="password"]').setValue('correct-password')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(wrapper.get('[role="alert"]').text()).toContain('Vui lòng kiểm tra lại thông tin đã nhập')
   })
 
   it('shows a Vietnamese conflict message and disables registration while it is pending', async () => {

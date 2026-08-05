@@ -113,4 +113,36 @@ describe('auth store', () => {
       method: 'POST', credentials: 'include',
     }))
   })
+
+  it('does not restore a session when a refresh completes after logout', async () => {
+    let resolveRefresh: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveRefresh = resolve }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = useAuthStore()
+    store.accessToken = 'old-token'
+    store.user = user
+
+    const refreshing = store.refresh()
+    store.logout()
+
+    expect(store.accessToken).toBeNull()
+    expect(store.user).toBeNull()
+    resolveRefresh?.(jsonResponse({ accessToken: 'late-token', user }))
+    await expect(refreshing).resolves.toBe(false)
+    expect(store.accessToken).toBeNull()
+    expect(store.user).toBeNull()
+  })
+
+  it('returns from logout even when its network request fails', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+    const store = useAuthStore()
+    store.accessToken = 'token-to-clear'
+    store.user = user
+
+    await expect(store.logout()).resolves.toBeUndefined()
+
+    expect(store.accessToken).toBeNull()
+    expect(store.user).toBeNull()
+  })
 })

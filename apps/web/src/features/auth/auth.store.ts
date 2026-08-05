@@ -9,6 +9,8 @@ export const useAuthStore = defineStore('auth', () => {
   const isAuthenticated = computed(() => Boolean(user.value && accessToken.value))
   const isBootstrapped = ref(false)
   let refreshPromise: Promise<boolean> | null = null
+  let refreshController: AbortController | null = null
+  let sessionVersion = 0
 
   function applySession(session: AuthResponse): void {
     user.value = session.user
@@ -20,15 +22,39 @@ export const useAuthStore = defineStore('auth', () => {
     accessToken.value = null
   }
 
-  async function login(input: LoginInput): Promise<void> { applySession(await authApi.login(input)) }
-  async function register(input: RegisterInput): Promise<void> { applySession(await authApi.register(input)) }
+  function establishSession(session: AuthResponse): void {
+    sessionVersion += 1
+    refreshController?.abort()
+    refreshController = null
+    refreshPromise = null
+    applySession(session)
+  }
+
+  async function login(input: LoginInput): Promise<void> { establishSession(await authApi.login(input)) }
+  async function register(input: RegisterInput): Promise<void> { establishSession(await authApi.register(input)) }
 
   async function refresh(): Promise<boolean> {
     if (!refreshPromise) {
-      refreshPromise = authApi.refresh()
-        .then((session) => { applySession(session); return true })
-        .catch(() => { clearSession(); return false })
-        .finally(() => { refreshPromise = null })
+      const versionAtStart = sessionVersion
+      const controller = new AbortController()
+      const pendingRefresh = authApi.refresh(controller.signal)
+        .then((session) => {
+          if (versionAtStart !== sessionVersion) return false
+          applySession(session)
+          return true
+        })
+        .catch(() => {
+          if (versionAtStart === sessionVersion) clearSession()
+          return false
+        })
+        .finally(() => {
+          if (refreshPromise === pendingRefresh) {
+            refreshPromise = null
+            refreshController = null
+          }
+        })
+      refreshPromise = pendingRefresh
+      refreshController = controller
     }
     return refreshPromise
   }
@@ -39,13 +65,23 @@ export const useAuthStore = defineStore('auth', () => {
     isBootstrapped.value = true
   }
 
-  async function logout(): Promise<void> {
-    try { await authApi.logout() } finally { clearSession(); isBootstrapped.value = true }
+  function logout(): Promise<void> {
+    sessionVersion += 1
+    clearSession()
+    isBootstrapped.value = true
+    refreshController?.abort()
+    refreshController = null
+    refreshPromise = null
+    void authApi.logout().catch(() => undefined)
+    return Promise.resolve()
   }
 
   function $reset(): void {
+    sessionVersion += 1
     clearSession()
     isBootstrapped.value = false
+    refreshController?.abort()
+    refreshController = null
     refreshPromise = null
   }
 

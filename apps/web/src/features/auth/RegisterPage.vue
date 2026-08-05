@@ -1,10 +1,13 @@
 <script setup lang="ts">
 import { ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { authConstraints } from '@hanzi/shared'
 import HButton from '../../components/ui/HButton.vue'
 import HCard from '../../components/ui/HCard.vue'
 import { useAuthStore } from './auth.store'
 import { AuthApiError } from './auth.types'
+import { sanitizeRedirect } from './redirect'
+import { validationFeedback } from './validation'
 
 const auth = useAuthStore()
 const route = useRoute()
@@ -14,10 +17,7 @@ const email = ref('')
 const password = ref('')
 const isSubmitting = ref(false)
 const errorMessage = ref('')
-
-function safeRedirect(value: unknown): string {
-  return typeof value === 'string' && value.startsWith('/') && !value.startsWith('//') ? value : '/app'
-}
+const fieldErrors = ref<{ displayName?: string; email?: string; password?: string }>({})
 
 function errorCopy(error: unknown): string {
   if (error instanceof AuthApiError && error.status === 400) return 'Vui lòng kiểm tra lại thông tin đã nhập.'
@@ -29,11 +29,16 @@ async function submit(): Promise<void> {
   if (isSubmitting.value) return
   isSubmitting.value = true
   errorMessage.value = ''
+  fieldErrors.value = {}
   try {
     await auth.register({ displayName: displayName.value, email: email.value, password: password.value })
-    await router.replace(safeRedirect(route.query.redirect))
+    await router.replace(sanitizeRedirect(route.query.redirect))
   } catch (error) {
-    errorMessage.value = errorCopy(error)
+    const validation = validationFeedback(error, ['displayName', 'email', 'password'])
+    if (validation) {
+      fieldErrors.value = validation.fieldErrors
+      errorMessage.value = validation.summary
+    } else errorMessage.value = errorCopy(error)
   } finally {
     isSubmitting.value = false
   }
@@ -47,11 +52,14 @@ async function submit(): Promise<void> {
       <p>Bắt đầu ghi nhớ chữ Hán theo nhịp học của riêng bạn.</p>
       <form :aria-busy="isSubmitting" @submit.prevent="submit">
         <label for="register-display-name">Tên hiển thị</label>
-        <input id="register-display-name" v-model="displayName" name="displayName" autocomplete="name" required minlength="2">
+        <input id="register-display-name" v-model="displayName" name="displayName" autocomplete="name" required :minlength="authConstraints.displayNameMinLength" :maxlength="authConstraints.displayNameMaxLength" :aria-invalid="fieldErrors.displayName ? 'true' : undefined" :aria-describedby="fieldErrors.displayName ? 'register-display-name-error' : undefined">
+        <p v-if="fieldErrors.displayName" id="register-display-name-error" class="field-error">{{ fieldErrors.displayName }}</p>
         <label for="register-email">Email</label>
-        <input id="register-email" v-model="email" type="email" autocomplete="email" required>
+        <input id="register-email" v-model="email" type="email" autocomplete="email" required :maxlength="authConstraints.emailMaxLength" :aria-invalid="fieldErrors.email ? 'true' : undefined" :aria-describedby="fieldErrors.email ? 'register-email-error' : undefined">
+        <p v-if="fieldErrors.email" id="register-email-error" class="field-error">{{ fieldErrors.email }}</p>
         <label for="register-password">Mật khẩu</label>
-        <input id="register-password" v-model="password" type="password" autocomplete="new-password" required minlength="8">
+        <input id="register-password" v-model="password" type="password" autocomplete="new-password" required :minlength="authConstraints.passwordMinLength" :maxlength="authConstraints.passwordMaxLength" :aria-invalid="fieldErrors.password ? 'true' : undefined" :aria-describedby="fieldErrors.password ? 'register-password-error' : undefined">
+        <p v-if="fieldErrors.password" id="register-password-error" class="field-error">{{ fieldErrors.password }}</p>
         <p v-if="errorMessage" class="form-error" role="alert">{{ errorMessage }}</p>
         <HButton type="submit" :disabled="isSubmitting">{{ isSubmitting ? 'Đang tạo tài khoản…' : 'Tạo tài khoản' }}</HButton>
       </form>
@@ -68,7 +76,7 @@ form { display: grid; gap: .6rem; margin-top: 1.75rem; }
 label { font-weight: 700; margin-top: .45rem; }
 input { border: 1px solid rgb(32 30 29 / 24%); border-radius: var(--hz-radius-sm); background: #fffaf2; padding: .75rem .9rem; }
 button { justify-self: start; margin-top: .8rem; }
-.form-error { color: #8d261e; font-weight: 700; margin: .35rem 0 0; }
+.form-error, .field-error { color: #8d261e; font-weight: 700; margin: .35rem 0 0; }
 .auth-switch { margin-top: 1.5rem; }
 .auth-switch a { color: var(--hz-clay-dark); font-weight: 700; }
 </style>
