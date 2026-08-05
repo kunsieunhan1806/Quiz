@@ -383,19 +383,24 @@ describe('deck editor', () => {
 
   it('persists recovery before the old card PUT and serializes a remounted newer save behind it', async () => {
     const oldCards = deferred<Response>(); const newCards = deferred<Response>()
-    let cardPutCount = 0
+    const mutationRequests: Array<{ method: string; path: string }> = []
+    let cardPutCount = 0; let oldPutSettled = false
     vi.mocked(fetch).mockImplementation((input, init) => {
       const path = String(input)
-      if (path === '/api/v1/decks' && init?.method === 'POST') return Promise.resolve(response({ ...detail, id: 'created', title: 'Old snapshot' }, 201))
-      if (path === '/api/v1/decks/created' && init?.method === 'PATCH') {
-        const body = JSON.parse(String(init.body)) as { title?: string }
+      const method = init?.method ?? 'GET'
+      if (['POST', 'PATCH', 'PUT'].includes(method)) mutationRequests.push({ method, path })
+      if (path === '/api/v1/decks' && method === 'POST') return Promise.resolve(response({ ...detail, id: 'created', title: 'Old snapshot' }, 201))
+      if (path === '/api/v1/decks/created' && method === 'PATCH') {
+        expect(oldPutSettled).toBe(true)
+        const body = JSON.parse(String(init?.body)) as { title?: string }
         return Promise.resolve(response({ ...detail, id: 'created', title: body.title ?? 'Replacement snapshot' }))
       }
-      if (path === '/api/v1/decks/created/cards' && init?.method === 'PUT') {
+      if (path === '/api/v1/decks/created/cards' && method === 'PUT') {
         cardPutCount += 1
+        if (cardPutCount === 2) expect(oldPutSettled).toBe(true)
         return cardPutCount === 1 ? oldCards.promise : newCards.promise
       }
-      throw new Error(`Unexpected request: ${init?.method} ${path}`)
+      throw new Error(`Unexpected request: ${method} ${path}`)
     })
     const first = await mountPage()
     await first.wrapper.get('#deck-title').setValue('Old snapshot')
@@ -422,13 +427,24 @@ describe('deck editor', () => {
 
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
     expect(cardPutCount).toBe(1)
+    expect(mutationRequests).toEqual([
+      { method: 'POST', path: '/api/v1/decks' },
+      { method: 'PUT', path: '/api/v1/decks/created/cards' },
+    ])
 
+    oldPutSettled = true
     oldCards.resolve(response({ ...detail, id: 'created', title: 'Old snapshot' }))
     await vi.waitFor(() => expect(cardPutCount).toBe(2))
     newCards.resolve(response({ ...detail, id: 'created', title: 'Replacement snapshot' }))
     await flushPromises()
 
     expect(replacement.router.currentRoute.value.fullPath).toBe('/view/created')
+    expect(mutationRequests).toEqual([
+      { method: 'POST', path: '/api/v1/decks' },
+      { method: 'PUT', path: '/api/v1/decks/created/cards' },
+      { method: 'PATCH', path: '/api/v1/decks/created' },
+      { method: 'PUT', path: '/api/v1/decks/created/cards' },
+    ])
     const replacementPatch = vi.mocked(fetch).mock.calls.find(([input, init]) => input === '/api/v1/decks/created' && init?.method === 'PATCH')
     expect(JSON.parse(String(replacementPatch?.[1]?.body))).toMatchObject({ title: 'Replacement snapshot' })
     const replacementPut = vi.mocked(fetch).mock.calls.filter(([input, init]) => input === '/api/v1/decks/created/cards' && init?.method === 'PUT').at(-1)
