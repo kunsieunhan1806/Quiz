@@ -14,12 +14,12 @@ const detail = {
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
 
 let testPinia: Pinia
-async function mountPage(path = '/app/decks/new') {
+async function mountPage(path = '/decks/new') {
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/app/decks/new', name: 'deck-new', component: DeckEditorPage },
-    { path: '/app/decks/:deckId/edit', name: 'deck-edit', component: DeckEditorPage },
-    { path: '/app/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
-    { path: '/app/decks', name: 'decks', component: { template: '<div>Bộ thẻ</div>' } },
+    { path: '/decks/new', name: 'deck-new', component: DeckEditorPage },
+    { path: '/decks/:deckId/edit', name: 'deck-edit', component: DeckEditorPage },
+    { path: '/view/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
+    { path: '/decks', name: 'decks', component: { template: '<div>Bộ thẻ</div>' } },
   ] })
   await router.push(path)
   await router.isReady()
@@ -90,10 +90,10 @@ describe('deck editor', () => {
 
   it('reloads the correct deck when the edit route changes in place', async () => {
     vi.mocked(fetch).mockImplementation((input) => Promise.resolve(response({ ...detail, id: String(input).includes('deck-b') ? 'deck-b' : 'deck-a', title: String(input).includes('deck-b') ? 'Bộ B' : 'Bộ A' })))
-    const { router, wrapper } = await mountPage('/app/decks/deck-a/edit')
+    const { router, wrapper } = await mountPage('/decks/deck-a/edit')
     await flushPromises()
     expect((wrapper.get('#deck-title').element as HTMLInputElement).value).toBe('Bộ A')
-    await router.push('/app/decks/deck-b/edit')
+    await router.push('/decks/deck-b/edit')
     await flushPromises()
     expect((wrapper.get('#deck-title').element as HTMLInputElement).value).toBe('Bộ B')
   })
@@ -108,5 +108,45 @@ describe('deck editor', () => {
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
     expect(vi.mocked(fetch).mock.calls.filter(([, init]) => (init as RequestInit).method === 'POST')).toHaveLength(1)
+  })
+
+  it('never reuses a failed edit recovery when navigating to a new deck', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({ ...detail, id: 'deck-a', title: 'Bộ A' }))
+    const { router, wrapper } = await mountPage('/decks/deck-a/edit')
+    await flushPromises()
+    await wrapper.get('#deck-title').setValue('Bộ A mới')
+    vi.mocked(fetch).mockResolvedValueOnce(response({ ...detail, id: 'deck-a', title: 'Bộ A mới' })).mockResolvedValueOnce(response({ error: { code: 'REQUEST_FAILED', message: 'bad', details: null, requestId: 'r' } }, 500))
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    await router.push('/decks/new'); await flushPromises()
+    await wrapper.get('#deck-title').setValue('Bộ mới')
+    vi.mocked(fetch).mockResolvedValueOnce(response({ ...detail, id: 'deck-new' }, 201)).mockResolvedValueOnce(response({ ...detail, id: 'deck-new' }))
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    const creates = vi.mocked(fetch).mock.calls.filter(([input, init]) => input === '/api/v1/decks' && (init as RequestInit).method === 'POST')
+    expect(creates).toHaveLength(1)
+  })
+
+  it('restores an edit draft over its loaded server form without retaining a recovery ID', async () => {
+    localStorage.setItem('hanzi:draft:user-1:deck-1', JSON.stringify({ intent: 'deck-1', form: { ...detail, title: 'Bản nháp chỉnh sửa', cards: [] }, recoveryId: 'must-not-use' }))
+    vi.mocked(fetch).mockResolvedValueOnce(response(detail))
+    const { wrapper } = await mountPage('/decks/deck-1/edit')
+    await flushPromises()
+    expect((wrapper.get('#deck-title').element as HTMLInputElement).value).toBe('Bản nháp chỉnh sửa')
+  })
+
+  it('retries a refreshed partial new-deck draft by patching its created ID', async () => {
+    localStorage.setItem('hanzi:draft:user-1:new', JSON.stringify({ intent: 'new', recoveryId: 'created', form: { title: 'Bản nháp', description: '', visibility: 'PRIVATE', hskLevel: null, tags: [], cards: [] } }))
+    vi.mocked(fetch).mockResolvedValueOnce(response({ ...detail, id: 'created' })).mockResolvedValueOnce(response({ ...detail, id: 'created' }))
+    const { wrapper } = await mountPage()
+    await flushPromises(); await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(vi.mocked(fetch).mock.calls[0][0]).toBe('/api/v1/decks/created')
+    expect((vi.mocked(fetch).mock.calls[0][1] as RequestInit).method).toBe('PATCH')
+  })
+
+  it('does not expose raw server text in the save alert', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Từ mới')
+    vi.mocked(fetch).mockResolvedValueOnce(response({ error: { code: 'UNEXPECTED', message: 'internal English failure', details: null, requestId: 'r' } }, 500))
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toBe('Không thể hoàn tất yêu cầu. Vui lòng thử lại.')
   })
 })

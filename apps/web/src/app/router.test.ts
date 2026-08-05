@@ -20,11 +20,11 @@ describe('application routes', () => {
     expect(router.resolve({ name: 'login' }).path).toBe('/login')
     expect(router.resolve({ name: 'register' }).path).toBe('/register')
     expect(router.resolve({ name: 'dashboard' }).path).toBe('/app')
-    expect(router.resolve({ name: 'explore' }).path).toBe('/app/explore')
-    expect(router.resolve({ name: 'decks' }).path).toBe('/app/decks')
-    expect(router.resolve({ name: 'deck-new' }).path).toBe('/app/decks/new')
-    expect(router.resolve({ name: 'deck-detail', params: { deckId: 'starter' } }).path).toBe('/app/decks/starter')
-    expect(router.resolve({ name: 'deck-edit', params: { deckId: 'starter' } }).path).toBe('/app/decks/starter/edit')
+    expect(router.resolve({ name: 'explore' }).path).toBe('/explore')
+    expect(router.resolve({ name: 'decks' }).path).toBe('/decks')
+    expect(router.resolve({ name: 'deck-new' }).path).toBe('/decks/new')
+    expect(router.resolve({ name: 'deck-detail', params: { deckId: 'starter' } }).path).toBe('/decks/starter')
+    expect(router.resolve({ name: 'deck-edit', params: { deckId: 'starter' } }).path).toBe('/decks/starter/edit')
     expect(router.resolve({ name: 'profile' }).path).toBe('/app/profile')
   })
 
@@ -76,6 +76,17 @@ describe('application routes', () => {
     await router.push('/app')
 
     expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/app')
+  })
+
+  it('keeps public discovery and public deck detail available to guests', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
+    const auth = useAuthStore(pinia)
+    auth.$reset()
+
+    await router.push('/explore')
+    expect(router.currentRoute.value.path).toBe('/explore')
+    await router.push('/decks/public-deck')
+    expect(router.currentRoute.value.path).toBe('/decks/public-deck')
   })
 
   it('keeps authenticated users out of guest-only login routes', async () => {

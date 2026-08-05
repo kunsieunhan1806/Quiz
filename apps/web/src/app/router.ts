@@ -19,15 +19,17 @@ const routes: RouteRecordRaw[] = [
     { path: '', name: 'landing', component: LandingPage },
     { path: 'login', name: 'login', component: LoginPage, meta: { guestOnly: true } },
     { path: 'register', name: 'register', component: RegisterPage, meta: { guestOnly: true } },
+    { path: 'explore', name: 'explore', component: ExplorePage },
+    { path: 'decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
   ] },
   { path: '/app', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'dashboard', component: PlaceholderPage },
-    { path: 'explore', name: 'explore', component: ExplorePage },
-    { path: 'decks', name: 'decks', component: DeckListPage },
-    { path: 'decks/new', name: 'deck-new', component: DeckEditorPage },
-    { path: 'decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
-    { path: 'decks/:deckId/edit', name: 'deck-edit', component: DeckEditorPage },
     { path: 'profile', name: 'profile', component: PlaceholderPage },
+  ] },
+  { path: '/decks', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: '', name: 'decks', component: DeckListPage },
+    { path: 'new', name: 'deck-new', component: DeckEditorPage },
+    { path: ':deckId/edit', name: 'deck-edit', component: DeckEditorPage },
   ] },
   { path: '/:pathMatch(.*)*', component: NotFoundPage },
 ]

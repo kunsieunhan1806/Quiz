@@ -10,7 +10,7 @@ const props = defineProps<{ deck: DeckDetail }>()
 const router = useRouter()
 const auth = useAuthStore(); const store = useDeckStore(); const copying = ref(false); const error = ref<string | null>(null)
 async function copy(): Promise<void> {
-  if (!auth.isAuthenticated) { await router.push({ name: 'login', query: { redirect: `/app/decks/${props.deck.id}` } }); return }
+  if (!auth.isAuthenticated) { await router.push({ name: 'login', query: { redirect: `/decks/${props.deck.id}` } }); return }
   if (copying.value) return
   copying.value = true; error.value = null
   try { const copied = await store.copy(props.deck.id); await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) }

@@ -9,14 +9,27 @@ export class DeckApiError extends Error {
 export type ExploreResult = { items: DeckDetail[]; page: number; pageSize: number; total: number }
 export type ExploreFilters = { q?: string; tag?: string; hskLevel?: HskLevel; page?: number; pageSize?: number }
 
+export function deckErrorMessage(code: string): string {
+  switch (code) {
+    case 'VALIDATION_FAILED': return 'Vui lòng kiểm tra lại thông tin đã nhập.'
+    case 'PUBLISH_REQUIRES_CARDS': return 'Cần ít nhất hai thẻ hợp lệ để công khai bộ thẻ.'
+    case 'DECK_NOT_FOUND': return 'Không tìm thấy bộ thẻ hoặc bạn không có quyền xem.'
+    case 'DECK_FORBIDDEN': return 'Bạn không có quyền thực hiện thao tác này.'
+    case 'AUTH_REQUIRED': return 'Vui lòng đăng nhập để tiếp tục.'
+    case 'NETWORK_ERROR': return 'Không thể kết nối đến máy chủ. Vui lòng thử lại.'
+    default: return 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.'
+  }
+}
+
 async function request<T>(path: string, init: RequestInit = {}): Promise<T> {
   const auth = useAuthStore()
   let response: Response
-  try { response = await authorizedFetch(path, init, auth) } catch { throw new DeckApiError(0, 'NETWORK_ERROR', 'Không thể kết nối đến máy chủ') }
+  try { response = await authorizedFetch(path, init, auth) } catch { throw new DeckApiError(0, 'NETWORK_ERROR', deckErrorMessage('NETWORK_ERROR')) }
   if (!response.ok) {
     let envelope: ApiErrorEnvelope | undefined
     try { envelope = await response.json() as ApiErrorEnvelope } catch { /* A status remains useful without a body. */ }
-    throw new DeckApiError(response.status, envelope?.error.code ?? 'REQUEST_FAILED', envelope?.error.message ?? 'Yêu cầu không thành công', envelope?.error.details)
+    const code = envelope?.error.code ?? 'REQUEST_FAILED'
+    throw new DeckApiError(response.status, code, deckErrorMessage(code), envelope?.error.details)
   }
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>

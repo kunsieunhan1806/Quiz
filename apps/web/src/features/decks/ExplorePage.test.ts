@@ -7,6 +7,7 @@ import ExplorePage from './ExplorePage.vue'
 import DeckCard from './components/DeckCard.vue'
 import DeckDetailPage from './DeckDetailPage.vue'
 import { useDeckStore } from './decks.store'
+import { useAuthStore } from '../auth/auth.store'
 
 const deck: DeckDetail = { id: 'public-1', title: 'Chào hỏi', description: 'HSK một', visibility: 'PUBLIC', hskLevel: 'HSK1', tags: ['hsk'], sourceDeckId: null, owner: { id: 'other', displayName: 'Lan' }, cards: [], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z', canEdit: false, canCopy: true }
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
@@ -14,10 +15,10 @@ function response(body: unknown, status = 200): Response { return new Response(J
 let testPinia: Pinia
 async function mountExplore() {
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/app/explore', name: 'explore', component: ExplorePage },
-    { path: '/app/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
+    { path: '/explore', name: 'explore', component: ExplorePage },
+    { path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
   ] })
-  await router.push('/app/explore')
+  await router.push('/explore')
   await router.isReady()
   return { router, wrapper: mount(ExplorePage, { global: { plugins: [testPinia, router] } }) }
 }
@@ -49,15 +50,15 @@ describe('explore decks', () => {
 
   it('routes an unauthenticated copy attempt to login with the detail redirect', async () => {
     const router = createRouter({ history: createMemoryHistory(), routes: [
-      { path: '/app/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
+      { path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
       { path: '/login', name: 'login', component: { template: '<div>Đăng nhập</div>' } },
     ] })
-    await router.push('/app/decks/public-1')
+    await router.push('/decks/public-1')
     await router.isReady()
     const wrapper = mount(DeckCard, { props: { deck }, global: { plugins: [createPinia(), router] } })
     await wrapper.get('[data-testid="copy-deck"]').trigger('click')
     await flushPromises()
-    expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/app/decks/public-1')
+    expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/decks/public-1')
   })
 
   it('keeps the copied deck current for detail navigation after a successful copy', async () => {
@@ -72,11 +73,24 @@ describe('explore decks', () => {
 
   it('reloads the public detail when its route parameter changes', async () => {
     vi.mocked(fetch).mockImplementation((input) => Promise.resolve(response({ ...deck, id: String(input).includes('public-2') ? 'public-2' : 'public-1', title: String(input).includes('public-2') ? 'Bộ hai' : 'Bộ một' })))
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/app/decks/:deckId', name: 'deck-detail', component: DeckDetailPage }] })
-    await router.push('/app/decks/public-1'); await router.isReady()
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/decks/:deckId', name: 'deck-detail', component: DeckDetailPage }] })
+    await router.push('/decks/public-1'); await router.isReady()
     const wrapper = mount(DeckDetailPage, { global: { plugins: [testPinia, router] } })
     await flushPromises(); expect(wrapper.text()).toContain('Bộ một')
-    await router.push('/app/decks/public-2'); await flushPromises()
+    await router.push('/decks/public-2'); await flushPromises()
     expect(wrapper.text()).toContain('Bộ hai')
+  })
+
+  it('clears private deck state synchronously when the authenticated user changes', () => {
+    const auth = useAuthStore()
+    auth.user = { id: 'user-a', email: 'a@example.com', displayName: 'A', timezone: 'Asia/Ho_Chi_Minh' }
+    auth.accessToken = 'token-a'
+    const store = useDeckStore()
+    store.owned.push({ ...deck, id: 'private-a', visibility: 'PRIVATE', canEdit: true, canCopy: false })
+    store.current = store.owned[0]
+    auth.user = { id: 'user-b', email: 'b@example.com', displayName: 'B', timezone: 'Asia/Ho_Chi_Minh' }
+    auth.accessToken = 'token-b'
+    expect(store.owned).toEqual([])
+    expect(store.current).toBeNull()
   })
 })
