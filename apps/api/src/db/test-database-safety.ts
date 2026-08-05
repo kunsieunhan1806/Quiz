@@ -1,4 +1,4 @@
-import { isIP } from 'node:net'
+import ipaddr from 'ipaddr.js'
 import { Client } from 'pg'
 
 export function assertSafeTestDatabaseUrl(testDatabaseUrl: string | undefined, databaseUrl: string | undefined): void {
@@ -25,12 +25,19 @@ export function effectiveDatabaseTarget(value: string, label = 'PostgreSQL URL')
 }
 
 function normalizeHost(value: string): string {
-  const raw = value.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
-  let host: string
-  try { host = new URL(`http://${raw}`).hostname.replace(/^\[|\]$/g, '') } catch { throw new Error('PostgreSQL URL has a noncanonical host') }
-  const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1]
-  const ipv4 = mapped ?? host
-  if (ipv4 === '::1' || ipv4 === 'localhost' || ipv4.endsWith('.localhost')) return 'loopback'
-  if (isIP(ipv4) === 4 && Number(ipv4.split('.')[0]) === 127) return 'loopback'
-  return host
+  const lower = value.toLowerCase().replace(/\.$/, '')
+  const opens = lower.startsWith('['); const closes = lower.endsWith(']')
+  if (opens !== closes || lower.includes('%')) throw new Error('PostgreSQL URL has a noncanonical host')
+  let host = opens ? lower.slice(1, -1) : lower
+  let address: ipaddr.IPv4 | ipaddr.IPv6 | undefined
+  try { address = ipaddr.parse(host) } catch {
+    if (opens || host.includes(':')) throw new Error('PostgreSQL URL has a noncanonical host')
+    try { host = new URL(`http://${host}`).hostname } catch { throw new Error('PostgreSQL URL has a noncanonical host') }
+    try { address = ipaddr.parse(host) } catch {}
+  }
+  if (opens && !(address instanceof ipaddr.IPv6)) throw new Error('PostgreSQL URL has a noncanonical host')
+  if (!address) return host === 'localhost' || host.endsWith('.localhost') ? 'loopback' : host
+  if (address instanceof ipaddr.IPv6 && address.isIPv4MappedAddress()) address = address.toIPv4Address()
+  if (address.range() === 'loopback') return 'loopback'
+  return address instanceof ipaddr.IPv6 ? address.toRFC5952String() : address.toString()
 }

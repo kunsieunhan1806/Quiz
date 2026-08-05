@@ -24,9 +24,46 @@ describe('integration database safety', () => {
       'postgresql://test:secret@localhost:5432/hanzi_test',
       'postgresql://test:secret@127.0.0.1/hanzi_test',
       'postgresql://test:secret@127.1/hanzi_test',
+      'postgresql://test:secret@2130706433/hanzi_test',
       'postgresql://test:secret@localhost/%68anzi_test',
       'postgresql://test:secret@ignored:9999/hanzi_test?host=localhost&port=5432&dbname=ignored',
     ]) expect(() => assertSafeTestDatabaseUrl(test, app)).toThrow(/differ/i)
+  })
+
+  it('normalizes installed-pg IPv6 loopback and IPv4-mapped targets', () => {
+    const application = 'postgresql://app:secret@[::1]:5432/hanzi_test'
+    const cases = [
+      ['postgresql://test:secret@ignored:9999/hanzi_test?host=::1&port=5432', '::1'],
+      ['postgresql://test:secret@[::1]:5432/hanzi_test', '[::1]'],
+      ['postgresql://test:secret@[::ffff:127.0.0.1]:5432/hanzi_test', '[::ffff:7f00:1]'],
+      ['postgresql://test:secret@[::ffff:7f00:1]:5432/hanzi_test', '[::ffff:7f00:1]'],
+    ] as const
+
+    for (const [value, pgHost] of cases) {
+      expect(new Client({ connectionString: value }).connectionParameters.host).toBe(pgHost)
+      expect(effectiveDatabaseTarget(value).host).toBe('loopback')
+      expect(() => assertSafeTestDatabaseUrl(value, application)).toThrow(/differ/i)
+    }
+  })
+
+  it('canonicalizes equivalent non-loopback IPv6 without conflating distinct targets', () => {
+    const compressed = 'postgresql://app:secret@[2001:db8::1]:5432/hanzi_test'
+    const expanded = 'postgresql://test:secret@[2001:0db8:0:0:0:0:0:1]:5432/hanzi_test'
+    const distinct = 'postgresql://test:secret@[2001:db8::2]:5432/hanzi_test'
+
+    expect(new Client({ connectionString: expanded }).connectionParameters.host).toBe('[2001:db8::1]')
+    expect(effectiveDatabaseTarget(expanded).host).toBe('2001:db8::1')
+    expect(() => assertSafeTestDatabaseUrl(expanded, compressed)).toThrow(/differ/i)
+    expect(() => assertSafeTestDatabaseUrl(distinct, compressed)).not.toThrow()
+  })
+
+  it('rejects scoped and malformed effective hosts', () => {
+    for (const value of [
+      'postgresql://localhost/hanzi_test?host=fe80::1%25eth0',
+      'postgresql://localhost/hanzi_test?host=%5B::1',
+      'postgresql://localhost/hanzi_test?host=%5Blocalhost%5D',
+      'postgresql://localhost/hanzi_test?host=2001:::1',
+    ]) expect(() => effectiveDatabaseTarget(value)).toThrow(/PostgreSQL|unsupported|noncanonical/i)
   })
 
   it('uses the installed pg Client parsing contract, including reserved paths and ignored dbname', () => {
