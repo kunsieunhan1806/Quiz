@@ -220,10 +220,13 @@ import { describe, expect, it } from 'vitest'
 import HButton from './HButton.vue'
 
 describe('HButton', () => {
-  it('forwards disabled and uses the primary class', () => {
+  it('blocks native clicks while disabled and emits after being enabled', async () => {
     const wrapper = mount(HButton, { props: { disabled: true }, slots: { default: 'Lưu' } })
-    expect(wrapper.get('button').attributes('disabled')).toBeDefined()
-    expect(wrapper.get('button').classes()).toContain('h-button--primary')
+    ;(wrapper.get('button').element as HTMLButtonElement).click()
+    expect(wrapper.emitted('click')).toBeUndefined()
+    await wrapper.setProps({ disabled: false })
+    ;(wrapper.get('button').element as HTMLButtonElement).click()
+    expect(wrapper.emitted('click')).toHaveLength(1)
   })
 })
 ```

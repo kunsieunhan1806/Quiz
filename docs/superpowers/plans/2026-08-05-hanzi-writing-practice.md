@@ -96,10 +96,9 @@ Add `predev` and `prebuild` in the web workspace so the data is generated before
 npm run build:hanzi-data
 npm run test -w apps/web -- characters.test.ts
 npm run build -w apps/web
-rg -n "cdn|jsdelivr" apps/web/src apps/web/dist
 ```
 
-Expected: tests/build pass; each unique starter character has one JSON; ripgrep finds no CDN reference.
+Expected: tests/build pass and each unique starter character has one JSON. Runtime network isolation is verified in Task 5 instead of inspecting source text.
 
 - [ ] **Step 6: Commit source and deterministic generated assets**
 
@@ -283,6 +282,8 @@ Open the starter deck, start writing, complete one supported character through t
 
 Create a deck with `龘` only, intercept its local JSON with 404, verify the unavailable message and skip action, and verify no completed writing count is added.
 
+In the supported-character journey, listen to every Playwright `request` event from navigation through completed practice and fail the test if any request origin differs from `http://127.0.0.1:8080`. This proves fonts, Hanzi Writer code, and stroke data use the local Dockerized app rather than a CDN.
+
 - [ ] **Step 3: Add build integrity check**
 
 Add `npm run verify:hanzi-data` that compares the starter character set with generated filenames and fails on missing/extra files. Run it in CI before the web build.
@@ -294,10 +295,9 @@ npm run verify:hanzi-data
 npm run typecheck
 npm run test
 npm run test:e2e
-rg -n "cdn|jsdelivr" apps/web/src apps/web/dist
 ```
 
-Expected: all checks pass; no runtime CDN reference.
+Expected: all checks pass; the writing E2E observes no request outside the local app origin.
 
 - [ ] **Step 5: Document and commit**
 
