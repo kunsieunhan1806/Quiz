@@ -3,11 +3,14 @@ import { buildApp } from '../src/app.js'
 import { loadEnv } from '../src/config/env.js'
 
 describe('GET /api/health', () => {
-  it('returns a stable payload and request id', async () => {
-    const app = await buildApp({ logger: false })
+  it('returns a database-confirmed payload and request id', async () => {
+    const app = await buildApp({
+      logger: false,
+      database: { $queryRaw: async () => [{ '?column?': 1 }] },
+    })
     const response = await app.inject({ method: 'GET', url: '/api/health' })
     expect(response.statusCode).toBe(200)
-    expect(response.json()).toEqual({ status: 'ok' })
+    expect(response.json()).toEqual({ status: 'ok', database: 'ok' })
     expect(response.headers['x-request-id']).toBeTruthy()
     await app.close()
   })

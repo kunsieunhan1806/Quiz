@@ -1,0 +1,85 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../apps/api/src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum DeckVisibility {
+  PRIVATE
+  PUBLIC
+}
+
+enum HskLevel {
+  HSK1
+  HSK2
+  HSK3
+  HSK4
+  HSK5
+  HSK6
+}
+
+model User {
+  id              String           @id @default(uuid()) @db.Uuid
+  email           String           @unique
+  passwordHash    String
+  displayName     String
+  timezone        String           @default("Asia/Bangkok")
+  currentStreak   Int              @default(0)
+  lastStudyDate   DateTime?
+  refreshSessions RefreshSession[]
+  decks           Deck[]
+  createdAt       DateTime         @default(now())
+  updatedAt       DateTime         @updatedAt
+}
+
+model RefreshSession {
+  id        String   @id @default(uuid()) @db.Uuid
+  userId    String   @db.Uuid
+  tokenHash String   @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+}
+
+model Deck {
+  id             String         @id @default(uuid()) @db.Uuid
+  ownerId        String         @db.Uuid
+  title          String
+  description    String         @default("")
+  visibility     DeckVisibility @default(PRIVATE)
+  hskLevel       HskLevel?
+  tags           String[]       @default([])
+  sourceDeckId   String?        @db.Uuid
+  isOfficialSeed Boolean        @default(false)
+  owner          User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  sourceDeck     Deck?          @relation("DeckCopies", fields: [sourceDeckId], references: [id], onDelete: SetNull)
+  copies         Deck[]         @relation("DeckCopies")
+  cards          Card[]
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+
+  @@index([ownerId])
+  @@index([visibility, hskLevel])
+}
+
+model Card {
+  id             String   @id @default(uuid()) @db.Uuid
+  deckId         String   @db.Uuid
+  hanzi          String
+  pinyin         String
+  meaningVi      String
+  exampleZh      String?
+  examplePinyin  String?
+  exampleVi      String?
+  position       Int
+  deck           Deck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  createdAt      DateTime @default(now())
+  updatedAt      DateTime @updatedAt
+
+  @@unique([deckId, position])
+  @@index([deckId])
+}

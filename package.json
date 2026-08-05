@@ -12,11 +12,14 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "prisma:generate": "prisma generate",
     "test": "npm run test --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
     "@types/node": "^26.1.2",
+    "prisma": "^7.9.1",
+    "tsx": "^4.23.8",
     "typescript": "5.9",
     "vitest": "^4.1.10"
   }
