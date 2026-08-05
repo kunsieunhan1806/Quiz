@@ -4,8 +4,9 @@ import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'
 import CardEditorRow from './components/CardEditorRow.vue'
-import { DeckSaveError, emptyForm, newCard, toForm, validCard, type DeckForm, useDeckStore } from './decks.store'
+import { DeckContextInvalidated, DeckSaveError, emptyForm, newCard, toForm, validCard, type DeckForm, useDeckStore } from './decks.store'
 import { useAuthStore } from '../auth/auth.store'
+import { DeckApiError } from './decks.api'
 
 const route = useRoute(); const router = useRouter(); const store = useDeckStore(); const auth = useAuthStore()
 const deckId = computed(() => typeof route.params.deckId === 'string' ? route.params.deckId : undefined)
@@ -13,6 +14,7 @@ const form = reactive<DeckForm>(emptyForm())
 const baseline = ref(JSON.stringify(form)); const saving = ref(false); const ready = ref(false); const error = ref<string | null>(null)
 const recoveryId = ref<string | undefined>()
 let draftTimer: ReturnType<typeof setTimeout> | undefined
+let editorGeneration = 0
 const draftKey = computed(() => `hanzi:draft:${auth.user?.id ?? 'anonymous'}:${deckId.value ?? 'new'}`)
 const draftIntent = computed(() => deckId.value ?? 'new')
 const validCards = computed(() => form.cards.filter(validCard).length)
@@ -21,28 +23,35 @@ const publishBlocked = computed(() => validCards.value < 2)
 function snapshot(): string { return JSON.stringify({ title: form.title, description: form.description, visibility: form.visibility, hskLevel: form.hskLevel, tags: form.tags, cards: form.cards.map(({ clientId: _clientId, ...card }) => card) }) }
 function setForm(next: DeckForm): void { Object.assign(form, { ...next, tags: [...next.tags], cards: next.cards.map((card) => ({ ...card })) }) }
 function draftValue(): string { return JSON.stringify({ form: { ...form, cards: form.cards.map(({ clientId: _clientId, ...card }) => card) }, intent: draftIntent.value, recoveryId: draftIntent.value === 'new' ? recoveryId.value : undefined }) }
-function restoreDraft(): void { try { const raw = localStorage.getItem(draftKey.value); if (raw) { const draft = JSON.parse(raw) as { form?: Partial<DeckForm>; intent?: string; recoveryId?: string } & Partial<DeckForm>; if (draft.intent && draft.intent !== draftIntent.value) return; const saved = draft.form ?? draft; recoveryId.value = draftIntent.value === 'new' ? draft.recoveryId : undefined; setForm({ ...emptyForm(), ...saved, cards: (saved.cards ?? []).map((card) => ({ ...newCard(), ...card })) }) } } catch { localStorage.removeItem(draftKey.value) } }
-function queueDraft(): void { if (!ready.value) return; clearTimeout(draftTimer); draftTimer = setTimeout(() => localStorage.setItem(draftKey.value, draftValue()), 500) }
+function restoreDraft(): void { try { const raw = localStorage.getItem(draftKey.value); if (raw) { const draft = JSON.parse(raw) as { form?: Partial<DeckForm>; intent?: string; recoveryId?: string } & Partial<DeckForm>; if (draft.intent && draft.intent !== draftIntent.value) { localStorage.removeItem(draftKey.value); return } const saved = draft.form ?? draft; recoveryId.value = draftIntent.value === 'new' ? draft.recoveryId : undefined; setForm({ ...emptyForm(), ...saved, cards: (saved.cards ?? []).map((card) => ({ ...newCard(), ...card })) }) } } catch { localStorage.removeItem(draftKey.value) } }
+function queueDraft(): void {
+  if (!ready.value) return
+  clearTimeout(draftTimer)
+  const key = draftKey.value; const generation = editorGeneration; const userId = auth.user?.id ?? null; const value = draftValue()
+  draftTimer = setTimeout(() => { if (generation === editorGeneration && userId === (auth.user?.id ?? null) && key === draftKey.value) localStorage.setItem(key, value) }, 500)
+}
 function addCard(): void { if (form.cards.length < 500) form.cards.push(newCard()) }
 function removeCard(index: number): void { form.cards.splice(index, 1) }
 function move(index: number, delta: number): void { const target = index + delta; if (target < 0 || target >= form.cards.length) return; const [card] = form.cards.splice(index, 1); form.cards.splice(target, 0, card) }
 function selectVisibility(value: DeckVisibility): void { if (value === 'PUBLIC' && publishBlocked.value) return; form.visibility = value }
 function validationMessage(): string | null { if (!form.title.trim()) return 'Vui lòng nhập tên bộ thẻ.'; if (form.cards.some((card) => !validCard(card))) return 'Mỗi thẻ cần có Hán tự, Pinyin và nghĩa tiếng Việt.'; if (form.visibility === 'PUBLIC' && publishBlocked.value) return 'Cần ít nhất hai thẻ hợp lệ để công khai bộ thẻ.'; return null }
-function apiMessage(cause: unknown): string { return cause instanceof Error && cause.message ? cause.message : 'Không thể lưu bộ thẻ. Vui lòng thử lại.' }
+function apiMessage(cause: unknown): string { return cause instanceof DeckApiError ? cause.message : 'Không thể lưu bộ thẻ. Vui lòng thử lại.' }
 
 async function save(): Promise<void> {
   error.value = validationMessage(); if (error.value || saving.value) return
+  const generation = editorGeneration; const userId = auth.user?.id ?? null; const key = draftKey.value; const intent = draftIntent.value
   saving.value = true
-  try { const saved = await store.save(deckId.value ?? recoveryId.value, form); recoveryId.value = undefined; clearTimeout(draftTimer); localStorage.removeItem(draftKey.value); baseline.value = snapshot(); await router.replace({ name: 'deck-detail', params: { deckId: saved.id } }) }
-  catch (cause) { recoveryId.value = deckId.value ? undefined : cause instanceof DeckSaveError ? cause.createdId : undefined; clearTimeout(draftTimer); localStorage.setItem(draftKey.value, draftValue()); error.value = apiMessage(cause) }
-  finally { saving.value = false }
+  const active = (): boolean => generation === editorGeneration && userId === (auth.user?.id ?? null) && key === draftKey.value && intent === draftIntent.value
+  try { const saved = await store.save(deckId.value ?? recoveryId.value, form, deckId.value ? undefined : recoveryId.value); if (!active()) return; recoveryId.value = undefined; clearTimeout(draftTimer); localStorage.removeItem(key); baseline.value = snapshot(); await router.replace({ name: 'deck-detail', params: { deckId: saved.id } }) }
+  catch (cause) { if (!active() || cause instanceof DeckContextInvalidated) return; recoveryId.value = deckId.value ? undefined : cause instanceof DeckSaveError ? cause.createdId : recoveryId.value; clearTimeout(draftTimer); localStorage.setItem(key, draftValue()); error.value = apiMessage(cause) }
+  finally { if (active()) saving.value = false }
 }
 function navigateBack(): void { void router.push({ name: 'decks' }) }
 
 watch(form, queueDraft, { deep: true })
 let loadGeneration = 0
 async function initialize(id = deckId.value): Promise<void> {
-  const generation = ++loadGeneration; ready.value = false; error.value = null; recoveryId.value = undefined
+  clearTimeout(draftTimer); const generation = ++loadGeneration; editorGeneration += 1; ready.value = false; saving.value = false; error.value = null; recoveryId.value = undefined; setForm(emptyForm()); store.clearCurrent()
   if (id) { try { const deck = await store.load(id); if (generation !== loadGeneration) return; setForm(toForm(deck)); const serverBaseline = snapshot(); restoreDraft(); baseline.value = serverBaseline } catch (cause) { if (generation === loadGeneration) error.value = apiMessage(cause) } }
   else { setForm(emptyForm()); restoreDraft(); baseline.value = JSON.stringify(emptyForm()) }
   if (generation === loadGeneration) ready.value = true

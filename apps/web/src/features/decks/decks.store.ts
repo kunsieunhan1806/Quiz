@@ -29,40 +29,47 @@ export const useDeckStore = defineStore('decks', () => {
   function reset(): void { operationGeneration += 1; loadGeneration += 1; searchGeneration += 1; owned.value = []; current.value = null; explore.value = null; loading.value = false; error.value = null; ownerId.value = auth.user?.id ?? null }
   watch(() => auth.user?.id ?? null, (id) => { if (id !== ownerId.value) reset() }, { flush: 'sync' })
 
-  async function run<T>(operation: () => Promise<T>): Promise<T> {
-    const generation = ++operationGeneration
+  type Context = { generation: number; userId: string | null }
+  function captureContext(): Context { return { generation: operationGeneration, userId: auth.user?.id ?? null } }
+  function isActive(context: Context): boolean { return context.generation === operationGeneration && context.userId === (auth.user?.id ?? null) && context.userId === ownerId.value }
+  async function privateOperation<T>(operation: () => Promise<T>, publish: (value: T) => void): Promise<T> {
+    const context = captureContext(); const generation = ++operationGeneration
+    const active = (): boolean => isActive({ ...context, generation })
     loading.value = true; error.value = null
-    try { return await operation() } catch (cause) { if (generation === operationGeneration) error.value = cause instanceof Error ? cause.message : 'Đã xảy ra lỗi'; throw cause } finally { if (generation === operationGeneration) loading.value = false }
+    try { const value = await operation(); if (!active()) throw new DeckContextInvalidated(); publish(value); return value }
+    catch (cause) { if (active()) error.value = cause instanceof Error ? cause.message : 'Đã xảy ra lỗi'; throw cause }
+    finally { if (active()) loading.value = false }
   }
-  async function loadOwned(): Promise<void> { owned.value = await run(decksApi.listOwned) }
+  async function loadOwned(): Promise<void> { await privateOperation(decksApi.listOwned, (decks) => { owned.value = decks }) }
   let loadGeneration = 0
   let searchGeneration = 0
-  async function load(id: string): Promise<DeckDetail> { const generation = ++loadGeneration; const deck = await run(() => decksApi.get(id)); if (generation === loadGeneration) current.value = deck; return deck }
+  async function load(id: string): Promise<DeckDetail> { const generation = ++loadGeneration; return privateOperation(() => decksApi.get(id), (deck) => { if (generation === loadGeneration) current.value = deck }) }
   async function search(filters: ExploreFilters): Promise<void> {
     const generation = ++searchGeneration; const operation = ++operationGeneration; loading.value = true; error.value = null
     try { const result = await decksApi.explore(filters); if (generation === searchGeneration) explore.value = result }
     catch (cause) { if (generation === searchGeneration && operation === operationGeneration) { error.value = cause instanceof Error ? cause.message : 'Đã xảy ra lỗi'; throw cause } }
     finally { if (generation === searchGeneration && operation === operationGeneration) loading.value = false }
   }
-  async function save(id: string | undefined, form: DeckForm): Promise<DeckDetail> {
+  async function save(id: string | undefined, form: DeckForm, recoveryId?: string): Promise<DeckDetail> {
     const input = toInput(form)
     const cards = toCards(form.cards)
-    return run(async () => {
+    return privateOperation(async () => {
       let createdId: string | undefined
       let saved = id ? await decksApi.update(id, { ...input, visibility: 'PRIVATE' }) : await decksApi.create({ ...input, visibility: 'PRIVATE' })
       if (!id) createdId = saved.id
       try {
         saved = await decksApi.replaceCards(saved.id, cards)
         if (input.visibility === 'PUBLIC') saved = await decksApi.update(saved.id, { visibility: 'PUBLIC' })
-      } catch (cause) { if (createdId) throw new DeckSaveError(cause, createdId); throw cause }
+      } catch (cause) { if (createdId ?? recoveryId) throw new DeckSaveError(cause, createdId ?? recoveryId!); throw cause }
+      return saved
+    }, (saved) => {
       current.value = saved
       const index = owned.value.findIndex((deck) => deck.id === saved.id)
       if (index >= 0) owned.value.splice(index, 1, saved); else owned.value.unshift(saved)
-      return saved
     })
   }
-  async function deleteDeck(id: string): Promise<void> { await run(() => decksApi.remove(id)); owned.value = owned.value.filter((deck) => deck.id !== id); if (current.value?.id === id) current.value = null }
-  async function copy(id: string): Promise<DeckDetail> { const copied = await run(() => decksApi.copy(id)); current.value = copied; owned.value.unshift(copied); return copied }
+  async function deleteDeck(id: string): Promise<void> { await privateOperation(() => decksApi.remove(id), () => { owned.value = owned.value.filter((deck) => deck.id !== id); if (current.value?.id === id) current.value = null }) }
+  async function copy(id: string): Promise<DeckDetail> { return privateOperation(() => decksApi.copy(id), (copied) => { current.value = copied; owned.value.unshift(copied) }) }
   function clearCurrent(): void { current.value = null; error.value = null }
   return { owned, current, explore, loading, error, canPublish, loadOwned, load, search, save, deleteDeck, copy, clearCurrent, reset }
 })
@@ -70,3 +77,5 @@ export const useDeckStore = defineStore('decks', () => {
 export class DeckSaveError extends Error {
   constructor(readonly cause: unknown, readonly createdId: string) { super('DECK_SAVE_PARTIAL') }
 }
+
+export class DeckContextInvalidated extends Error { constructor() { super('DECK_CONTEXT_INVALIDATED') } }

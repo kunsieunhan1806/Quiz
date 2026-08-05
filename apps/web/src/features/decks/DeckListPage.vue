@@ -7,7 +7,7 @@ import { useDeckStore } from './decks.store'
 
 const store = useDeckStore(); const router = useRouter(); const deleting = ref<string | null>(null); const deletingNow = ref(false); const deleteDialog = ref<HTMLElement | null>(null); const deleteTrigger = ref<HTMLElement | null>(null)
 onMounted(() => { void store.loadOwned().catch(() => undefined) })
-async function confirmDelete(): Promise<void> { if (!deleting.value || deletingNow.value) return; deletingNow.value = true; try { await store.deleteDeck(deleting.value); deleting.value = null } finally { deletingNow.value = false } }
+async function confirmDelete(): Promise<void> { if (!deleting.value || deletingNow.value) return; deletingNow.value = true; try { await store.deleteDeck(deleting.value); deleting.value = null; await nextTick(); (document.querySelector('[data-testid="create-deck"]') as HTMLElement | null)?.focus() } finally { deletingNow.value = false } }
 watch(deleting, async (id) => { if (id) { await nextTick(); deleteDialog.value?.focus() } })
 function openDelete(id: string, trigger: Event): void { deleteTrigger.value = trigger.currentTarget as HTMLElement; deleting.value = id }
 async function closeDelete(): Promise<void> { deleting.value = null; await nextTick(); deleteTrigger.value?.focus() }
@@ -15,7 +15,7 @@ function trapFocus(event: KeyboardEvent): void { if (event.key !== 'Tab' || !del
 </script>
 
 <template>
-  <section aria-labelledby="decks-title"><div :aria-hidden="Boolean(deleting) || undefined" :inert="Boolean(deleting) || undefined"><div class="heading"><div><p class="eyebrow">Thư viện cá nhân</p><h1 id="decks-title">Bộ thẻ của tôi</h1></div><HButton type="button" @click="router.push({ name: 'deck-new' })">Tạo bộ thẻ</HButton></div>
+  <section aria-labelledby="decks-title"><div :aria-hidden="Boolean(deleting) || undefined" :inert="Boolean(deleting) || undefined"><div class="heading"><div><p class="eyebrow">Thư viện cá nhân</p><h1 id="decks-title">Bộ thẻ của tôi</h1></div><HButton type="button" data-testid="create-deck" @click="router.push({ name: 'deck-new' })">Tạo bộ thẻ</HButton></div>
     <p v-if="store.loading" class="status">Đang tải bộ thẻ…</p><p v-else-if="store.error" role="alert" class="alert">Không thể tải bộ thẻ. <button type="button" @click="store.loadOwned().catch(() => undefined)">Thử lại</button></p>
     <div v-else-if="store.owned.length" class="deck-grid"><div v-for="deck in store.owned" :key="deck.id" class="deck-item"><DeckCard :deck="deck" /><div class="owner-actions"><button type="button" @click="router.push({ name: 'deck-edit', params: { deckId: deck.id } })">Chỉnh sửa</button><button type="button" class="danger" @click="openDelete(deck.id, $event)">Xóa</button></div></div></div>
     <div v-else class="empty"><h2>Chưa có bộ thẻ nào</h2><p>Tạo bộ thẻ đầu tiên để bắt đầu học theo cách của bạn.</p><HButton type="button" @click="router.push({ name: 'deck-new' })">Tạo bộ thẻ</HButton></div></div>

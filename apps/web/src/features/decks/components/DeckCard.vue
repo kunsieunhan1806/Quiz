@@ -5,6 +5,7 @@ import { useRouter } from 'vue-router'
 import HBadge from '../../../components/ui/HBadge.vue'
 import { useAuthStore } from '../../auth/auth.store'
 import { useDeckStore } from '../decks.store'
+import { DeckContextInvalidated } from '../decks.store'
 
 const props = defineProps<{ deck: DeckDetail }>()
 const router = useRouter()
@@ -12,10 +13,11 @@ const auth = useAuthStore(); const store = useDeckStore(); const copying = ref(f
 async function copy(): Promise<void> {
   if (!auth.isAuthenticated) { await router.push({ name: 'login', query: { redirect: `/decks/${props.deck.id}` } }); return }
   if (copying.value) return
+  const userId = auth.user?.id; const deckId = props.deck.id
   copying.value = true; error.value = null
-  try { const copied = await store.copy(props.deck.id); await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) }
-  catch { error.value = 'Không thể sao chép bộ thẻ. Vui lòng thử lại.' }
-  finally { copying.value = false }
+  try { const copied = await store.copy(deckId); if (auth.user?.id !== userId || props.deck.id !== deckId) return; await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) }
+  catch (cause) { if (!(cause instanceof DeckContextInvalidated) && auth.user?.id === userId && props.deck.id === deckId) error.value = 'Không thể sao chép bộ thẻ. Vui lòng thử lại.' }
+  finally { if (auth.user?.id === userId && props.deck.id === deckId) copying.value = false }
 }
 </script>
 

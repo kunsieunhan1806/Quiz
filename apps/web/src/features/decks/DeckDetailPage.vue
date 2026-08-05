@@ -4,16 +4,17 @@ import { useRoute, useRouter } from 'vue-router'
 import HBadge from '../../components/ui/HBadge.vue'
 import HButton from '../../components/ui/HButton.vue'
 import { DeckApiError } from './decks.api'
-import { useDeckStore } from './decks.store'
+import { DeckContextInvalidated, useDeckStore } from './decks.store'
+import { useAuthStore } from '../auth/auth.store'
 
-const route = useRoute(); const router = useRouter(); const store = useDeckStore(); const copying = ref(false); const error = ref<string | null>(null)
+const route = useRoute(); const router = useRouter(); const store = useDeckStore(); const auth = useAuthStore(); const copying = ref(false); const error = ref<string | null>(null)
 const id = computed(() => String(route.params.deckId))
 const deleting = ref(false); const deletingNow = ref(false); const deleteDialog = ref<HTMLElement | null>(null); const deleteTrigger = ref<HTMLElement | null>(null)
 let loadGeneration = 0
 async function load(): Promise<void> { const generation = ++loadGeneration; error.value = null; store.clearCurrent(); try { await store.load(id.value) } catch (cause) { if (generation === loadGeneration) error.value = cause instanceof DeckApiError && cause.status === 404 ? 'Không tìm thấy bộ thẻ hoặc bạn không có quyền xem.' : 'Không thể tải bộ thẻ. Vui lòng thử lại.' } }
 watch(id, () => { void load() }, { immediate: true })
 watch(deleting, async (open) => { if (open) { await nextTick(); deleteDialog.value?.focus() } })
-async function copy(): Promise<void> { if (copying.value) return; copying.value = true; error.value = null; try { const copied = await store.copy(id.value); await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) } catch (cause) { if (cause instanceof DeckApiError && cause.status === 401) await router.push({ name: 'login', query: { redirect: `/decks/${id.value}` } }); else error.value = 'Không thể sao chép bộ thẻ. Vui lòng thử lại.' } finally { copying.value = false } }
+async function copy(): Promise<void> { if (copying.value) return; const userId = auth.user?.id; const sourceId = id.value; copying.value = true; error.value = null; try { const copied = await store.copy(sourceId); if (auth.user?.id !== userId || id.value !== sourceId) return; await router.push({ name: 'deck-detail', params: { deckId: copied.id } }) } catch (cause) { if (cause instanceof DeckContextInvalidated || auth.user?.id !== userId || id.value !== sourceId) return; if (cause instanceof DeckApiError && cause.status === 401) await router.push({ name: 'login', query: { redirect: `/decks/${sourceId}` } }); else error.value = 'Không thể sao chép bộ thẻ. Vui lòng thử lại.' } finally { if (auth.user?.id === userId && id.value === sourceId) copying.value = false } }
 async function remove(): Promise<void> { if (deletingNow.value) return; deletingNow.value = true; try { await store.deleteDeck(id.value); await router.replace({ name: 'decks' }) } catch { error.value = 'Không thể xóa bộ thẻ. Vui lòng thử lại.' } finally { deletingNow.value = false } }
 function openDelete(trigger: Event): void { deleteTrigger.value = trigger.currentTarget as HTMLElement; deleting.value = true }
 async function closeDelete(): Promise<void> { deleting.value = false; await nextTick(); deleteTrigger.value?.focus() }
