@@ -1,4 +1,4 @@
-import { createRouter, createWebHistory, type RouteRecordRaw } from 'vue-router'
+import { createRouter, createWebHistory, type RouteRecordRaw, type RouterScrollBehavior } from 'vue-router'
 import AppLayout from '../layouts/AppLayout.vue'
 import PublicLayout from '../layouts/PublicLayout.vue'
 import LandingPage from '../pages/LandingPage.vue'
@@ -24,4 +24,10 @@ const routes: RouteRecordRaw[] = [
   { path: '/:pathMatch(.*)*', component: NotFoundPage },
 ]
 
-export const router = createRouter({ history: createWebHistory(), routes })
+const scrollBehavior: RouterScrollBehavior = (to, _from, savedPosition) => {
+  if (savedPosition) return savedPosition
+  if (to.hash) return { el: to.hash }
+  return { top: 0 }
+}
+
+export const router = createRouter({ history: createWebHistory(), routes, scrollBehavior })
