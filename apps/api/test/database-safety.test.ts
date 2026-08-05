@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
+import { Client } from 'pg'
 import { assertSafeTestDatabaseUrl, resetDatabase } from './database.js'
+import { effectiveDatabaseTarget } from '../src/db/test-database-safety.js'
 
 describe('integration database safety', () => {
   it('refuses a missing test URL before any destructive operation', () => {
@@ -22,12 +24,19 @@ describe('integration database safety', () => {
       'postgresql://test:secret@localhost:5432/hanzi_test',
       'postgresql://test:secret@127.0.0.1/hanzi_test',
       'postgresql://test:secret@localhost/%68anzi_test',
-      'postgresql://test:secret@ignored:9999/ignored?host=localhost&port=5432&dbname=hanzi_test',
+      'postgresql://test:secret@ignored:9999/hanzi_test?host=localhost&port=5432&dbname=ignored',
     ]) expect(() => assertSafeTestDatabaseUrl(test, app)).toThrow(/differ/i)
   })
 
+  it('uses the installed pg Client parsing contract, including reserved paths and ignored dbname', () => {
+    for (const value of ['postgres://u:p@localhost/%5Ftest', 'postgresql://u:p@localhost/a%2Fb', 'postgresql://u:p@ignored:9999/hanzi_test?host=localhost&port=5432&dbname=ignored']) {
+      const parsed = new Client({ connectionString: value }).connectionParameters
+      expect(effectiveDatabaseTarget(value)).toMatchObject({ host: ['localhost', '127.0.0.1', '::1'].includes(parsed.host) ? 'loopback' : parsed.host, port: Number(parsed.port), database: parsed.database })
+    }
+  })
+
   it('rejects malformed, multi-host, and ambiguous effective targets', () => {
-    for (const value of ['postgresql://localhost/test_db?host=one&host=two', 'postgresql://localhost/test_db?port=abc', 'postgresql://localhost/test_db?dbname=a&database=b', 'postgresql://localhost/test_db?host=a,b']) {
+    for (const value of ['postgresql://localhost/test_db?host=one&host=two', 'postgresql://localhost/test_db?port=abc', 'postgresql://localhost/test_db?host=a,b']) {
       expect(() => assertSafeTestDatabaseUrl(value, 'postgresql://localhost/app')).toThrow()
     }
   })
