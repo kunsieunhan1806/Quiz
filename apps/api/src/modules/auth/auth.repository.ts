@@ -1,4 +1,4 @@
-import type { PrismaClient } from '../../generated/prisma/client.js'
+import type { Prisma, PrismaClient } from '../../generated/prisma/client.js'
 
 export type PublicUser = {
   id: string
@@ -40,6 +40,7 @@ export class AuthRepository {
 
   async createRefreshSession(data: {
     userId: string
+    familyId: string
     tokenHash: string
     expiresAt: Date
   }): Promise<void> {
@@ -56,20 +57,32 @@ export class AuthRepository {
         where: { tokenHash: data.oldTokenHash },
         include: { user: { select: publicUserSelect } },
       })
-      if (!session || session.revokedAt || session.expiresAt <= new Date()) {
+      if (!session) {
+        return null
+      }
+
+      const revokedAt = new Date()
+      if (session.revokedAt || session.expiresAt <= revokedAt) {
+        await revokeActiveFamily(transaction, session.familyId, revokedAt)
         return null
       }
 
       const revoked = await transaction.refreshSession.updateMany({
         where: { id: session.id, revokedAt: null },
-        data: { revokedAt: new Date() },
+        data: { revokedAt },
       })
       if (revoked.count !== 1) {
+        await revokeActiveFamily(transaction, session.familyId, revokedAt)
         return null
       }
 
       await transaction.refreshSession.create({
-        data: { userId: session.userId, tokenHash: data.newTokenHash, expiresAt: data.expiresAt },
+        data: {
+          userId: session.userId,
+          familyId: session.familyId,
+          tokenHash: data.newTokenHash,
+          expiresAt: data.expiresAt,
+        },
       })
       return session.user
     })
@@ -89,3 +102,14 @@ const publicUserSelect = {
   displayName: true,
   timezone: true,
 } as const
+
+async function revokeActiveFamily(
+  transaction: Prisma.TransactionClient,
+  familyId: string,
+  revokedAt: Date,
+): Promise<void> {
+  await transaction.refreshSession.updateMany({
+    where: { familyId, revokedAt: null },
+    data: { revokedAt },
+  })
+}

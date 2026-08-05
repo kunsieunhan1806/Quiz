@@ -102,4 +102,19 @@ describe('user authorization API', () => {
     expect(response.statusCode).toBe(400)
     expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED' })
   })
+
+  it('treats a deleted authenticated user as unauthenticated when updating the profile', async () => {
+    const instance = await app()
+    const accessToken = await registeredAccessToken(instance)
+    await prisma.user.delete({ where: { email: registerPayload.email } })
+    const response = await instance.inject({
+      method: 'PATCH',
+      url: '/api/v1/users/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { displayName: 'Still Learner' },
+    })
+
+    expect(response.statusCode).toBe(401)
+    expect(response.json().error).toMatchObject({ code: 'AUTH_REQUIRED' })
+  })
 })

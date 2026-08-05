@@ -18,7 +18,16 @@ export async function buildApp(
   const app = Fastify({
     logger: options.logger === false ? false : {
       redact: {
-        paths: ['req.headers.authorization', 'req.headers.cookie', 'req.body.password', 'req.body.token'],
+        paths: [
+          'req.headers.authorization',
+          'req.headers.cookie',
+          'req.body.password',
+          'req.body.token',
+          '*.authorization',
+          '*.cookie',
+          '*.password',
+          '*.token',
+        ],
         censor: '[REDACTED]',
       },
     },

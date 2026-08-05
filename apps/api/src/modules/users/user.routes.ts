@@ -1,5 +1,6 @@
 import { Type } from '@sinclair/typebox'
 import type { FastifyInstance } from 'fastify'
+import { Prisma } from '../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../errors.js'
 import { AuthRepository } from '../auth/auth.repository.js'
@@ -32,11 +33,17 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
     if (input.timezone && !isIanaTimezone(input.timezone)) {
       throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed')
     }
-    const user = await repository.updatePublicUser(request.user.id, {
-      displayName,
-      timezone: input.timezone,
-    })
-    return user
+    try {
+      return await repository.updatePublicUser(request.user.id, {
+        displayName,
+        timezone: input.timezone,
+      })
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2025') {
+        throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required')
+      }
+      throw error
+    }
   })
 }
 

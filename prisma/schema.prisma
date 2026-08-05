@@ -38,11 +38,14 @@ model User {
 model RefreshSession {
   id        String   @id @default(uuid()) @db.Uuid
   userId    String   @db.Uuid
+  familyId  String   @db.Uuid
   tokenHash String   @unique
   expiresAt DateTime
   revokedAt DateTime?
   user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   createdAt DateTime @default(now())
+
+  @@index([familyId, revokedAt])
 }
 
 model Deck {

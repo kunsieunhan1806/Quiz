@@ -1,4 +1,5 @@
-import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import argon2 from 'argon2'
+import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { prisma } from '../src/db/prisma.js'
 import { resetDatabase } from './database.js'
@@ -14,6 +15,10 @@ function cookieValue(setCookie: string): string {
   return setCookie.split(';', 1)[0].split('=', 2)[1]
 }
 
+function accessTokenClaims(accessToken: string): Record<string, unknown> {
+  return JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'))
+}
+
 describe('authentication API', () => {
   const apps: Awaited<ReturnType<typeof buildApp>>[] = []
 
@@ -26,8 +31,8 @@ describe('authentication API', () => {
     await prisma.$disconnect()
   })
 
-  async function app(logger = false) {
-    const instance = await buildApp({ logger, jwtAccessSecret })
+  async function app(logger = false, nodeEnv = 'test') {
+    const instance = await buildApp({ logger, jwtAccessSecret, nodeEnv })
     apps.push(instance)
     return instance
   }
@@ -94,6 +99,87 @@ describe('authentication API', () => {
     expect(JSON.stringify(response.json())).not.toContain('passwordHash')
   })
 
+  it('performs Argon2 verification for known and unknown login identities', async () => {
+    const instance = await app()
+    const verify = vi.spyOn(argon2, 'verify')
+    await instance.inject({ method: 'POST', url: '/api/v1/auth/register', payload: registerPayload })
+
+    const known = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: registerPayload.email, password: 'not the registered password' },
+    })
+    const unknown = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: 'absent@example.com', password: 'not the registered password' },
+    })
+
+    expect([known.statusCode, unknown.statusCode]).toEqual([401, 401])
+    expect(verify).toHaveBeenCalledTimes(2)
+    verify.mockRestore()
+  })
+
+  it('issues principal-only access JWTs with a 15-minute lifetime for register, login, and refresh', async () => {
+    const instance = await app()
+    const registered = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/register', payload: registerPayload,
+    })
+    const loggedIn = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: registerPayload.email, password: registerPayload.password },
+    })
+    const refreshed = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      headers: { cookie: `hanzi_refresh=${cookieValue(registered.headers['set-cookie'] as string)}` },
+    })
+
+    for (const response of [registered, loggedIn, refreshed]) {
+      expect(response.statusCode).toBeLessThan(300)
+      const claims = accessTokenClaims(response.json().accessToken)
+      expect(Object.keys(claims).filter((key) => !['iat', 'exp'].includes(key)).sort()).toEqual(['email', 'id'])
+      expect(claims).toMatchObject({ id: expect.any(String), email: 'learner@example.com' })
+      expect((claims.exp as number) - (claims.iat as number)).toBe(15 * 60)
+    }
+  })
+
+  it('sets Secure on refresh cookies only in production', async () => {
+    const production = await app(false, 'production')
+    const response = await production.inject({
+      method: 'POST', url: '/api/v1/auth/register', payload: registerPayload,
+    })
+
+    expect(response.statusCode).toBe(201)
+    expect(response.headers['set-cookie']).toMatch(/Secure/)
+  })
+
+  it('redacts credentials from actual Fastify logger output', async () => {
+    const writes: string[] = []
+    const write = vi.spyOn(process.stdout, 'write').mockImplementation(((chunk) => {
+      writes.push(String(chunk))
+      return true
+    }) as typeof process.stdout.write)
+    const instance = await app(true)
+
+    instance.log.info({
+      credentials: {
+        authorization: 'Bearer access-secret',
+        cookie: 'hanzi_refresh=refresh-secret',
+        password: 'password-secret',
+        token: 'body-token-secret',
+      },
+    }, 'redaction regression')
+
+    expect(writes.join('')).not.toContain('access-secret')
+    expect(writes.join('')).not.toContain('refresh-secret')
+    expect(writes.join('')).not.toContain('password-secret')
+    expect(writes.join('')).not.toContain('body-token-secret')
+    expect(writes.join('')).toContain('[REDACTED]')
+    write.mockRestore()
+  })
+
   it('rotates refresh sessions and rejects reuse of the previous refresh cookie', async () => {
     const instance = await app()
     const registered = await instance.inject({
@@ -113,7 +199,45 @@ describe('authentication API', () => {
     })
     expect(reused.statusCode).toBe(401)
     expect(reused.json().error).toMatchObject({ code: 'REFRESH_REUSED' })
-    await expect(prisma.refreshSession.count({ where: { revokedAt: null } })).resolves.toBe(1)
+    await expect(prisma.refreshSession.count({ where: { revokedAt: null } })).resolves.toBe(0)
+  })
+
+  it('contains an attacker-first refresh replay by revoking its active successor', async () => {
+    const instance = await app()
+    const registered = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/register', payload: registerPayload,
+    })
+    const stolenCookie = cookieValue(registered.headers['set-cookie'] as string)
+    const attacker = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/refresh', headers: { cookie: `hanzi_refresh=${stolenCookie}` },
+    })
+    const successorCookie = cookieValue(attacker.headers['set-cookie'] as string)
+    const replay = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/refresh', headers: { cookie: `hanzi_refresh=${stolenCookie}` },
+    })
+    const successor = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/refresh', headers: { cookie: `hanzi_refresh=${successorCookie}` },
+    })
+
+    expect(attacker.statusCode).toBe(200)
+    expect(replay.statusCode).toBe(401)
+    expect(successor.statusCode).toBe(401)
+    await expect(prisma.refreshSession.count({ where: { revokedAt: null } })).resolves.toBe(0)
+  })
+
+  it('contains concurrent refresh rotation by revoking the resulting session family', async () => {
+    const instance = await app()
+    const registered = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/register', payload: registerPayload,
+    })
+    const oldCookie = cookieValue(registered.headers['set-cookie'] as string)
+    const results = await Promise.all([
+      instance.inject({ method: 'POST', url: '/api/v1/auth/refresh', headers: { cookie: `hanzi_refresh=${oldCookie}` } }),
+      instance.inject({ method: 'POST', url: '/api/v1/auth/refresh', headers: { cookie: `hanzi_refresh=${oldCookie}` } }),
+    ])
+
+    expect(results.map((response) => response.statusCode).sort()).toEqual([200, 401])
+    await expect(prisma.refreshSession.count({ where: { revokedAt: null } })).resolves.toBe(0)
   })
 
   it('revokes a refresh session and clears the cookie on logout', async () => {

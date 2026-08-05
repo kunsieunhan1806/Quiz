@@ -1,10 +1,11 @@
 import argon2 from 'argon2'
-import { createHash, randomBytes } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { Prisma } from '../../generated/prisma/client.js'
 import { AppError } from '../../errors.js'
 import { AuthRepository, type PublicUser } from './auth.repository.js'
 
 const refreshSessionLifetimeMs = 30 * 24 * 60 * 60 * 1000
+const dummyPasswordHash = '$argon2id$v=19$m=65536,p=4,t=3$6lNhub8FY4EPGo4MANEbyA$HvI6ZzhylJNSZnesppgugLtA7uG2o9KtrdCssGgAXBc'
 
 export type AuthResult = {
   accessToken: string
@@ -42,7 +43,8 @@ export class AuthService {
 
   async login(input: { email: string; password: string }): Promise<AuthResult> {
     const user = await this.repository.findUserByEmail(input.email.trim().toLowerCase())
-    if (!user || !(await argon2.verify(user.passwordHash, input.password))) {
+    const passwordMatches = await argon2.verify(user?.passwordHash ?? dummyPasswordHash, input.password)
+    if (!user || !passwordMatches) {
       throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password')
     }
     return this.createSession(user)
@@ -58,7 +60,7 @@ export class AuthService {
     if (!user) {
       throw new AppError(401, 'REFRESH_REUSED', 'Refresh session is no longer valid')
     }
-    return { accessToken: this.signAccessToken(user), refreshToken: newRefreshToken, user }
+    return { accessToken: this.signAccessToken(principal(user)), refreshToken: newRefreshToken, user }
   }
 
   async logout(refreshToken: string | undefined): Promise<void> {
@@ -71,10 +73,11 @@ export class AuthService {
     const refreshToken = generateRefreshToken()
     await this.repository.createRefreshSession({
       userId: user.id,
+      familyId: randomUUID(),
       tokenHash: hashRefreshToken(refreshToken),
       expiresAt: refreshSessionExpiry(),
     })
-    return { accessToken: this.signAccessToken(user), refreshToken, user }
+    return { accessToken: this.signAccessToken(principal(user)), refreshToken, user }
   }
 }
 
@@ -92,4 +95,8 @@ function refreshSessionExpiry(): Date {
 
 function isValidDisplayName(displayName: string): boolean {
   return displayName.length >= 2 && displayName.length <= 50
+}
+
+function principal(user: PublicUser): Pick<PublicUser, 'id' | 'email'> {
+  return { id: user.id, email: user.email }
 }
