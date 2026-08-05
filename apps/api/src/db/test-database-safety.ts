@@ -1,3 +1,6 @@
+import { isIP } from 'node:net'
+import { Client } from 'pg'
+
 export function assertSafeTestDatabaseUrl(testDatabaseUrl: string | undefined, databaseUrl: string | undefined): void {
   if (!testDatabaseUrl) throw new Error('TEST_DATABASE_URL is required before integration database writes')
   if (!databaseUrl) throw new Error('DATABASE_URL is required to prove TEST_DATABASE_URL is different')
@@ -22,7 +25,12 @@ export function effectiveDatabaseTarget(value: string, label = 'PostgreSQL URL')
 }
 
 function normalizeHost(value: string): string {
-  const host = value.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
-  return ['localhost', '127.0.0.1', '::1'].includes(host) ? 'loopback' : host
+  const raw = value.toLowerCase().replace(/\.$/, '').replace(/^\[|\]$/g, '')
+  let host: string
+  try { host = new URL(`http://${raw}`).hostname.replace(/^\[|\]$/g, '') } catch { throw new Error('PostgreSQL URL has a noncanonical host') }
+  const mapped = host.match(/^::ffff:(\d+\.\d+\.\d+\.\d+)$/i)?.[1]
+  const ipv4 = mapped ?? host
+  if (ipv4 === '::1' || ipv4 === 'localhost' || ipv4.endsWith('.localhost')) return 'loopback'
+  if (isIP(ipv4) === 4 && Number(ipv4.split('.')[0]) === 127) return 'loopback'
+  return host
 }
-import { Client } from 'pg'

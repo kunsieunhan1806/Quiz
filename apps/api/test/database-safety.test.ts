@@ -23,6 +23,7 @@ describe('integration database safety', () => {
     for (const test of [
       'postgresql://test:secret@localhost:5432/hanzi_test',
       'postgresql://test:secret@127.0.0.1/hanzi_test',
+      'postgresql://test:secret@127.1/hanzi_test',
       'postgresql://test:secret@localhost/%68anzi_test',
       'postgresql://test:secret@ignored:9999/hanzi_test?host=localhost&port=5432&dbname=ignored',
     ]) expect(() => assertSafeTestDatabaseUrl(test, app)).toThrow(/differ/i)
