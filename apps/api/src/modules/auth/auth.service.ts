@@ -1,0 +1,95 @@
+import argon2 from 'argon2'
+import { createHash, randomBytes } from 'node:crypto'
+import { Prisma } from '../../generated/prisma/client.js'
+import { AppError } from '../../errors.js'
+import { AuthRepository, type PublicUser } from './auth.repository.js'
+
+const refreshSessionLifetimeMs = 30 * 24 * 60 * 60 * 1000
+
+export type AuthResult = {
+  accessToken: string
+  refreshToken: string
+  user: PublicUser
+}
+
+export class AuthService {
+  constructor(
+    private readonly repository: AuthRepository,
+    private readonly signAccessToken: (user: Pick<PublicUser, 'id' | 'email'>) => string,
+  ) {}
+
+  async register(input: { email: string; password: string; displayName: string }): Promise<AuthResult> {
+    const email = input.email.trim().toLowerCase()
+    const displayName = input.displayName.trim()
+    if (!isValidDisplayName(displayName)) {
+      throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed')
+    }
+    const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id })
+    try {
+      const user = await this.repository.createUser({
+        email,
+        passwordHash,
+        displayName,
+      })
+      return this.createSession(user)
+    } catch (error) {
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
+        throw new AppError(409, 'EMAIL_TAKEN', 'Email is already registered')
+      }
+      throw error
+    }
+  }
+
+  async login(input: { email: string; password: string }): Promise<AuthResult> {
+    const user = await this.repository.findUserByEmail(input.email.trim().toLowerCase())
+    if (!user || !(await argon2.verify(user.passwordHash, input.password))) {
+      throw new AppError(401, 'INVALID_CREDENTIALS', 'Invalid email or password')
+    }
+    return this.createSession(user)
+  }
+
+  async refresh(refreshToken: string): Promise<AuthResult> {
+    const newRefreshToken = generateRefreshToken()
+    const user = await this.repository.rotateRefreshSession({
+      oldTokenHash: hashRefreshToken(refreshToken),
+      newTokenHash: hashRefreshToken(newRefreshToken),
+      expiresAt: refreshSessionExpiry(),
+    })
+    if (!user) {
+      throw new AppError(401, 'REFRESH_REUSED', 'Refresh session is no longer valid')
+    }
+    return { accessToken: this.signAccessToken(user), refreshToken: newRefreshToken, user }
+  }
+
+  async logout(refreshToken: string | undefined): Promise<void> {
+    if (refreshToken) {
+      await this.repository.revokeRefreshSession(hashRefreshToken(refreshToken))
+    }
+  }
+
+  private async createSession(user: PublicUser): Promise<AuthResult> {
+    const refreshToken = generateRefreshToken()
+    await this.repository.createRefreshSession({
+      userId: user.id,
+      tokenHash: hashRefreshToken(refreshToken),
+      expiresAt: refreshSessionExpiry(),
+    })
+    return { accessToken: this.signAccessToken(user), refreshToken, user }
+  }
+}
+
+export function hashRefreshToken(token: string): string {
+  return createHash('sha256').update(token).digest('hex')
+}
+
+function generateRefreshToken(): string {
+  return randomBytes(32).toString('base64url')
+}
+
+function refreshSessionExpiry(): Date {
+  return new Date(Date.now() + refreshSessionLifetimeMs)
+}
+
+function isValidDisplayName(displayName: string): boolean {
+  return displayName.length >= 2 && displayName.length <= 50
+}

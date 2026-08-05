@@ -1,0 +1,91 @@
+import type { PrismaClient } from '../../generated/prisma/client.js'
+
+export type PublicUser = {
+  id: string
+  email: string
+  displayName: string
+  timezone: string
+}
+
+type StoredUser = PublicUser & { passwordHash: string }
+
+export class AuthRepository {
+  constructor(private readonly database: PrismaClient) {}
+
+  async createUser(data: {
+    email: string
+    passwordHash: string
+    displayName: string
+  }): Promise<PublicUser> {
+    return this.database.user.create({ data, select: publicUserSelect })
+  }
+
+  async findUserByEmail(email: string): Promise<StoredUser | null> {
+    return this.database.user.findUnique({
+      where: { email },
+      select: { ...publicUserSelect, passwordHash: true },
+    })
+  }
+
+  async findPublicUserById(id: string): Promise<PublicUser | null> {
+    return this.database.user.findUnique({ where: { id }, select: publicUserSelect })
+  }
+
+  async updatePublicUser(
+    id: string,
+    data: { displayName?: string; timezone?: string },
+  ): Promise<PublicUser> {
+    return this.database.user.update({ where: { id }, data, select: publicUserSelect })
+  }
+
+  async createRefreshSession(data: {
+    userId: string
+    tokenHash: string
+    expiresAt: Date
+  }): Promise<void> {
+    await this.database.refreshSession.create({ data })
+  }
+
+  async rotateRefreshSession(data: {
+    oldTokenHash: string
+    newTokenHash: string
+    expiresAt: Date
+  }): Promise<PublicUser | null> {
+    return this.database.$transaction(async (transaction) => {
+      const session = await transaction.refreshSession.findUnique({
+        where: { tokenHash: data.oldTokenHash },
+        include: { user: { select: publicUserSelect } },
+      })
+      if (!session || session.revokedAt || session.expiresAt <= new Date()) {
+        return null
+      }
+
+      const revoked = await transaction.refreshSession.updateMany({
+        where: { id: session.id, revokedAt: null },
+        data: { revokedAt: new Date() },
+      })
+      if (revoked.count !== 1) {
+        return null
+      }
+
+      await transaction.refreshSession.create({
+        data: { userId: session.userId, tokenHash: data.newTokenHash, expiresAt: data.expiresAt },
+      })
+      return session.user
+    })
+  }
+
+  async revokeRefreshSession(tokenHash: string): Promise<void> {
+    await this.database.refreshSession.updateMany({
+      where: { tokenHash, revokedAt: null },
+      data: { revokedAt: new Date() },
+    })
+  }
+}
+
+const publicUserSelect = {
+  id: true,
+  email: true,
+  displayName: true,
+  timezone: true,
+} as const

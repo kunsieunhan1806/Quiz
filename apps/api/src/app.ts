@@ -1,14 +1,27 @@
 import Fastify, { type FastifyInstance } from 'fastify'
+import { registerAuthentication } from './auth.js'
+import { registerErrorHandler } from './errors.js'
+import { registerSecurity } from './plugins/security.js'
 
 type DatabaseHealthCheck = {
   $queryRaw(query: TemplateStringsArray): Promise<unknown>
 }
 
 export async function buildApp(
-  options: { logger?: boolean; database?: DatabaseHealthCheck } = {},
+  options: {
+    logger?: boolean
+    database?: DatabaseHealthCheck
+    jwtAccessSecret?: string
+    nodeEnv?: string
+  } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
-    logger: options.logger ?? true,
+    logger: options.logger === false ? false : {
+      redact: {
+        paths: ['req.headers.authorization', 'req.headers.cookie', 'req.body.password', 'req.body.token'],
+        censor: '[REDACTED]',
+      },
+    },
     genReqId: () => crypto.randomUUID(),
   })
   app.addHook('onSend', async (request, reply, payload) => {
@@ -20,5 +33,17 @@ export async function buildApp(
     await database.$queryRaw`SELECT 1`
     return { status: 'ok' as const, database: 'ok' as const }
   })
+  const jwtAccessSecret = options.jwtAccessSecret ?? process.env.JWT_ACCESS_SECRET
+  if (jwtAccessSecret) {
+    await registerSecurity(app, { jwtAccessSecret })
+    registerAuthentication(app)
+    registerErrorHandler(app)
+    const [{ registerAuthRoutes }, { registerUserRoutes }] = await Promise.all([
+      import('./modules/auth/auth.routes.js'),
+      import('./modules/users/user.routes.js'),
+    ])
+    await registerAuthRoutes(app, { nodeEnv: options.nodeEnv ?? process.env.NODE_ENV ?? 'development' })
+    await registerUserRoutes(app)
+  }
   return app
 }
