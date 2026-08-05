@@ -12,6 +12,7 @@ const route = useRoute(); const router = useRouter(); const store = useDeckStore
 const deckId = computed(() => typeof route.params.deckId === 'string' ? route.params.deckId : undefined)
 const form = reactive<DeckForm>(emptyForm())
 const baseline = ref(JSON.stringify(form)); const saving = ref(false); const ready = ref(false); const error = ref<string | null>(null)
+const loadFailed = ref(false)
 const recoveryId = ref<string | undefined>()
 let draftTimer: ReturnType<typeof setTimeout> | undefined
 let editorGeneration = 0
@@ -38,12 +39,14 @@ function validationMessage(): string | null { if (!form.title.trim()) return 'Vu
 function apiMessage(cause: unknown): string { return cause instanceof DeckApiError ? cause.message : 'Không thể lưu bộ thẻ. Vui lòng thử lại.' }
 
 async function save(): Promise<void> {
+  if (!ready.value || loadFailed.value) return
   error.value = validationMessage(); if (error.value || saving.value) return
   const generation = editorGeneration; const userId = auth.user?.id ?? null; const key = draftKey.value; const intent = draftIntent.value
+  const submittedSnapshot = snapshot(); const submittedForm = JSON.parse(JSON.stringify(form)) as DeckForm
   saving.value = true
   const active = (): boolean => generation === editorGeneration && userId === (auth.user?.id ?? null) && key === draftKey.value && intent === draftIntent.value
-  try { const saved = await store.save(deckId.value ?? recoveryId.value, form, deckId.value ? undefined : recoveryId.value); if (!active()) return; recoveryId.value = undefined; clearTimeout(draftTimer); localStorage.removeItem(key); baseline.value = snapshot(); await router.replace({ name: 'deck-detail', params: { deckId: saved.id } }) }
-  catch (cause) { if (!active() || cause instanceof DeckContextInvalidated) return; recoveryId.value = deckId.value ? undefined : cause instanceof DeckSaveError ? cause.createdId : recoveryId.value; clearTimeout(draftTimer); localStorage.setItem(key, draftValue()); error.value = apiMessage(cause) }
+  try { const saved = await store.save(deckId.value ?? recoveryId.value, submittedForm, deckId.value ? undefined : recoveryId.value); if (!active()) return; recoveryId.value = undefined; baseline.value = submittedSnapshot; if (snapshot() === submittedSnapshot) { clearTimeout(draftTimer); localStorage.removeItem(key); await router.replace({ name: 'deck-detail', params: { deckId: saved.id } }) } else queueDraft() }
+  catch (cause) { if (!active()) { if (cause instanceof DeckSaveError && intent === 'new') localStorage.setItem(key, JSON.stringify({ form: submittedForm, intent, recoveryId: cause.createdId })); return } if (cause instanceof DeckContextInvalidated) return; recoveryId.value = deckId.value ? undefined : cause instanceof DeckSaveError ? cause.createdId : recoveryId.value; clearTimeout(draftTimer); localStorage.setItem(key, draftValue()); error.value = apiMessage(cause) }
   finally { if (active()) saving.value = false }
 }
 function navigateBack(): void { void router.push({ name: 'decks' }) }
@@ -51,15 +54,15 @@ function navigateBack(): void { void router.push({ name: 'decks' }) }
 watch(form, queueDraft, { deep: true })
 let loadGeneration = 0
 async function initialize(id = deckId.value): Promise<void> {
-  clearTimeout(draftTimer); const generation = ++loadGeneration; editorGeneration += 1; ready.value = false; saving.value = false; error.value = null; recoveryId.value = undefined; setForm(emptyForm()); store.clearCurrent()
-  if (id) { try { const deck = await store.load(id); if (generation !== loadGeneration) return; setForm(toForm(deck)); const serverBaseline = snapshot(); restoreDraft(); baseline.value = serverBaseline } catch (cause) { if (generation === loadGeneration) error.value = apiMessage(cause) } }
+  clearTimeout(draftTimer); const generation = ++loadGeneration; editorGeneration += 1; ready.value = false; saving.value = false; error.value = null; loadFailed.value = false; recoveryId.value = undefined; setForm(emptyForm()); store.clearCurrent()
+  if (id) { try { const deck = await store.load(id); if (generation !== loadGeneration) return; setForm(toForm(deck)); const serverBaseline = snapshot(); restoreDraft(); baseline.value = serverBaseline } catch (cause) { if (generation === loadGeneration) { error.value = apiMessage(cause); loadFailed.value = true } } }
   else { setForm(emptyForm()); restoreDraft(); baseline.value = JSON.stringify(emptyForm()) }
   if (generation === loadGeneration) ready.value = true
 }
 onMounted(() => { void initialize() })
 watch(deckId, (id, previous) => { if (id !== previous) void initialize(id) })
 watch(() => auth.user?.id, () => { void initialize() })
-onBeforeUnmount(() => clearTimeout(draftTimer))
+onBeforeUnmount(() => { clearTimeout(draftTimer); editorGeneration += 1; loadGeneration += 1 })
 onBeforeRouteLeave(() => { if (ready.value && snapshot() !== baseline.value && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang này?')) return false; return true })
 onBeforeRouteUpdate(() => { if (ready.value && snapshot() !== baseline.value && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang này?')) return false; return true })
 </script>
@@ -68,8 +71,9 @@ onBeforeRouteUpdate(() => { if (ready.value && snapshot() !== baseline.value && 
   <section class="editor-page" aria-labelledby="editor-title">
     <div class="heading"><div><p class="eyebrow">Bộ thẻ của bạn</p><h1 id="editor-title">{{ deckId ? 'Chỉnh sửa bộ thẻ' : 'Tạo bộ thẻ mới' }}</h1></div><HButton variant="ghost" type="button" @click="navigateBack">Quay lại</HButton></div>
     <p v-if="error" role="alert" class="alert">{{ error }}</p>
-    <p v-if="store.loading && deckId" class="status">Đang tải bộ thẻ…</p>
-    <form v-else @submit.prevent="save">
+    <p v-if="!ready && !loadFailed" class="status">Đang tải bộ thẻ…</p>
+    <div v-else-if="loadFailed" class="empty"><p>Không thể mở bộ thẻ để chỉnh sửa.</p><HButton type="button" @click="initialize()">Thử lại</HButton><HButton type="button" variant="ghost" @click="navigateBack">Quay lại</HButton></div>
+    <form v-else-if="ready" @submit.prevent="save">
       <fieldset><legend>Thông tin bộ thẻ</legend>
         <label for="deck-title">Tên bộ thẻ<input id="deck-title" v-model="form.title" required maxlength="120"></label>
         <label for="deck-description">Mô tả<textarea id="deck-description" v-model="form.description" maxlength="1000"></textarea></label>

@@ -11,7 +11,7 @@ async function confirmDelete(): Promise<void> { if (!deleting.value || deletingN
 watch(deleting, async (id) => { if (id) { await nextTick(); deleteDialog.value?.focus() } })
 function openDelete(id: string, trigger: Event): void { deleteTrigger.value = trigger.currentTarget as HTMLElement; deleting.value = id }
 async function closeDelete(): Promise<void> { deleting.value = null; await nextTick(); deleteTrigger.value?.focus() }
-function trapFocus(event: KeyboardEvent): void { if (event.key !== 'Tab' || !deleteDialog.value) return; const nodes = [...deleteDialog.value.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')]; if (!nodes.length) return; const first = nodes[0]; const last = nodes.at(-1)!; if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() } }
+function trapFocus(event: KeyboardEvent): void { if (event.key !== 'Tab' || !deleteDialog.value) return; const nodes = [...deleteDialog.value.querySelectorAll<HTMLElement>('button:not([disabled]), [href], input:not([disabled])')]; if (!nodes.length) { event.preventDefault(); deleteDialog.value.focus(); return } const first = nodes[0]; const last = nodes.at(-1)!; if (document.activeElement === deleteDialog.value) { event.preventDefault(); (event.shiftKey ? last : first).focus() } else if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus() } else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus() } }
 </script>
 
 <template>

@@ -149,4 +149,13 @@ describe('deck editor', () => {
     await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toBe('Không thể hoàn tất yêu cầu. Vui lòng thử lại.')
   })
+
+  it('does not render a writable editor or issue mutations when an edit load fails', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({ error: { code: 'DECK_NOT_FOUND', message: 'missing', details: null, requestId: 'r' } }, 404))
+    const { wrapper } = await mountPage('/decks/deck-missing/edit')
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(false)
+    expect(wrapper.get('[role="alert"]').text()).toContain('Không tìm thấy bộ thẻ')
+    expect(vi.mocked(fetch).mock.calls).toHaveLength(1)
+  })
 })
