@@ -9,6 +9,8 @@
     "typecheck": "vue-tsc --noEmit -p tsconfig.json"
   },
   "dependencies": {
+    "@fontsource/caprasimo": "^5.3.0",
+    "@fontsource/figtree": "^5.3.0",
     "@hanzi/shared": "^1.0.0",
     "pinia": "^4.0.2",
     "vue": "^3.5.41",

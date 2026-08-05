@@ -1,0 +1,13 @@
+:root {
+  --hz-paper: #f5ead8;
+  --hz-surface: #ebddc5;
+  --hz-ink: #201e1d;
+  --hz-clay: #c67139;
+  --hz-clay-dark: #8c491a;
+  --hz-olive: #7a8a5e;
+  --hz-olive-dark: #56633f;
+  --hz-radius-sm: 8px;
+  --hz-radius-md: 16px;
+  --hz-radius-lg: 28px;
+  --hz-shadow-lg: 0 12px 32px rgb(46 43 37 / 22%);
+}

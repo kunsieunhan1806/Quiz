@@ -1,0 +1,9 @@
+@import '@fontsource/caprasimo/400.css';
+@import '@fontsource/figtree/400.css';
+@import '@fontsource/figtree/600.css';
+@import '@fontsource/figtree/700.css';
+
+:root {
+  --hz-font-heading: 'Caprasimo', system-ui, sans-serif;
+  --hz-font-body: 'Figtree', system-ui, sans-serif;
+}

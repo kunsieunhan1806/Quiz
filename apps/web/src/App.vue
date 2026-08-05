@@ -1,1 +1,7 @@
-<template><main><h1>Hanzi</h1></main></template>
+<script setup lang="ts">
+import { RouterView } from 'vue-router'
+</script>
+
+<template>
+  <RouterView />
+</template>
