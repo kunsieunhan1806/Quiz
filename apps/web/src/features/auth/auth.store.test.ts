@@ -254,4 +254,37 @@ describe('auth store', () => {
     expect(store.accessToken).toBe('after-timeout')
     vi.useRealTimers()
   })
+
+  it('applies FIFO login results so the final state matches the final cookie issuer', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'token-a', user: { ...user, email: 'a@example.com' } }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'token-b', user: { ...user, email: 'b@example.com' } }))
+    const store = useAuthStore()
+
+    await Promise.all([
+      store.login({ email: 'a@example.com', password: 'correct-password' }),
+      store.login({ email: 'b@example.com', password: 'correct-password' }),
+    ])
+
+    expect(store.accessToken).toBe('token-b')
+    expect(store.user?.email).toBe('b@example.com')
+  })
+
+  it('aborts the active refresh request when logout begins and later login still runs', async () => {
+    let abortRefresh: (() => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+        ;(init?.signal as AbortSignal).addEventListener('abort', () => { abortRefresh = () => reject(new DOMException('Aborted', 'AbortError')) }, { once: true })
+      }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'after-abort', user }))
+    const store = useAuthStore()
+
+    const refresh = store.refresh()
+    store.logout()
+    abortRefresh?.()
+    await expect(refresh).resolves.toBe(false)
+    await store.login({ email: user.email, password: 'correct-password' })
+    expect(store.accessToken).toBe('after-abort')
+  })
 })
