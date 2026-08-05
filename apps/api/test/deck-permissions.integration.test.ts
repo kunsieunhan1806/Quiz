@@ -130,10 +130,10 @@ describe('deck privacy and copy API', () => {
   it('waits for a privatizing row lock then rejects copy without creating a destination', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
     const id = await publicSource(instance, ownerToken, 'Locked private')
-    await withDeckBlocker(id, async (blocker) => {
+    await withDeckBlocker(id, async (blocker, blockerPid) => {
       await blocker.query('UPDATE "Deck" SET visibility = \'PRIVATE\' WHERE id = $1', [id])
       const copy = instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
-      await waitForLockWait(blocker)
+      await waitForLockWait(blockerPid)
       await blocker.query('COMMIT')
       const response = await copy
       expect(response.statusCode).toBe(404)
@@ -144,11 +144,11 @@ describe('deck privacy and copy API', () => {
   it('waits for a replacing row lock then copies exactly the committed card snapshot', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
     const id = await publicSource(instance, ownerToken, 'Locked cards')
-    await withDeckBlocker(id, async (blocker) => {
+    await withDeckBlocker(id, async (blocker, blockerPid) => {
       await blocker.query('DELETE FROM "Card" WHERE "deckId" = $1', [id])
       await blocker.query('INSERT INTO "Card" (id, "deckId", hanzi, pinyin, "meaningVi", position, "createdAt", "updatedAt") VALUES (gen_random_uuid(), $1, \'新\', \'xīn\', \'new\', 1, now(), now()), (gen_random_uuid(), $1, \'卡\', \'kǎ\', \'card\', 2, now(), now())', [id])
       const copy = instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
-      await waitForLockWait(blocker)
+      await waitForLockWait(blockerPid)
       await blocker.query('COMMIT')
       const response = await copy
       expect(response.statusCode).toBe(201)
@@ -159,10 +159,10 @@ describe('deck privacy and copy API', () => {
   it('waits for a deleting row lock then returns not found without an FK failure', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
     const id = await publicSource(instance, ownerToken, 'Locked delete')
-    await withDeckBlocker(id, async (blocker) => {
+    await withDeckBlocker(id, async (blocker, blockerPid) => {
       await blocker.query('DELETE FROM "Deck" WHERE id = $1', [id])
       const copy = instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
-      await waitForLockWait(blocker)
+      await waitForLockWait(blockerPid)
       await blocker.query('COMMIT')
       const response = await copy
       expect(response.statusCode).toBe(404)
@@ -175,12 +175,12 @@ describe('deck privacy and copy API', () => {
     const id = await publicSource(instance, ownerToken, 'Staged replacement lock')
     const a = [{ hanzi: 'A1', pinyin: 'a1', meaningVi: 'one' }, { hanzi: 'A2', pinyin: 'a2', meaningVi: 'two' }]
     const b = [{ hanzi: 'B1', pinyin: 'b1', meaningVi: 'one' }, { hanzi: 'B2', pinyin: 'b2', meaningVi: 'two' }]
-    await withDeckBlocker(id, async (blocker) => {
+    await withDeckBlocker(id, async (blocker, blockerPid) => {
       let settledA = false; let settledB = false
       const first = instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: a } }).finally(() => { settledA = true })
-      await waitForLockWait(blocker)
       const second = instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: b } }).finally(() => { settledB = true })
-      await new Promise<void>((resolve) => queueMicrotask(resolve))
+      const waiterPids = await waitForLockWait(blockerPid, 2)
+      expect(new Set(waiterPids).size).toBe(2)
       expect(settledA).toBe(false); expect(settledB).toBe(false)
       await blocker.query('COMMIT')
       expect((await first).statusCode).toBe(200); expect((await second).statusCode).toBe(200)
@@ -189,7 +189,7 @@ describe('deck privacy and copy API', () => {
       const expected = [a, b].map((cards) => cards.map((card, index) => ({ ...card, position: index + 1 })))
       expect(expected).toContainEqual(actual)
     })
-  })
+  }, 10_000)
 
 })
 
@@ -200,23 +200,54 @@ async function publicSource(instance: Awaited<ReturnType<typeof buildApp>>, toke
   return id
 }
 
-async function withDeckBlocker(id: string, body: (client: Client) => Promise<void>): Promise<void> {
+async function withDeckBlocker(id: string, body: (client: Client, blockerPid: number) => Promise<void>): Promise<void> {
   const client = new Client({ connectionString: process.env.TEST_DATABASE_URL })
-  await client.connect(); await client.query('BEGIN')
-  try { await client.query('SELECT id FROM "Deck" WHERE id = $1 FOR UPDATE', [id]); await body(client) } finally { try { await client.query('ROLLBACK') } catch {} await client.end() }
+  let connected = false
+  try {
+    await client.connect(); connected = true
+    await client.query('BEGIN')
+    const blockerPid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid
+    await client.query('SELECT id FROM "Deck" WHERE id = $1 FOR UPDATE', [id])
+    await body(client, blockerPid)
+  } finally {
+    if (connected) {
+      try { await client.query('ROLLBACK') } catch {}
+      try { await client.end() } catch {}
+    }
+  }
 }
 
-async function waitForLockWait(blocker: Client, minimum = 1): Promise<void> {
-  const pid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid
+async function waitForLockWait(blockerPid: number, minimum = 1): Promise<number[]> {
   const observer = new Client({ connectionString: process.env.TEST_DATABASE_URL })
   await observer.connect()
   try {
     const deadline = Date.now() + 5_000
     while (Date.now() < deadline) {
-      const result = await observer.query<{ pid: number }>('SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event_type = \'Lock\'', [pid])
-      if ((result.rowCount ?? 0) >= minimum) return
+      const result = await observer.query<{ pid: number }>(
+        `WITH RECURSIVE lock_waiters(pid, path) AS (
+          SELECT activity.pid, ARRAY[$1::int, activity.pid]
+          FROM pg_stat_activity activity
+          WHERE activity.wait_event_type = 'Lock'
+            AND $1 = ANY(pg_blocking_pids(activity.pid))
+            AND activity.query LIKE '%FROM "Deck"%FOR UPDATE%'
+          UNION ALL
+          SELECT activity.pid, lock_waiters.path || activity.pid
+          FROM pg_stat_activity activity
+          JOIN lock_waiters ON lock_waiters.pid = ANY(pg_blocking_pids(activity.pid))
+          WHERE activity.wait_event_type = 'Lock'
+            AND NOT activity.pid = ANY(lock_waiters.path)
+            AND activity.query LIKE '%FROM "Deck"%FOR UPDATE%'
+        )
+        SELECT DISTINCT pid FROM lock_waiters ORDER BY pid`,
+        [blockerPid],
+      )
+      const waiterPids = [...new Set(result.rows.map((row) => row.pid))]
+      if (waiterPids.length >= minimum) return waiterPids
       await new Promise<void>((resolve) => setImmediate(resolve))
     }
-    throw new Error(`Expected ${minimum} API backend lock waiters blocked by ${pid}`)
+    const activity = await observer.query<{ pid: number; wait_event_type: string | null; wait_event: string | null; blocking_pids: number[] }>(
+      'SELECT pid, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid',
+    )
+    throw new Error(`Expected ${minimum} API backend lock waiters blocked by ${blockerPid}; observed ${JSON.stringify(activity.rows)}`)
   } finally { await observer.end() }
 }
