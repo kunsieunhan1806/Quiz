@@ -280,8 +280,10 @@ describe('auth store', () => {
     const registration = store.register({ displayName: 'Register', email: 'register@example.com', password: 'correct-password' })
     const login = store.login({ email: 'login@example.com', password: 'correct-password' })
     expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/auth/register')
     resolveRegister?.(jsonResponse({ accessToken: 'register-token', user: { ...user, email: 'register@example.com' } }))
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe('/api/v1/auth/login')
     await Promise.all([registration, login])
 
     expect(store.accessToken).toBe('login-token')
