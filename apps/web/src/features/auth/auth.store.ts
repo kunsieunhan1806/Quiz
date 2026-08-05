@@ -12,6 +12,7 @@ export const useAuthStore = defineStore('auth', () => {
   const refreshAllowed = ref(true)
   let refreshPromise: Promise<boolean> | null = null
   let refreshController: AbortController | null = null
+  let logoutPromise: Promise<void> | null = null
 
   function applySession(session: AuthResponse): void {
     user.value = session.user
@@ -32,10 +33,18 @@ export const useAuthStore = defineStore('auth', () => {
     applySession(session)
   }
 
-  async function login(input: LoginInput): Promise<void> { establishSession(await authApi.login(input)) }
-  async function register(input: RegisterInput): Promise<void> { establishSession(await authApi.register(input)) }
+  async function login(input: LoginInput): Promise<void> {
+    if (logoutPromise) await waitForPendingLogout()
+    establishSession(await authApi.login(input))
+  }
+
+  async function register(input: RegisterInput): Promise<void> {
+    if (logoutPromise) await waitForPendingLogout()
+    establishSession(await authApi.register(input))
+  }
 
   async function refresh(): Promise<boolean> {
+    if (logoutPromise) await waitForPendingLogout()
     if (!refreshAllowed.value) return false
     if (!refreshPromise) {
       const versionAtStart = refreshEpoch.value
@@ -76,7 +85,11 @@ export const useAuthStore = defineStore('auth', () => {
     refreshController?.abort()
     refreshController = null
     refreshPromise = null
-    void authApi.logout().catch(() => undefined)
+    const pendingLogout = authApi.logout().catch(() => undefined)
+    logoutPromise = pendingLogout
+    void pendingLogout.finally(() => {
+      if (logoutPromise === pendingLogout) logoutPromise = null
+    })
     return Promise.resolve()
   }
 
@@ -92,6 +105,10 @@ export const useAuthStore = defineStore('auth', () => {
 
   function canRefresh(epoch: number): boolean {
     return refreshAllowed.value && refreshEpoch.value === epoch
+  }
+
+  async function waitForPendingLogout(): Promise<void> {
+    while (logoutPromise) await logoutPromise
   }
 
   return { user, accessToken, isAuthenticated, isBootstrapped, refreshEpoch, canRefresh, login, register, refresh, bootstrap, logout, $reset }

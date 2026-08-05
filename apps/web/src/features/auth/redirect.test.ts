@@ -11,6 +11,7 @@ describe('sanitizeRedirect', () => {
     ['/%2e%2e//evil.example'],
     ['/%252e%252e//evil.example'],
     ['/%252Fevil.example'],
+    ['/%25zz'],
     ['https://evil.example/app'],
     ['/app%0Aevil'],
     ['/%E0%A4%A'],
@@ -20,5 +21,13 @@ describe('sanitizeRedirect', () => {
 
   it('preserves a canonical internal path with its query and hash', () => {
     expect(sanitizeRedirect('/app/decks?level=2#today', 'https://hanzi.local')).toBe('/app/decks?level=2#today')
+  })
+
+  it.each([
+    ['/app?next=%23section', '/app?next=%23section'],
+    ['/app?q=a%26b#today', '/app?q=a%26b#today'],
+    ['/app/%E6%BC%A2%E5%AD%97?tag=%E5%AD%97#%E7%AB%A0', '/app/%E6%BC%A2%E5%AD%97?tag=%E5%AD%97#%E7%AB%A0'],
+  ])('preserves valid encoded query and hash semantics for %s', (value, expected) => {
+    expect(sanitizeRedirect(value, 'https://hanzi.local')).toBe(expected)
   })
 })

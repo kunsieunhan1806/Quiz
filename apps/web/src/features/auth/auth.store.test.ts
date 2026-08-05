@@ -165,4 +165,40 @@ describe('auth store', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(store.isAuthenticated).toBe(false)
   })
+
+  it('waits for a pending logout before issuing login and can refresh the new session', async () => {
+    let resolveLogout: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveLogout = resolve }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'new-token', user }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'refreshed-new-token', user }))
+    const store = useAuthStore()
+
+    store.logout()
+    const login = store.login({ email: user.email, password: 'correct-password' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    resolveLogout?.(new Response(null, { status: 204 }))
+    await login
+    expect(fetch).toHaveBeenCalledTimes(2)
+    await expect(store.refresh()).resolves.toBe(true)
+    expect(store.accessToken).toBe('refreshed-new-token')
+  })
+
+  it('continues registration after a failed logout settles without an unhandled rejection', async () => {
+    let rejectLogout: ((error: Error) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectLogout = reject }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'registered-token', user }))
+    const store = useAuthStore()
+
+    store.logout()
+    const registration = store.register({ displayName: user.displayName, email: user.email, password: 'correct-password' })
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    rejectLogout?.(new Error('offline'))
+    await registration
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(store.accessToken).toBe('registered-token')
+  })
 })
