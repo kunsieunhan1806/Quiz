@@ -1,0 +1,39 @@
+export type AppEnvironment = {
+  databaseUrl: string
+  testDatabaseUrl: string
+  jwtAccessSecret: string
+  port: number
+  webPort: number
+  nodeEnv: string
+}
+
+function required(name: string, value: string | undefined): string {
+  if (!value) {
+    throw new Error(`${name} is required`)
+  }
+  return value
+}
+
+function port(name: string, value: string | undefined, fallback: number): number {
+  const parsed = Number(value ?? fallback)
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
+    throw new Error(`${name} must be a valid port number`)
+  }
+  return parsed
+}
+
+export function loadEnv(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
+  const jwtAccessSecret = required('JWT_ACCESS_SECRET', env.JWT_ACCESS_SECRET)
+  if (jwtAccessSecret.length < 32) {
+    throw new Error('JWT_ACCESS_SECRET must be at least 32 characters long')
+  }
+
+  return {
+    databaseUrl: required('DATABASE_URL', env.DATABASE_URL),
+    testDatabaseUrl: required('TEST_DATABASE_URL', env.TEST_DATABASE_URL),
+    jwtAccessSecret,
+    port: port('PORT', env.PORT, 3000),
+    webPort: port('WEB_PORT', env.WEB_PORT, 8080),
+    nodeEnv: env.NODE_ENV ?? 'development',
+  }
+}

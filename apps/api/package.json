@@ -1,0 +1,19 @@
+{
+  "name": "@hanzi/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hanzi/shared": "^1.0.0",
+    "@sinclair/typebox": "^0.34.52",
+    "fastify": "^5.11.2"
+  },
+  "devDependencies": {
+    "tsx": "^4.23.8"
+  }
+}
