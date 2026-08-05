@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { Client } from 'pg'
 import { buildApp } from '../src/app.js'
 import { prisma } from '../src/db/prisma.js'
 import { resetDatabase } from './database.js'
@@ -125,4 +126,75 @@ describe('deck privacy and copy API', () => {
     expect(rejected.statusCode).toBe(400)
     expect((await prisma.card.findMany({ where: { deckId: id }, orderBy: { position: 'asc' } })).map((card) => card.hanzi)).toEqual(valid.map((card) => card.hanzi))
   })
+
+  it('waits for a privatizing row lock then rejects copy without creating a destination', async () => {
+    const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
+    const id = await publicSource(instance, ownerToken, 'Locked private')
+    await withDeckBlocker(id, async (blocker) => {
+      await blocker.query('UPDATE "Deck" SET visibility = \'PRIVATE\' WHERE id = $1', [id])
+      const copy = instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
+      await waitForLockWait(blocker)
+      await blocker.query('COMMIT')
+      const response = await copy
+      expect(response.statusCode).toBe(404)
+      expect(await prisma.deck.count({ where: { sourceDeckId: id } })).toBe(0)
+    })
+  })
+
+  it('waits for a replacing row lock then copies exactly the committed card snapshot', async () => {
+    const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
+    const id = await publicSource(instance, ownerToken, 'Locked cards')
+    await withDeckBlocker(id, async (blocker) => {
+      await blocker.query('DELETE FROM "Card" WHERE "deckId" = $1', [id])
+      await blocker.query('INSERT INTO "Card" (id, "deckId", hanzi, pinyin, "meaningVi", position, "createdAt", "updatedAt") VALUES (gen_random_uuid(), $1, \'新\', \'xīn\', \'new\', 1, now(), now()), (gen_random_uuid(), $1, \'卡\', \'kǎ\', \'card\', 2, now(), now())', [id])
+      const copy = instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
+      await waitForLockWait(blocker)
+      await blocker.query('COMMIT')
+      const response = await copy
+      expect(response.statusCode).toBe(201)
+      expect(response.json().cards.map((card: { hanzi: string }) => card.hanzi)).toEqual(['新', '卡'])
+    })
+  })
+
+  it('waits for a deleting row lock then returns not found without an FK failure', async () => {
+    const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
+    const id = await publicSource(instance, ownerToken, 'Locked delete')
+    await withDeckBlocker(id, async (blocker) => {
+      await blocker.query('DELETE FROM "Deck" WHERE id = $1', [id])
+      const copy = instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
+      await waitForLockWait(blocker)
+      await blocker.query('COMMIT')
+      const response = await copy
+      expect(response.statusCode).toBe(404)
+      expect(response.json().error.code).toBe('DECK_NOT_FOUND')
+    })
+  })
 })
+
+async function publicSource(instance: Awaited<ReturnType<typeof buildApp>>, token: string, title: string): Promise<string> {
+  const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: { authorization: `Bearer ${token}` }, payload: { title } }); const id = created.json().id as string
+  await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: { authorization: `Bearer ${token}` }, payload: { cards: [{ hanzi: '旧', pinyin: 'jiù', meaningVi: 'old' }, { hanzi: '卡', pinyin: 'kǎ', meaningVi: 'card' }] } })
+  await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: { authorization: `Bearer ${token}` }, payload: { visibility: 'PUBLIC' } })
+  return id
+}
+
+async function withDeckBlocker(id: string, body: (client: Client) => Promise<void>): Promise<void> {
+  const client = new Client({ connectionString: process.env.TEST_DATABASE_URL })
+  await client.connect(); await client.query('BEGIN')
+  try { await client.query('SELECT id FROM "Deck" WHERE id = $1 FOR UPDATE', [id]); await body(client) } finally { try { await client.query('ROLLBACK') } catch {} await client.end() }
+}
+
+async function waitForLockWait(blocker: Client): Promise<void> {
+  const pid = (await blocker.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid
+  const observer = new Client({ connectionString: process.env.TEST_DATABASE_URL })
+  await observer.connect()
+  try {
+    const deadline = Date.now() + 5_000
+    while (Date.now() < deadline) {
+      const result = await observer.query<{ pid: number }>('SELECT pid FROM pg_stat_activity WHERE $1 = ANY(pg_blocking_pids(pid)) AND wait_event_type = \'Lock\'', [pid])
+      if (result.rowCount) return
+      await new Promise<void>((resolve) => setImmediate(resolve))
+    }
+    throw new Error(`No API backend reached a Lock wait blocked by ${pid}`)
+  } finally { await observer.end() }
+}
