@@ -117,6 +117,51 @@ describe('deck store async ownership', () => {
     expect(store.owned.map((item) => item.id).sort()).toEqual(['copy-a', 'copy-b'])
   })
 
+  it('completes concurrent saves for different decks in inverted response order', async () => {
+    const patchA = deferred<Response>(); const patchB = deferred<Response>()
+    const deckB = { ...deck, id: 'deck-b', title: 'B' }
+    vi.stubGlobal('fetch', vi.fn().mockImplementation((input, init) => {
+      const path = String(input)
+      if (init?.method === 'PATCH') return path.endsWith('/deck-a') ? patchA.promise : patchB.promise
+      if (init?.method === 'PUT') return Promise.resolve(json(path.includes('deck-a') ? { ...deck, title: 'Updated A' } : { ...deckB, title: 'Updated B' }))
+      throw new Error(`Unexpected request: ${init?.method} ${path}`)
+    }))
+    const auth = useAuthStore(); auth.user = userA; auth.accessToken = 'a'
+    const store = useDeckStore(); store.owned = [deck, deckB]
+
+    const savingA = store.save('deck-a', { ...emptyForm(), title: 'Updated A' })
+    const savingB = store.save('deck-b', { ...emptyForm(), title: 'Updated B' })
+    patchB.resolve(json({ ...deckB, title: 'Updated B' }))
+    await expect(savingB).resolves.toMatchObject({ id: 'deck-b', title: 'Updated B' })
+    patchA.resolve(json({ ...deck, title: 'Updated A' }))
+    await expect(savingA).resolves.toMatchObject({ id: 'deck-a', title: 'Updated A' })
+
+    expect(store.owned.map(({ id, title }) => ({ id, title })).sort((a, b) => a.id.localeCompare(b.id))).toEqual([
+      { id: 'deck-a', title: 'Updated A' }, { id: 'deck-b', title: 'Updated B' },
+    ])
+  })
+
+  it('invalidates concurrent saves for different decks together on reset', async () => {
+    const patchA = deferred<Response>(); const patchB = deferred<Response>()
+    vi.stubGlobal('fetch', vi.fn()
+      .mockImplementationOnce(() => patchA.promise)
+      .mockImplementationOnce(() => patchB.promise))
+    const auth = useAuthStore(); auth.user = userA; auth.accessToken = 'a'
+    const store = useDeckStore()
+
+    const savingA = store.save('deck-a', { ...emptyForm(), title: 'Updated A' })
+    const savingB = store.save('deck-b', { ...emptyForm(), title: 'Updated B' })
+    store.reset()
+    patchB.resolve(json({ ...deck, id: 'deck-b', title: 'Updated B' }))
+    patchA.resolve(json({ ...deck, title: 'Updated A' }))
+
+    await expect(savingA).rejects.toBeInstanceOf(DeckContextInvalidated)
+    await expect(savingB).rejects.toBeInstanceOf(DeckContextInvalidated)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(store.owned).toEqual([])
+    expect(store.current).toBeNull()
+  })
+
   it.each([
     ['delete', (store: ReturnType<typeof useDeckStore>) => store.deleteDeck(deck.id), () => new Response(null, { status: 204 })],
     ['copy', (store: ReturnType<typeof useDeckStore>) => store.copy(deck.id), () => json({ ...deck, id: 'copy' })],

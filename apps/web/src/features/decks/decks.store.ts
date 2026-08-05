@@ -25,7 +25,7 @@ export function validCard(card: EditableCard): boolean { return Boolean(card.han
 
 type OperationChannel = 'owned' | 'detail' | 'explore' | 'editor' | 'copy' | 'delete'
 type ChannelState = { loading: Ref<boolean>; error: Ref<string | null> }
-type OperationContext = { channel: OperationChannel; token: number; userGeneration: number; userId: string | null }
+type OperationContext = { channel: OperationChannel; token: number; userGeneration: number; userId: string | null; operationKey?: string }
 
 function isAbortError(cause: unknown): boolean {
   return cause instanceof DOMException && cause.name === 'AbortError'
@@ -48,6 +48,7 @@ export const useDeckStore = defineStore('decks', () => {
   const ownerId = ref(auth.user?.id ?? null)
   let userGeneration = 0
   const editorMutationTails = new Map<string, Promise<void>>()
+  const activeEditorTokens = new Map<string, number>()
   const channelTokens: Record<OperationChannel, number> = { owned: 0, detail: 0, explore: 0, editor: 0, copy: 0, delete: 0 }
   const activeTokens: Record<OperationChannel, Set<number>> = { owned: new Set(), detail: new Set(), explore: new Set(), editor: new Set(), copy: new Set(), delete: new Set() }
   const channelStates: Record<OperationChannel, ChannelState> = {
@@ -62,15 +63,22 @@ export const useDeckStore = defineStore('decks', () => {
   function reset(): void {
     userGeneration += 1
     owned.value = []; current.value = null; explore.value = null
+    activeEditorTokens.clear()
     for (const channel of Object.keys(channelStates) as OperationChannel[]) { activeTokens[channel].clear(); channelStates[channel].loading.value = false; channelStates[channel].error.value = null }
     ownerId.value = auth.user?.id ?? null
   }
   watch(() => auth.user?.id ?? null, (id) => { if (id !== ownerId.value) reset() }, { flush: 'sync' })
 
-  function begin(channel: OperationChannel): OperationContext {
+  function begin(channel: OperationChannel, operationKey?: string): OperationContext {
     const state = channelStates[channel]
-    const context = { channel, token: ++channelTokens[channel], userGeneration, userId: auth.user?.id ?? null }
-    if (channel !== 'copy' && channel !== 'delete') activeTokens[channel].clear()
+    const context: OperationContext = { channel, token: ++channelTokens[channel], userGeneration, userId: auth.user?.id ?? null, operationKey }
+    if (channel === 'editor') {
+      const key = operationKey ?? `${context.userId ?? 'anonymous'}:new:default`
+      context.operationKey = key
+      const previous = activeEditorTokens.get(key)
+      if (previous !== undefined) activeTokens.editor.delete(previous)
+      activeEditorTokens.set(key, context.token)
+    } else if (channel !== 'copy' && channel !== 'delete') activeTokens[channel].clear()
     activeTokens[channel].add(context.token)
     state.loading.value = true
     state.error.value = null
@@ -79,6 +87,7 @@ export const useDeckStore = defineStore('decks', () => {
 
   function isActive(context: OperationContext): boolean {
     return activeTokens[context.channel].has(context.token)
+      && (context.channel !== 'editor' || (context.operationKey !== undefined && activeEditorTokens.get(context.operationKey) === context.token))
       && context.userGeneration === userGeneration
       && context.userId === (auth.user?.id ?? null)
       && context.userId === ownerId.value
@@ -91,13 +100,22 @@ export const useDeckStore = defineStore('decks', () => {
   async function runOperation<T>(
     channel: OperationChannel,
     signal: AbortSignal | undefined,
-    operation: (assertCurrent: () => void) => Promise<T>,
+    operation: (assertCurrent: () => void, rekey: (operationKey: string) => void) => Promise<T>,
     publish: (value: T) => void,
+    operationKey?: string,
   ): Promise<T> {
-    const context = begin(channel)
+    const context = begin(channel, operationKey)
     const assertCurrent = (): void => assertActive(context, signal)
+    const rekey = (nextKey: string): void => {
+      if (context.channel !== 'editor' || context.operationKey === nextKey || !isActive(context)) return
+      if (activeEditorTokens.get(context.operationKey!) === context.token) activeEditorTokens.delete(context.operationKey!)
+      const previous = activeEditorTokens.get(nextKey)
+      if (previous !== undefined) activeTokens.editor.delete(previous)
+      context.operationKey = nextKey
+      activeEditorTokens.set(nextKey, context.token)
+    }
     try {
-      const value = await operation(assertCurrent)
+      const value = await operation(assertCurrent, rekey)
       assertCurrent()
       publish(value)
       return value
@@ -110,6 +128,7 @@ export const useDeckStore = defineStore('decks', () => {
     } finally {
       if (context.userGeneration === userGeneration && context.userId === (auth.user?.id ?? null) && context.userId === ownerId.value) {
         activeTokens[channel].delete(context.token)
+        if (channel === 'editor' && context.operationKey && activeEditorTokens.get(context.operationKey) === context.token) activeEditorTokens.delete(context.operationKey)
         channelStates[channel].loading.value = activeTokens[channel].size > 0
       }
     }
@@ -144,10 +163,13 @@ export const useDeckStore = defineStore('decks', () => {
     finally { release(); if (editorMutationTails.get(id) === tail) editorMutationTails.delete(id) }
   }
 
-  async function save(id: string | undefined, form: DeckForm, recoveryId?: string, signal?: AbortSignal, onCreated?: (id: string) => void | Promise<void>): Promise<DeckDetail> {
+  async function save(id: string | undefined, form: DeckForm, recoveryId?: string, signal?: AbortSignal, onCreated?: (id: string) => void | Promise<void>, editorContextKey?: string): Promise<DeckDetail> {
     const input = toInput(form)
     const cards = toCards(form.cards)
-    return runOperation('editor', signal, async (assertCurrent) => {
+    const userKey = auth.user?.id ?? 'anonymous'
+    const deckOperationKey = (deckId: string): string => `${userKey}:deck:${deckId}`
+    const initialOperationKey = id ? deckOperationKey(id) : `${userKey}:new:${editorContextKey ?? 'default'}`
+    return runOperation('editor', signal, async (assertCurrent, rekey) => {
       let createdId: string | undefined
       try {
         let saved: DeckDetail
@@ -167,6 +189,7 @@ export const useDeckStore = defineStore('decks', () => {
         }
         saved = await decksApi.create({ ...input, visibility: 'PRIVATE' }, signal)
         createdId = saved.id
+        rekey(deckOperationKey(saved.id))
         saved = await serializeEditorMutation(saved.id, async () => {
           await onCreated?.(saved.id)
           assertCurrent()
@@ -191,7 +214,7 @@ export const useDeckStore = defineStore('decks', () => {
       current.value = saved
       const index = owned.value.findIndex((deck) => deck.id === saved.id)
       if (index >= 0) owned.value.splice(index, 1, saved); else owned.value.unshift(saved)
-    })
+    }, initialOperationKey)
   }
 
   async function deleteDeck(id: string, signal?: AbortSignal): Promise<void> {

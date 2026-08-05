@@ -407,6 +407,16 @@ describe('deck editor', () => {
     const replacement = await mountPage()
     await flushPromises()
     await replacement.wrapper.get('#deck-title').setValue('Replacement snapshot')
+    await replacement.wrapper.get('[data-testid="add-card"]').trigger('click')
+    await replacement.wrapper.get('[data-testid="add-card"]').trigger('click')
+    const rows = replacement.wrapper.findAll('[data-testid="card-row"]')
+    await rows[0].get('[data-testid="card-hanzi"]').setValue('新')
+    await rows[0].get('[data-testid="card-pinyin"]').setValue('xīn')
+    await rows[0].get('[data-testid="card-meaning"]').setValue('mới')
+    await rows[1].get('[data-testid="card-hanzi"]').setValue('词')
+    await rows[1].get('[data-testid="card-pinyin"]').setValue('cí')
+    await rows[1].get('[data-testid="card-meaning"]').setValue('từ')
+    await rows[1].get('[data-testid="move-up"]').trigger('click')
     await replacement.wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
 
@@ -421,6 +431,54 @@ describe('deck editor', () => {
     expect(replacement.router.currentRoute.value.fullPath).toBe('/view/created')
     const replacementPatch = vi.mocked(fetch).mock.calls.find(([input, init]) => input === '/api/v1/decks/created' && init?.method === 'PATCH')
     expect(JSON.parse(String(replacementPatch?.[1]?.body))).toMatchObject({ title: 'Replacement snapshot' })
+    const replacementPut = vi.mocked(fetch).mock.calls.filter(([input, init]) => input === '/api/v1/decks/created/cards' && init?.method === 'PUT').at(-1)
+    const replacementCards = (JSON.parse(String(replacementPut?.[1]?.body)) as { cards: Array<{ hanzi: string; pinyin: string; meaningVi: string }> }).cards
+    expect(replacementCards).toEqual([
+      { hanzi: '词', pinyin: 'cí', meaningVi: 'từ' },
+      { hanzi: '新', pinyin: 'xīn', meaningVi: 'mới' },
+    ])
+    expect(replacementCards.map((card, index) => ({ hanzi: card.hanzi, position: index + 1 }))).toEqual([
+      { hanzi: '词', position: 1 }, { hanzi: '新', position: 2 },
+    ])
+    expect(localStorage.getItem('hanzi:draft:user-1:new')).toBeNull()
+  })
+
+  it('retries a failed creation-persistence callback with its in-memory ID instead of another POST', async () => {
+    const retryPatch = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Retry snapshot' }, 201))
+      .mockImplementationOnce(() => retryPatch.promise)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Retry snapshot' }))
+    const originalSetItem = Storage.prototype.setItem
+    let rejectedRecoveryWrite = false
+    vi.spyOn(Storage.prototype, 'setItem').mockImplementation(function (this: Storage, key, value) {
+      if (!rejectedRecoveryWrite && value.includes('"recoveryId":"created"')) {
+        rejectedRecoveryWrite = true
+        throw new Error('draft persistence failed')
+      }
+      return originalSetItem.call(this, key, value)
+    })
+    const { router, wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Retry snapshot')
+    await wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+
+    expect(rejectedRecoveryWrite).toBe(true)
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0)
+    const stored = JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}') as Record<string, unknown>
+    localStorage.setItem('hanzi:draft:user-1:new', JSON.stringify({ ...stored, recoveryId: null }))
+
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    expect(vi.mocked(fetch).mock.calls[1][0]).toBe('/api/v1/decks/created')
+    expect((vi.mocked(fetch).mock.calls[1][1] as RequestInit).method).toBe('PATCH')
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({ recoveryId: 'created' })
+    retryPatch.resolve(response({ ...detail, id: 'created', title: 'Retry snapshot' }))
+    await flushPromises()
+
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1)
+    expect(router.currentRoute.value.fullPath).toBe('/view/created')
     expect(localStorage.getItem('hanzi:draft:user-1:new')).toBeNull()
   })
 

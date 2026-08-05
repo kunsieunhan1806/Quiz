@@ -110,7 +110,8 @@ async function save(): Promise<void> {
   error.value = validationMessage(); if (error.value || saving.value) return
   const submittedSnapshot = snapshot(); const submittedForm = JSON.parse(JSON.stringify(form)) as DeckForm
   const latestDraft = parseDraft(context.key)
-  const submittedRecovery = context.intent === 'new' && latestDraft?.intent === context.intent ? latestDraft.recoveryId : recoveryId.value
+  const storedRecovery = latestDraft?.intent === context.intent ? latestDraft.recoveryId : undefined
+  const submittedRecovery = context.intent === 'new' ? recoveryId.value ?? storedRecovery : undefined
   recoveryId.value = context.intent === 'new' ? submittedRecovery : undefined
   const submitted = captureDraft(context, submittedForm, submittedRecovery)
   cancelDraftTimer()
@@ -122,10 +123,17 @@ async function save(): Promise<void> {
   const active = (): boolean => saveController === controller && !controller.signal.aborted && activeDraftContext?.contextGeneration === context.contextGeneration && activeDraftContext.key === context.key
   try {
     const saveId = context.intent === 'new' ? submitted.recoveryId : context.intent
-    const saved = await store.save(saveId, submittedForm, context.intent === 'new' ? submitted.recoveryId : undefined, controller.signal, async (createdId) => {
-      cleanupRaw = mergeRecovery(submitted, createdId)
-      if (active()) recoveryId.value = createdId
-    })
+    const saved = await store.save(
+      saveId,
+      submittedForm,
+      context.intent === 'new' ? submitted.recoveryId : undefined,
+      controller.signal,
+      async (createdId) => {
+        if (active()) recoveryId.value = createdId
+        cleanupRaw = mergeRecovery(submitted, createdId)
+      },
+      `${context.key}:${context.contextGeneration}`,
+    )
     if (!active()) return
     baseline.value = submittedSnapshot
     if (snapshot() !== submittedSnapshot) {
