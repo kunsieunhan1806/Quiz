@@ -5,6 +5,10 @@ import LandingPage from '../pages/LandingPage.vue'
 import NotFoundPage from '../pages/NotFoundPage.vue'
 import LoginPage from '../features/auth/LoginPage.vue'
 import RegisterPage from '../features/auth/RegisterPage.vue'
+import DeckListPage from '../features/decks/DeckListPage.vue'
+import DeckDetailPage from '../features/decks/DeckDetailPage.vue'
+import DeckEditorPage from '../features/decks/DeckEditorPage.vue'
+import ExplorePage from '../features/decks/ExplorePage.vue'
 import { useAuthStore } from '../features/auth/auth.store'
 import { pinia } from './pinia'
 
@@ -18,11 +22,11 @@ const routes: RouteRecordRaw[] = [
   ] },
   { path: '/app', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'dashboard', component: PlaceholderPage },
-    { path: 'explore', name: 'explore', component: PlaceholderPage },
-    { path: 'decks', name: 'decks', component: PlaceholderPage },
-    { path: 'decks/new', name: 'deck-new', component: PlaceholderPage },
-    { path: 'decks/:deckId', name: 'deck-detail', component: PlaceholderPage },
-    { path: 'decks/:deckId/edit', name: 'deck-edit', component: PlaceholderPage },
+    { path: 'explore', name: 'explore', component: ExplorePage },
+    { path: 'decks', name: 'decks', component: DeckListPage },
+    { path: 'decks/new', name: 'deck-new', component: DeckEditorPage },
+    { path: 'decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
+    { path: 'decks/:deckId/edit', name: 'deck-edit', component: DeckEditorPage },
     { path: 'profile', name: 'profile', component: PlaceholderPage },
   ] },
   { path: '/:pathMatch(.*)*', component: NotFoundPage },

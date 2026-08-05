@@ -15,7 +15,7 @@ async function logout(): Promise<void> {
   <div class="app-layout">
     <aside aria-label="Điều hướng học tập">
       <RouterLink class="brand" :to="{ name: 'dashboard' }">Hanzi</RouterLink>
-      <nav>
+      <nav aria-label="Điều hướng chính">
         <RouterLink :to="{ name: 'dashboard' }">Tổng quan</RouterLink>
         <RouterLink :to="{ name: 'explore' }">Khám phá</RouterLink>
         <RouterLink :to="{ name: 'decks' }">Bộ thẻ</RouterLink>

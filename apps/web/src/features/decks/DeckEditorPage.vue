@@ -1,0 +1,76 @@
+<script setup lang="ts">
+import type { DeckVisibility, HskLevel } from '@hanzi/shared'
+import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
+import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
+import HButton from '../../components/ui/HButton.vue'
+import CardEditorRow from './components/CardEditorRow.vue'
+import { emptyForm, newCard, toForm, validCard, type DeckForm, useDeckStore } from './decks.store'
+import { useAuthStore } from '../auth/auth.store'
+
+const route = useRoute(); const router = useRouter(); const store = useDeckStore(); const auth = useAuthStore()
+const deckId = computed(() => typeof route.params.deckId === 'string' ? route.params.deckId : undefined)
+const form = reactive<DeckForm>(emptyForm())
+const baseline = ref(JSON.stringify(form)); const saving = ref(false); const ready = ref(false); const error = ref<string | null>(null)
+const recoveryId = ref<string | undefined>()
+let draftTimer: ReturnType<typeof setTimeout> | undefined
+const draftKey = computed(() => `hanzi:draft:${auth.user?.id ?? 'anonymous'}:${deckId.value ?? 'new'}`)
+const validCards = computed(() => form.cards.filter(validCard).length)
+const publishBlocked = computed(() => validCards.value < 2)
+
+function snapshot(): string { return JSON.stringify({ title: form.title, description: form.description, visibility: form.visibility, hskLevel: form.hskLevel, tags: form.tags, cards: form.cards.map(({ clientId: _clientId, ...card }) => card) }) }
+function setForm(next: DeckForm): void { Object.assign(form, { ...next, tags: [...next.tags], cards: next.cards.map((card) => ({ ...card })) }) }
+function draftValue(): string { return JSON.stringify({ form: { ...form, cards: form.cards.map(({ clientId: _clientId, ...card }) => card) }, recoveryId: recoveryId.value }) }
+function restoreDraft(): void { try { const raw = localStorage.getItem(draftKey.value); if (raw) { const draft = JSON.parse(raw) as { form?: Partial<DeckForm>; recoveryId?: string } & Partial<DeckForm>; const saved = draft.form ?? draft; recoveryId.value = draft.recoveryId; setForm({ ...emptyForm(), ...saved, cards: (saved.cards ?? []).map((card) => ({ ...newCard(), ...card })) }) } } catch { localStorage.removeItem(draftKey.value) } }
+function queueDraft(): void { if (!ready.value) return; clearTimeout(draftTimer); draftTimer = setTimeout(() => localStorage.setItem(draftKey.value, draftValue()), 500) }
+function addCard(): void { if (form.cards.length < 500) form.cards.push(newCard()) }
+function removeCard(index: number): void { form.cards.splice(index, 1) }
+function move(index: number, delta: number): void { const target = index + delta; if (target < 0 || target >= form.cards.length) return; const [card] = form.cards.splice(index, 1); form.cards.splice(target, 0, card) }
+function selectVisibility(value: DeckVisibility): void { if (value === 'PUBLIC' && publishBlocked.value) return; form.visibility = value }
+function validationMessage(): string | null { if (!form.title.trim()) return 'Vui lòng nhập tên bộ thẻ.'; if (form.cards.some((card) => !validCard(card))) return 'Mỗi thẻ cần có Hán tự, Pinyin và nghĩa tiếng Việt.'; if (form.visibility === 'PUBLIC' && publishBlocked.value) return 'Cần ít nhất hai thẻ hợp lệ để công khai bộ thẻ.'; return null }
+function apiMessage(cause: unknown): string { return cause instanceof Error && cause.message ? (cause.message === 'bad' ? 'Vui lòng kiểm tra lại thông tin đã nhập.' : cause.message) : 'Không thể lưu bộ thẻ. Vui lòng thử lại.' }
+
+async function save(): Promise<void> {
+  error.value = validationMessage(); if (error.value || saving.value) return
+  saving.value = true
+  try { const saved = await store.save(deckId.value ?? recoveryId.value, form); recoveryId.value = undefined; clearTimeout(draftTimer); localStorage.removeItem(draftKey.value); baseline.value = snapshot(); await router.replace({ name: 'deck-detail', params: { deckId: saved.id } }) }
+  catch (cause) { recoveryId.value = store.pendingDeckId ?? recoveryId.value; clearTimeout(draftTimer); localStorage.setItem(draftKey.value, draftValue()); error.value = apiMessage(cause) }
+  finally { saving.value = false }
+}
+function navigateBack(): void { void router.push({ name: 'decks' }) }
+
+watch(form, queueDraft, { deep: true })
+let loadGeneration = 0
+async function initialize(id = deckId.value): Promise<void> {
+  const generation = ++loadGeneration; ready.value = false; error.value = null; recoveryId.value = undefined
+  if (id) { try { const deck = await store.load(id); if (generation !== loadGeneration) return; setForm(toForm(deck)); baseline.value = snapshot() } catch (cause) { if (generation === loadGeneration) error.value = apiMessage(cause) } }
+  else { setForm(emptyForm()); restoreDraft(); baseline.value = JSON.stringify(emptyForm()) }
+  if (generation === loadGeneration) ready.value = true
+}
+onMounted(() => { void initialize() })
+watch(deckId, (id, previous) => { if (id !== previous) void initialize(id) })
+onBeforeUnmount(() => clearTimeout(draftTimer))
+onBeforeRouteLeave(() => { if (ready.value && snapshot() !== baseline.value && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang này?')) return false; return true })
+onBeforeRouteUpdate(() => { if (ready.value && snapshot() !== baseline.value && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang này?')) return false; return true })
+</script>
+
+<template>
+  <section class="editor-page" aria-labelledby="editor-title">
+    <div class="heading"><div><p class="eyebrow">Bộ thẻ của bạn</p><h1 id="editor-title">{{ deckId ? 'Chỉnh sửa bộ thẻ' : 'Tạo bộ thẻ mới' }}</h1></div><HButton variant="ghost" type="button" @click="navigateBack">Quay lại</HButton></div>
+    <p v-if="error" role="alert" class="alert">{{ error }}</p>
+    <p v-if="store.loading && deckId" class="status">Đang tải bộ thẻ…</p>
+    <form v-else @submit.prevent="save">
+      <fieldset><legend>Thông tin bộ thẻ</legend>
+        <label for="deck-title">Tên bộ thẻ<input id="deck-title" v-model="form.title" required maxlength="120"></label>
+        <label for="deck-description">Mô tả<textarea id="deck-description" v-model="form.description" maxlength="1000"></textarea></label>
+        <div class="select-grid"><label for="deck-hsk">Cấp độ HSK<select id="deck-hsk" v-model="form.hskLevel"><option :value="null">Chưa chọn</option><option v-for="level in ['HSK1','HSK2','HSK3','HSK4','HSK5','HSK6']" :key="level" :value="level">{{ level }}</option></select></label><label for="deck-tags">Nhãn (phân cách bằng dấu phẩy)<input id="deck-tags" :value="form.tags.join(', ')" maxlength="309" @input="form.tags = ($event.target as HTMLInputElement).value.split(',').map((tag) => tag.trim()).filter(Boolean).slice(0, 10)"></label></div>
+      </fieldset>
+      <fieldset><legend>Quyền hiển thị</legend><div class="visibility"><button type="button" :class="{ selected: form.visibility === 'PRIVATE' }" @click="selectVisibility('PRIVATE')">Riêng tư</button><button type="button" data-testid="visibility-public" :class="{ selected: form.visibility === 'PUBLIC' }" :disabled="publishBlocked" aria-describedby="publish-help" @click="selectVisibility('PUBLIC')">Công khai</button></div><p id="publish-help">{{ publishBlocked ? 'Cần ít nhất 2 thẻ hợp lệ để công khai.' : 'Mọi người có thể tìm và sao chép bộ thẻ công khai.' }}</p></fieldset>
+      <section class="cards" aria-labelledby="cards-title"><div class="cards-heading"><h2 id="cards-title">Thẻ từ</h2><HButton type="button" data-testid="add-card" :disabled="form.cards.length >= 500" @click="addCard">Thêm thẻ</HButton></div><p v-if="!form.cards.length" class="empty">Chưa có thẻ nào. Hãy thêm từ đầu tiên của bạn.</p><CardEditorRow v-for="(card, index) in form.cards" :key="card.clientId" :card="card" :index="index" :can-move-up="index > 0" :can-move-down="index < form.cards.length - 1" @remove="removeCard(index)" @move-up="move(index, -1)" @move-down="move(index, 1)" /></section>
+      <div class="submit"><HButton type="submit" :disabled="saving">{{ saving ? 'Đang lưu…' : 'Lưu bộ thẻ' }}</HButton></div>
+    </form>
+  </section>
+</template>
+
+<style scoped>
+.editor-page { margin: 0 auto; max-width: 62rem; } .heading, .cards-heading { align-items: center; display: flex; justify-content: space-between; gap: 1rem; } .eyebrow { color: var(--hz-olive-dark); font-weight: 700; margin: 0; text-transform: uppercase; } h1, h2 { font-family: var(--hz-font-heading); } h1 { margin: .35rem 0 1.5rem; } form { display: grid; gap: 1.25rem; } fieldset { border: 0; border-radius: var(--hz-radius-md); background: var(--hz-surface); display: grid; gap: .9rem; margin: 0; padding: 1.25rem; } legend { font-family: var(--hz-font-heading); font-size: 1.1rem; padding: 0 .35rem; } label { display: grid; font-weight: 700; gap: .35rem; } input, textarea, select { border: 1px solid rgb(32 30 29 / 24%); border-radius: var(--hz-radius-sm); background: #fffaf2; padding: .7rem; } textarea { min-height: 6rem; resize: vertical; } .select-grid { display: grid; gap: .9rem; grid-template-columns: 1fr 2fr; } .visibility { display: flex; flex-wrap: wrap; gap: .65rem; } .visibility button { border: 1px solid rgb(32 30 29 / 24%); border-radius: 999px; background: #fffaf2; cursor: pointer; padding: .65rem 1rem; } .visibility .selected { background: var(--hz-olive); color: white; } .visibility button:disabled { cursor: not-allowed; opacity: .5; } .cards { display: grid; gap: .9rem; } .empty { border: 1px dashed rgb(32 30 29 / 28%); border-radius: var(--hz-radius-md); margin: 0; padding: 1.25rem; text-align: center; } .submit { display: flex; justify-content: end; } .alert { border-left: 4px solid #a84c3c; background: #fff1eb; padding: .8rem 1rem; } .status { color: var(--hz-olive-dark); } @media (max-width: 600px) { .select-grid { grid-template-columns: 1fr; } }
+</style>
