@@ -1,5 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
+import { Client } from 'pg'
 import { afterAll, describe, expect, it } from 'vitest'
 import { prisma } from '../src/db/prisma.js'
 
@@ -22,8 +23,6 @@ describe('refresh session family migration', () => {
     const userId = randomUUID()
     const revokedId = randomUUID()
     const activeSuccessorId = randomUUID()
-    const postUpgradeId = randomUUID()
-    const postUpgradeFamilyId = randomUUID()
     await prisma.$executeRaw`
       INSERT INTO "User" ("id", "email", "passwordHash", "displayName", "updatedAt")
       VALUES (${userId}::uuid, 'legacy@example.com', 'hash', 'Legacy learner', CURRENT_TIMESTAMP)
@@ -35,17 +34,7 @@ describe('refresh session family migration', () => {
         (${activeSuccessorId}::uuid, ${userId}::uuid, 'legacy-active-successor', CURRENT_TIMESTAMP + INTERVAL '30 days', NULL)
     `
 
-    const migrationSql = await readFile(familyMigration, 'utf8')
-    const legacyRevokeMarker = '-- Legacy session chains have no reliable family linkage.'
-    const [beforeLegacyRevoke, afterLegacyRevoke] = migrationSql.split(legacyRevokeMarker)
-    expect(afterLegacyRevoke).toBeDefined()
-    await prisma.$executeRawUnsafe(beforeLegacyRevoke)
-    await prisma.$executeRaw`
-      INSERT INTO "RefreshSession" ("id", "userId", "familyId", "tokenHash", "expiresAt", "revokedAt")
-      VALUES (${postUpgradeId}::uuid, ${userId}::uuid, ${postUpgradeFamilyId}::uuid,
-        'post-upgrade-active', CURRENT_TIMESTAMP + INTERVAL '30 days', NULL)
-    `
-    await prisma.$executeRawUnsafe(`${legacyRevokeMarker}${afterLegacyRevoke}`)
+    await applyMigration(await readFile(familyMigration, 'utf8'))
 
     const activeCount = await prisma.$queryRaw<Array<{ count: bigint }>>`
       SELECT COUNT(*)::bigint AS count FROM "RefreshSession" WHERE "revokedAt" IS NULL
@@ -59,13 +48,105 @@ describe('refresh session family migration', () => {
       WHERE schemaname = 'public' AND tablename = 'RefreshSession'
         AND indexname = 'RefreshSession_familyId_revokedAt_idx'
     `
-    const postUpgradeSession = await prisma.$queryRaw<Array<{ revokedAt: Date | null }>>`
-      SELECT "revokedAt" FROM "RefreshSession" WHERE "id" = ${postUpgradeId}::uuid
-    `
 
-    expect(activeCount[0].count).toBe(1n)
-    expect(postUpgradeSession).toEqual([{ revokedAt: null }])
+    expect(activeCount[0].count).toBe(0n)
     expect(familyColumn).toEqual([{ is_nullable: 'NO' }])
     expect(familyIndex).toEqual([{ indexname: 'RefreshSession_familyId_revokedAt_idx' }])
   })
+
+  it('atomically blocks an old-schema writer until family constraints are committed', async () => {
+    await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
+    await prisma.$executeRawUnsafe(await readFile(initialMigration, 'utf8'))
+
+    const userId = randomUUID()
+    const legacySessionId = randomUUID()
+    await prisma.$executeRaw`
+      INSERT INTO "User" ("id", "email", "passwordHash", "displayName", "updatedAt")
+      VALUES (${userId}::uuid, 'atomic@example.com', 'hash', 'Atomic learner', CURRENT_TIMESTAMP)
+    `
+    await prisma.$executeRaw`
+      INSERT INTO "RefreshSession" ("id", "userId", "tokenHash", "expiresAt", "revokedAt")
+      VALUES (${legacySessionId}::uuid, ${userId}::uuid,
+        'legacy-active-before-lock', CURRENT_TIMESTAMP + INTERVAL '30 days', NULL)
+    `
+
+    const migrationSql = await readFile(familyMigration, 'utf8')
+    const notNullStatement = 'ALTER TABLE "RefreshSession" ALTER COLUMN "familyId" SET NOT NULL;'
+    const [beforeNotNull, afterNotNull] = migrationSql.split(notNullStatement)
+    expect(afterNotNull).toBeDefined()
+
+    const connectionString = process.env.TEST_DATABASE_URL
+    if (!connectionString) throw new Error('TEST_DATABASE_URL is required')
+    const migrator = new Client({ connectionString })
+    const legacyWriter = new Client({ connectionString })
+    const observer = new Client({ connectionString })
+    await Promise.all([migrator.connect(), legacyWriter.connect(), observer.connect()])
+
+    try {
+      await migrator.query(beforeNotNull)
+      const backend = await legacyWriter.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')
+      const legacyInsert = legacyWriter.query({
+        text: `
+          INSERT INTO "RefreshSession" ("id", "userId", "tokenHash", "expiresAt", "revokedAt")
+          VALUES ($1::uuid, $2::uuid, 'old-writer-token', CURRENT_TIMESTAMP + INTERVAL '30 days', NULL)
+        `,
+        values: [randomUUID(), userId],
+      })
+
+      await waitForBlockedLock(observer, backend.rows[0].pid)
+      await expect(migrator.query(`${notNullStatement}${afterNotNull}`)).resolves.toBeDefined()
+      await expect(legacyInsert).rejects.toMatchObject({ code: '23502' })
+
+      const postUpgradeId = randomUUID()
+      await prisma.$executeRaw`
+        INSERT INTO "RefreshSession" ("id", "userId", "familyId", "tokenHash", "expiresAt", "revokedAt")
+        VALUES (${postUpgradeId}::uuid, ${userId}::uuid, ${randomUUID()}::uuid,
+          'post-migration-token', CURRENT_TIMESTAMP + INTERVAL '30 days', NULL)
+      `
+
+      const activeCount = await prisma.$queryRaw<Array<{ count: bigint }>>`
+        SELECT COUNT(*)::bigint AS count FROM "RefreshSession" WHERE "revokedAt" IS NULL
+      `
+      const legacySession = await prisma.$queryRaw<Array<{ revokedAt: Date | null }>>`
+        SELECT "revokedAt" FROM "RefreshSession" WHERE "id" = ${legacySessionId}::uuid
+      `
+      const familyColumn = await prisma.$queryRaw<Array<{ is_nullable: string }>>`
+        SELECT is_nullable FROM information_schema.columns
+        WHERE table_schema = 'public' AND table_name = 'RefreshSession' AND column_name = 'familyId'
+      `
+      expect(activeCount[0].count).toBe(1n)
+      expect(legacySession[0].revokedAt).toBeInstanceOf(Date)
+      expect(familyColumn).toEqual([{ is_nullable: 'NO' }])
+    } finally {
+      await Promise.all([migrator.end(), legacyWriter.end(), observer.end()])
+    }
+  })
 })
+
+async function waitForBlockedLock(observer: Client, pid: number): Promise<void> {
+  for (let attempt = 0; attempt < 100; attempt += 1) {
+    const blocked = await observer.query<{ blocked: boolean }>({
+      text: 'SELECT EXISTS (SELECT 1 FROM pg_locks WHERE pid = $1 AND NOT granted) AS blocked',
+      values: [pid],
+    })
+    if (blocked.rows[0].blocked) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('old-schema writer did not block on the migration lock')
+}
+
+async function applyMigration(sql: string): Promise<void> {
+  const client = new Client({ connectionString: testDatabaseUrl() })
+  await client.connect()
+  try {
+    await client.query(sql)
+  } finally {
+    await client.end()
+  }
+}
+
+function testDatabaseUrl(): string {
+  const connectionString = process.env.TEST_DATABASE_URL
+  if (!connectionString) throw new Error('TEST_DATABASE_URL is required')
+  return connectionString
+}
