@@ -53,6 +53,7 @@ describe('deck and card API', () => {
     const persisted = await prisma.card.findMany({ where: { deckId: id }, orderBy: { position: 'asc' } })
     expect(persisted.map((card) => card.position)).toEqual([1, 2])
     expect(new Set(persisted.map((card) => card.position)).size).toBe(persisted.length)
+    expect([['甲', '甲好'], ['乙', '乙好']]).toContainEqual(persisted.map((card) => card.hanzi))
   })
 
   it('rejects malformed deck/card payloads in the common validation envelope', async () => {
@@ -85,6 +86,15 @@ describe('deck and card API', () => {
       const response = await instance.inject({ method: 'GET', url: `/api/v1/explore/decks?${query}` })
       expect(response.statusCode).toBe(400)
       expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED', requestId: expect.any(String) })
+    }
+  })
+
+  it('rejects repeated scalar explore filters and an unsafe page offset', async () => {
+    const instance = await app()
+    for (const query of ['q=a&q=b', 'tag=hsk&tag=travel', 'hskLevel=HSK1&hskLevel=HSK2', 'page=1&page=2', 'pageSize=1&pageSize=2', `page=${Number.MAX_SAFE_INTEGER}&pageSize=50`]) {
+      const response = await instance.inject({ method: 'GET', url: `/api/v1/explore/decks?${query}` })
+      expect(response.statusCode).toBe(400)
+      expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED' })
     }
   })
 

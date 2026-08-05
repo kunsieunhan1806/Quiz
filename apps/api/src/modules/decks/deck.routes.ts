@@ -29,10 +29,15 @@ async function optionalViewerId(request: FastifyRequest): Promise<string | undef
 
 function parseSearch(query: unknown): { q?: string; tag?: string; hskLevel?: 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6'; page?: number; pageSize?: number } {
   const values = query as Record<string, unknown>
+  for (const key of ['q', 'tag', 'hskLevel', 'page', 'pageSize']) if (Array.isArray(values[key])) invalidQuery()
   const hsk = values.hskLevel === undefined ? undefined : typeof values.hskLevel === 'string' && ['HSK1', 'HSK2', 'HSK3', 'HSK4', 'HSK5', 'HSK6'].includes(values.hskLevel) ? values.hskLevel as 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6' : invalidQuery()
   const tag = stringValue(values.tag)
   if (values.tag !== undefined && (!tag || !tag.trim())) invalidQuery()
-  return { q: stringValue(values.q), tag, hskLevel: hsk, page: positiveQuery(values.page), pageSize: positiveQuery(values.pageSize) }
+  const page = positiveQuery(values.page)
+  const pageSize = positiveQuery(values.pageSize)
+  const effectivePageSize = Math.min(pageSize ?? 20, 50)
+  if (!Number.isSafeInteger((page ?? 1) - 1) || !Number.isSafeInteger(((page ?? 1) - 1) * effectivePageSize)) invalidQuery()
+  return { q: stringValue(values.q), tag, hskLevel: hsk, page, pageSize }
 }
 
 function stringValue(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined }
