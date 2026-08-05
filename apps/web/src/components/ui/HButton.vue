@@ -27,8 +27,8 @@ withDefaults(defineProps<{
 .h-button--sm { padding: .55rem .85rem; font-size: .78rem; }
 .h-button--md { padding: .78rem 1.3rem; font-size: .9rem; }
 .h-button--lg { padding: 1rem 1.6rem; font-size: 1rem; }
-.h-button--primary { background: var(--hz-clay); color: var(--hz-paper); }
-.h-button--primary:hover:not(:disabled) { background: var(--hz-clay-dark); }
+.h-button--primary { background: var(--hz-clay); color: var(--hz-ink); }
+.h-button--primary:hover:not(:disabled) { background: var(--hz-clay-dark); color: var(--hz-paper); }
 .h-button--secondary { border-color: rgb(32 30 29 / 22%); background: transparent; color: var(--hz-ink); }
 .h-button--secondary:hover:not(:disabled), .h-button--ghost:hover:not(:disabled) { background: rgb(32 30 29 / 8%); }
 .h-button--ghost { background: transparent; color: var(--hz-clay-dark); }

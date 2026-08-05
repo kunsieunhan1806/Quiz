@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { RouterLink } from 'vue-router'
 import HBadge from '../components/ui/HBadge.vue'
 import HCard from '../components/ui/HCard.vue'
 
@@ -47,7 +48,7 @@ const path = ['Khởi đầu với HSK 1', 'Mở rộng vốn từ và chữ Há
     <section id="bat-dau" class="cta" aria-labelledby="cta-title">
       <h2 id="cta-title">Sẵn sàng viết những chữ Hán đầu tiên?</h2>
       <p>Tạo tài khoản miễn phí và bắt đầu với bài học đầu tiên của bạn.</p>
-      <a class="button button--primary" href="/register">Bắt đầu miễn phí</a>
+      <RouterLink class="button button--primary" :to="{ name: 'register' }">Bắt đầu miễn phí</RouterLink>
     </section>
   </main>
   <footer>Hanzi · Học tiếng Trung theo cách bền vững.</footer>
@@ -64,7 +65,7 @@ p { margin: 0; color: rgb(32 30 29 / 82%); font-size: 1.04rem; line-height: 1.65
 .hero-copy > p { max-width: 31rem; }
 .hero-actions { display: flex; flex-wrap: wrap; gap: .85rem; padding-top: .3rem; }
 .button { border: 1px solid transparent; border-radius: 999px; font-family: var(--hz-font-heading); font-size: .9rem; padding: .85rem 1.35rem; text-decoration: none; }
-.button--primary { background: var(--hz-clay); color: var(--hz-paper); }
+.button--primary { background: var(--hz-clay); color: var(--hz-ink); }
 .button--secondary { border-color: rgb(32 30 29 / 22%); }
 .hero-art { display: grid; min-height: 26rem; place-content: center; position: relative; overflow: hidden; border-radius: var(--hz-radius-lg); background: linear-gradient(145deg, #d7b493, #eadbc5); box-shadow: var(--hz-shadow-lg); color: var(--hz-clay-dark); text-align: center; }
 .hero-art::before, .hero-art::after { position: absolute; border: 1px solid rgb(32 30 29 / 10%); border-radius: 50%; content: ''; }

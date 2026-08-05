@@ -1,3 +1,6 @@
+<script setup lang="ts">
+</script>
+
 <template>
   <span class="h-badge"><slot /></span>
 </template>
