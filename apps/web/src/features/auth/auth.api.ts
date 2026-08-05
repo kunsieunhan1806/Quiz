@@ -4,6 +4,8 @@ import { AuthApiError, type AuthResponse, type LoginInput, type RegisterInput } 
 type RefreshingSession = {
   accessToken: string | null
   refresh: () => Promise<boolean>
+  refreshEpoch: number
+  canRefresh: (epoch: number) => boolean
 }
 
 const authEndpoint = '/api/v1/auth'
@@ -48,6 +50,7 @@ export async function authorizedFetch(
   init: RequestInit = {},
   session: RefreshingSession,
 ): Promise<Response> {
+  const requestEpoch = session.refreshEpoch
   const send = async (): Promise<Response> => {
     const headers = new Headers(init.headers)
     if (session.accessToken) headers.set('Authorization', `Bearer ${session.accessToken}`)
@@ -56,5 +59,6 @@ export async function authorizedFetch(
 
   const firstResponse = await send()
   if (firstResponse.status !== 401) return firstResponse
+  if (!session.canRefresh(requestEpoch)) return firstResponse
   return await session.refresh() ? send() : firstResponse
 }

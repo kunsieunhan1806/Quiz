@@ -82,7 +82,20 @@ describe('authentication API', () => {
     })
 
     expect(response.statusCode).toBe(400)
-    expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED' })
+    expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'displayName' }] })
+  })
+
+  it('returns safe field identifiers for schema validation failures', async () => {
+    const response = await (await app()).inject({
+      method: 'POST',
+      url: '/api/v1/auth/register',
+      payload: { ...registerPayload, password: 'short' },
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED', details: [{ field: 'password' }] })
+    expect(JSON.stringify(response.json().error.details)).not.toContain('limit')
+    expect(JSON.stringify(response.json().error.details)).not.toContain('short')
   })
 
   it('rejects a wrong password without disclosing credentials', async () => {

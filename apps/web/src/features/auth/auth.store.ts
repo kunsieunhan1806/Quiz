@@ -8,9 +8,10 @@ export const useAuthStore = defineStore('auth', () => {
   const accessToken = ref<string | null>(null)
   const isAuthenticated = computed(() => Boolean(user.value && accessToken.value))
   const isBootstrapped = ref(false)
+  const refreshEpoch = ref(0)
+  const refreshAllowed = ref(true)
   let refreshPromise: Promise<boolean> | null = null
   let refreshController: AbortController | null = null
-  let sessionVersion = 0
 
   function applySession(session: AuthResponse): void {
     user.value = session.user
@@ -23,7 +24,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function establishSession(session: AuthResponse): void {
-    sessionVersion += 1
+    refreshEpoch.value += 1
+    refreshAllowed.value = true
     refreshController?.abort()
     refreshController = null
     refreshPromise = null
@@ -34,17 +36,18 @@ export const useAuthStore = defineStore('auth', () => {
   async function register(input: RegisterInput): Promise<void> { establishSession(await authApi.register(input)) }
 
   async function refresh(): Promise<boolean> {
+    if (!refreshAllowed.value) return false
     if (!refreshPromise) {
-      const versionAtStart = sessionVersion
+      const versionAtStart = refreshEpoch.value
       const controller = new AbortController()
       const pendingRefresh = authApi.refresh(controller.signal)
         .then((session) => {
-          if (versionAtStart !== sessionVersion) return false
+          if (versionAtStart !== refreshEpoch.value || !refreshAllowed.value) return false
           applySession(session)
           return true
         })
         .catch(() => {
-          if (versionAtStart === sessionVersion) clearSession()
+          if (versionAtStart === refreshEpoch.value && refreshAllowed.value) clearSession()
           return false
         })
         .finally(() => {
@@ -66,7 +69,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function logout(): Promise<void> {
-    sessionVersion += 1
+    refreshEpoch.value += 1
+    refreshAllowed.value = false
     clearSession()
     isBootstrapped.value = true
     refreshController?.abort()
@@ -77,7 +81,8 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   function $reset(): void {
-    sessionVersion += 1
+    refreshEpoch.value += 1
+    refreshAllowed.value = true
     clearSession()
     isBootstrapped.value = false
     refreshController?.abort()
@@ -85,5 +90,9 @@ export const useAuthStore = defineStore('auth', () => {
     refreshPromise = null
   }
 
-  return { user, accessToken, isAuthenticated, isBootstrapped, login, register, refresh, bootstrap, logout, $reset }
+  function canRefresh(epoch: number): boolean {
+    return refreshAllowed.value && refreshEpoch.value === epoch
+  }
+
+  return { user, accessToken, isAuthenticated, isBootstrapped, refreshEpoch, canRefresh, login, register, refresh, bootstrap, logout, $reset }
 })

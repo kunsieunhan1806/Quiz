@@ -1,2 +1,2 @@
-export type { ApiErrorEnvelope } from './errors.js'
+export type { ApiErrorEnvelope, ApiValidationDetail, ApiValidationField } from './errors.js'
 export * from './auth.js'

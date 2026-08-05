@@ -89,7 +89,7 @@ describe('authentication pages', () => {
     expect(register.wrapper.get('input[type="password"]').attributes()).toMatchObject({ minlength: '8', maxlength: '72' })
   })
 
-  it('maps API validation details to an accessible login field error', async () => {
+  it('maps the safe API validation envelope to an accessible login field error', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({
       error: { code: 'VALIDATION_FAILED', message: 'Request validation failed', details: [{ field: 'password' }], requestId: 'request-3' },
     }, 400))

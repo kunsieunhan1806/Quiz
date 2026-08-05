@@ -23,7 +23,7 @@ export class AuthService {
     const email = input.email.trim().toLowerCase()
     const displayName = input.displayName.trim()
     if (!isValidDisplayName(displayName)) {
-      throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed')
+      throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed', [{ field: 'displayName' }])
     }
     const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id })
     try {

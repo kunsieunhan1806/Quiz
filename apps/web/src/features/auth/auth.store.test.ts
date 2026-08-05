@@ -145,4 +145,24 @@ describe('auth store', () => {
     expect(store.accessToken).toBeNull()
     expect(store.user).toBeNull()
   })
+
+  it('does not refresh after logout when a pre-logout protected request later returns 401', async () => {
+    let resolveProtected: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveProtected = resolve }))
+      .mockImplementationOnce(() => new Promise(() => undefined))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'late-token', user }))
+      .mockResolvedValueOnce(jsonResponse({ ok: true }))
+    const store = useAuthStore()
+    store.accessToken = 'old-token'
+    store.user = user
+
+    const protectedRequest = authorizedFetch('/api/v1/protected', {}, store)
+    store.logout()
+    resolveProtected?.(new Response(null, { status: 401 }))
+
+    await expect(protectedRequest).resolves.toMatchObject({ status: 401 })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(store.isAuthenticated).toBe(false)
+  })
 })
