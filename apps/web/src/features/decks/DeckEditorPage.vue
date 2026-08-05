@@ -58,7 +58,9 @@ function writeDraft(capture: DraftCapture): string {
   return raw
 }
 function mergeRecovery(fallback: DraftCapture, recovered: string): string {
+  const latestRaw = localStorage.getItem(fallback.key)
   const latest = parseDraft(fallback.key)
+  if (latestRaw && latest?.intent === fallback.intent && latest.recoveryId === recovered) return latestRaw
   const capture = latest?.intent === fallback.intent
     ? { ...fallback, snapshot: latest.form, contextGeneration: latest.contextGeneration, recoveryId: recovered }
     : { ...fallback, recoveryId: recovered }
@@ -113,13 +115,17 @@ async function save(): Promise<void> {
   const submitted = captureDraft(context, submittedForm, submittedRecovery)
   cancelDraftTimer()
   const startRaw = writeDraft(submitted)
+  let cleanupRaw = startRaw
   saveDraftContext = { context, submitted, startRaw, submittedSnapshot }
   const controller = new AbortController(); saveController?.abort(); saveController = controller
   saving.value = true
   const active = (): boolean => saveController === controller && !controller.signal.aborted && activeDraftContext?.contextGeneration === context.contextGeneration && activeDraftContext.key === context.key
   try {
     const saveId = context.intent === 'new' ? submitted.recoveryId : context.intent
-    const saved = await store.save(saveId, submittedForm, context.intent === 'new' ? submitted.recoveryId : undefined, controller.signal)
+    const saved = await store.save(saveId, submittedForm, context.intent === 'new' ? submitted.recoveryId : undefined, controller.signal, async (createdId) => {
+      cleanupRaw = mergeRecovery(submitted, createdId)
+      if (active()) recoveryId.value = createdId
+    })
     if (!active()) return
     baseline.value = submittedSnapshot
     if (snapshot() !== submittedSnapshot) {
@@ -134,8 +140,8 @@ async function save(): Promise<void> {
     let deleteCandidate: string | undefined
     if (context.intent === 'new') {
       const merged = mergeRecovery(submitted, saved.id)
-      if (currentRaw === startRaw) deleteCandidate = merged
-    } else if (currentRaw === startRaw) deleteCandidate = startRaw
+      if (currentRaw === cleanupRaw) deleteCandidate = merged
+    } else if (currentRaw === cleanupRaw) deleteCandidate = cleanupRaw
     if (saveDraftContext) saveDraftContext.navigationSnapshot = submittedSnapshot
     await router.push({ name: 'deck-detail', params: { deckId: saved.id } })
     if (router.currentRoute.value.name === 'deck-detail' && router.currentRoute.value.params.deckId === saved.id) {

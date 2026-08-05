@@ -47,6 +47,7 @@ export const useDeckStore = defineStore('decks', () => {
   const auth = useAuthStore()
   const ownerId = ref(auth.user?.id ?? null)
   let userGeneration = 0
+  const editorMutationTails = new Map<string, Promise<void>>()
   const channelTokens: Record<OperationChannel, number> = { owned: 0, detail: 0, explore: 0, editor: 0, copy: 0, delete: 0 }
   const activeTokens: Record<OperationChannel, Set<number>> = { owned: new Set(), detail: new Set(), explore: new Set(), editor: new Set(), copy: new Set(), delete: new Set() }
   const channelStates: Record<OperationChannel, ChannelState> = {
@@ -132,23 +133,51 @@ export const useDeckStore = defineStore('decks', () => {
     }, (result) => { explore.value = result })
   }
 
-  async function save(id: string | undefined, form: DeckForm, recoveryId?: string, signal?: AbortSignal): Promise<DeckDetail> {
+  async function serializeEditorMutation<T>(id: string, operation: () => Promise<T>): Promise<T> {
+    const previous = editorMutationTails.get(id)
+    let release!: () => void
+    const turn = new Promise<void>((resolve) => { release = resolve })
+    const tail = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => turn)
+    editorMutationTails.set(id, tail)
+    if (previous) await previous.catch(() => undefined)
+    try { return await operation() }
+    finally { release(); if (editorMutationTails.get(id) === tail) editorMutationTails.delete(id) }
+  }
+
+  async function save(id: string | undefined, form: DeckForm, recoveryId?: string, signal?: AbortSignal, onCreated?: (id: string) => void | Promise<void>): Promise<DeckDetail> {
     const input = toInput(form)
     const cards = toCards(form.cards)
     return runOperation('editor', signal, async (assertCurrent) => {
       let createdId: string | undefined
       try {
-        let saved = id
-          ? await decksApi.update(id, { ...input, visibility: 'PRIVATE' }, signal)
-          : await decksApi.create({ ...input, visibility: 'PRIVATE' }, signal)
-        if (!id) createdId = saved.id
-        assertCurrent()
-        saved = await decksApi.replaceCards(saved.id, cards, signal)
-        assertCurrent()
-        if (input.visibility === 'PUBLIC') {
-          saved = await decksApi.update(saved.id, { visibility: 'PUBLIC' }, signal)
-          assertCurrent()
+        let saved: DeckDetail
+        if (id) {
+          return await serializeEditorMutation(id, async () => {
+            assertCurrent()
+            let updated = await decksApi.update(id, { ...input, visibility: 'PRIVATE' }, signal)
+            assertCurrent()
+            updated = await decksApi.replaceCards(id, cards, signal)
+            assertCurrent()
+            if (input.visibility === 'PUBLIC') {
+              updated = await decksApi.update(id, { visibility: 'PUBLIC' }, signal)
+              assertCurrent()
+            }
+            return updated
+          })
         }
+        saved = await decksApi.create({ ...input, visibility: 'PRIVATE' }, signal)
+        createdId = saved.id
+        saved = await serializeEditorMutation(saved.id, async () => {
+          await onCreated?.(saved.id)
+          assertCurrent()
+          let updated = await decksApi.replaceCards(saved.id, cards, signal)
+          assertCurrent()
+          if (input.visibility === 'PUBLIC') {
+            updated = await decksApi.update(saved.id, { visibility: 'PUBLIC' }, signal)
+            assertCurrent()
+          }
+          return updated
+        })
         return saved
       } catch (cause) {
         const pendingId = createdId ?? recoveryId

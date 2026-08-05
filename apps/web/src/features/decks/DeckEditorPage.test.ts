@@ -381,6 +381,49 @@ describe('deck editor', () => {
     expect(vi.mocked(fetch).mock.calls.filter(([input, init]) => input === '/api/v1/decks/created' && init?.method === 'PATCH')).toHaveLength(1)
   })
 
+  it('persists recovery before the old card PUT and serializes a remounted newer save behind it', async () => {
+    const oldCards = deferred<Response>(); const newCards = deferred<Response>()
+    let cardPutCount = 0
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      const path = String(input)
+      if (path === '/api/v1/decks' && init?.method === 'POST') return Promise.resolve(response({ ...detail, id: 'created', title: 'Old snapshot' }, 201))
+      if (path === '/api/v1/decks/created' && init?.method === 'PATCH') {
+        const body = JSON.parse(String(init.body)) as { title?: string }
+        return Promise.resolve(response({ ...detail, id: 'created', title: body.title ?? 'Replacement snapshot' }))
+      }
+      if (path === '/api/v1/decks/created/cards' && init?.method === 'PUT') {
+        cardPutCount += 1
+        return cardPutCount === 1 ? oldCards.promise : newCards.promise
+      }
+      throw new Error(`Unexpected request: ${init?.method} ${path}`)
+    })
+    const first = await mountPage()
+    await first.wrapper.get('#deck-title').setValue('Old snapshot')
+    await first.wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(cardPutCount).toBe(1))
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({ recoveryId: 'created', form: { title: 'Old snapshot' } })
+    first.wrapper.unmount()
+    const replacement = await mountPage()
+    await flushPromises()
+    await replacement.wrapper.get('#deck-title').setValue('Replacement snapshot')
+    await replacement.wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(cardPutCount).toBe(1)
+
+    oldCards.resolve(response({ ...detail, id: 'created', title: 'Old snapshot' }))
+    await vi.waitFor(() => expect(cardPutCount).toBe(2))
+    newCards.resolve(response({ ...detail, id: 'created', title: 'Replacement snapshot' }))
+    await flushPromises()
+
+    expect(replacement.router.currentRoute.value.fullPath).toBe('/view/created')
+    const replacementPatch = vi.mocked(fetch).mock.calls.find(([input, init]) => input === '/api/v1/decks/created' && init?.method === 'PATCH')
+    expect(JSON.parse(String(replacementPatch?.[1]?.body))).toMatchObject({ title: 'Replacement snapshot' })
+    expect(localStorage.getItem('hanzi:draft:user-1:new')).toBeNull()
+  })
+
   it('preserves a newer draft through delayed navigation and retries it without another POST', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }, 201))

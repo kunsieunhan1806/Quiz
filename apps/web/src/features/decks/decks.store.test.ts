@@ -1,7 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
-import { DeckContextInvalidated, emptyForm, useDeckStore } from './decks.store'
+import { DeckContextInvalidated, DeckSaveError, emptyForm, useDeckStore } from './decks.store'
 
 const userA = { id: 'user-a', email: 'a@example.com', displayName: 'A', timezone: 'Asia/Ho_Chi_Minh' }
 const userB = { id: 'user-b', email: 'b@example.com', displayName: 'B', timezone: 'Asia/Ho_Chi_Minh' }
@@ -147,6 +147,21 @@ describe('deck store async ownership', () => {
     pendingUpdate.resolve(json({ ...deck, title: 'Updated' }))
 
     await expect(request).rejects.toBeInstanceOf(DeckContextInvalidated)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(store.current).toBeNull()
+  })
+
+  it('persists a created ID before replacing cards and stops when persistence fails', async () => {
+    vi.stubGlobal('fetch', vi.fn()
+      .mockResolvedValueOnce(json({ ...deck, id: 'created' }))
+      .mockResolvedValueOnce(json({ ...deck, id: 'created' })))
+    const auth = useAuthStore(); auth.user = userA; auth.accessToken = 'a'
+    const store = useDeckStore()
+    const onCreated = vi.fn().mockRejectedValue(new Error('draft persistence failed'))
+
+    await expect(store.save(undefined, { ...emptyForm(), title: 'Created' }, undefined, undefined, onCreated)).rejects.toBeInstanceOf(DeckSaveError)
+
+    expect(onCreated).toHaveBeenCalledWith('created')
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(store.current).toBeNull()
   })
