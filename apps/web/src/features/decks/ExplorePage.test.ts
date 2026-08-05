@@ -11,6 +11,7 @@ import { useAuthStore } from '../auth/auth.store'
 
 const deck: DeckDetail = { id: 'public-1', title: 'Chào hỏi', description: 'HSK một', visibility: 'PUBLIC', hskLevel: 'HSK1', tags: ['hsk'], sourceDeckId: null, owner: { id: 'other', displayName: 'Lan' }, cards: [], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z', canEdit: false, canCopy: true }
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
+function deferred<T>() { let resolve!: (value: T) => void; return { promise: new Promise<T>((done) => { resolve = done }), resolve } }
 
 let testPinia: Pinia
 async function mountExplore() {
@@ -49,16 +50,53 @@ describe('explore decks', () => {
   })
 
   it('routes an unauthenticated copy attempt to login with the detail redirect', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(response({ items: [deck], page: 1, pageSize: 12, total: 1 }))
     const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/explore', name: 'explore', component: ExplorePage },
       { path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
       { path: '/login', name: 'login', component: { template: '<div>Đăng nhập</div>' } },
     ] })
-    await router.push('/decks/public-1')
+    await router.push('/explore')
     await router.isReady()
-    const wrapper = mount(DeckCard, { props: { deck }, global: { plugins: [createPinia(), router] } })
+    const wrapper = mount(ExplorePage, { global: { plugins: [testPinia, router] } })
+    await flushPromises()
     await wrapper.get('[data-testid="copy-deck"]').trigger('click')
     await flushPromises()
     expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/decks/public-1')
+  })
+
+  it.each([
+    ['first copy resolves first', [0, 1]],
+    ['latest copy resolves first', [1, 0]],
+  ] as const)('navigates once to the latest clicked copy when %s', async (_label, order) => {
+    const sourceA = { ...deck, id: 'public-a', title: 'Bộ A' }
+    const sourceB = { ...deck, id: 'public-b', title: 'Bộ B' }
+    const copies = [deferred<Response>(), deferred<Response>()]
+    const copySignals: AbortSignal[] = []
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (init?.method === 'POST') { copySignals.push(init.signal as AbortSignal); return String(input).includes('public-a') ? copies[0].promise : copies[1].promise }
+      return Promise.resolve(response({ items: [sourceA, sourceB], page: 1, pageSize: 12, total: 2 }))
+    })
+    const auth = useAuthStore(); auth.user = { id: 'user-1', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' }; auth.accessToken = 'token'
+    const { router, wrapper } = await mountExplore()
+    await flushPromises()
+    const push = vi.spyOn(router, 'push')
+    const buttons = wrapper.findAll('[data-testid="copy-deck"]')
+
+    await buttons[0].trigger('click')
+    await buttons[1].trigger('click')
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(2))
+    expect(copySignals.every((signal) => !signal.aborted)).toBe(true)
+
+    copies[order[0]].resolve(response({ ...(order[0] === 0 ? sourceA : sourceB), id: order[0] === 0 ? 'copy-a' : 'copy-b' }, 201))
+    await flushPromises()
+    expect(push).not.toHaveBeenCalled()
+    copies[order[1]].resolve(response({ ...(order[1] === 0 ? sourceA : sourceB), id: order[1] === 0 ? 'copy-a' : 'copy-b' }, 201))
+    await flushPromises()
+
+    expect(push).toHaveBeenCalledTimes(1)
+    expect(push).toHaveBeenCalledWith({ name: 'deck-detail', params: { deckId: 'copy-b' } })
+    expect(useDeckStore().owned.map((item) => item.id).sort()).toEqual(['copy-a', 'copy-b'])
   })
 
   it('keeps the copied deck current for detail navigation after a successful copy', async () => {

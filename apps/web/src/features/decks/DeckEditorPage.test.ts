@@ -6,6 +6,7 @@ import DeckEditorPage from './DeckEditorPage.vue'
 import { useAuthStore } from '../auth/auth.store'
 
 const user = { id: 'user-1', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' }
+const otherUser = { ...user, id: 'user-2', email: 'lan@example.com', displayName: 'Lan' }
 const detail = {
   id: 'deck-1', title: 'HSK 1', description: 'Từ cơ bản', visibility: 'PRIVATE', hskLevel: 'HSK1', tags: ['hsk'], sourceDeckId: null,
   owner: { id: user.id, displayName: user.displayName }, cards: [], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z', canEdit: true, canCopy: false,
@@ -283,6 +284,132 @@ describe('deck editor', () => {
     expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
       intent: 'new', recoveryId: 'created', form: { title: '' },
     })
+  })
+
+  it('flushes an immutable dirty draft to its original key on unmount before debounce', async () => {
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Unmounted draft')
+
+    wrapper.unmount()
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', form: { title: 'Unmounted draft' },
+    })
+  })
+
+  it('merges late recovery into the account-A draft after auth reset without reading account-B form', async () => {
+    const replacing = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted A' }, 201))
+      .mockImplementationOnce((_input, init) => {
+        init?.signal?.addEventListener('abort', () => undefined, { once: true })
+        return replacing.promise
+      })
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Submitted A')
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await wrapper.get('#deck-title').setValue('Latest A')
+
+    const auth = useAuthStore(); auth.user = otherUser; auth.accessToken = 'other-token'
+    await flushPromises()
+    await wrapper.get('#deck-title').setValue('Account B form')
+    replacing.resolve(response({ ...detail, id: 'created', title: 'Submitted A' }))
+    await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', recoveryId: 'created', form: { title: 'Latest A' },
+    })
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-2:new') ?? '{}')).not.toMatchObject({ form: { title: 'Latest A' } })
+  })
+
+  it('merges recovery into a newer stored revision without overwriting its content', async () => {
+    const replacing = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }, 201))
+      .mockImplementationOnce((_input, init) => {
+        init?.signal?.addEventListener('abort', () => undefined, { once: true })
+        return replacing.promise
+      })
+    const { wrapper } = await mountPage()
+    await wrapper.get('#deck-title').setValue('Submitted')
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    wrapper.unmount()
+    localStorage.setItem('hanzi:draft:user-1:new', JSON.stringify({
+      intent: 'new', revision: 99, contextGeneration: 7,
+      form: { title: 'Newest stored', description: '', visibility: 'PRIVATE', hskLevel: null, tags: [], cards: [] },
+    }))
+
+    replacing.resolve(response({ ...detail, id: 'created', title: 'Submitted' }))
+    await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', recoveryId: 'created', revision: 100, contextGeneration: 7, form: { title: 'Newest stored' },
+    })
+  })
+
+  it('observes recovery merged after a replacement editor mounted and retries without another POST', async () => {
+    const replacing = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }, 201))
+      .mockImplementationOnce((_input, init) => {
+        init?.signal?.addEventListener('abort', () => undefined, { once: true })
+        return replacing.promise
+      })
+    const first = await mountPage()
+    await first.wrapper.get('#deck-title').setValue('Submitted')
+    await first.wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    first.wrapper.unmount()
+
+    const replacement = await mountPage()
+    await flushPromises()
+    expect((replacement.wrapper.get('#deck-title').element as HTMLInputElement).value).toBe('Submitted')
+    replacing.resolve(response({ ...detail, id: 'created', title: 'Submitted' }))
+    await flushPromises()
+    await new Promise((resolve) => setTimeout(resolve, 550))
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({ recoveryId: 'created' })
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }))
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }))
+    await replacement.wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(vi.mocked(fetch).mock.calls.filter(([input, init]) => input === '/api/v1/decks/created' && init?.method === 'PATCH')).toHaveLength(1)
+  })
+
+  it('preserves a newer draft through delayed navigation and retries it without another POST', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }, 201))
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Submitted' }))
+    const navigation = deferred<void>()
+    const first = await mountPage()
+    first.router.beforeEach(async (to) => { if (to.name === 'deck-detail') await navigation.promise })
+    await first.wrapper.get('#deck-title').setValue('Submitted')
+    await first.wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    await first.wrapper.get('#deck-title').setValue('Live during navigation')
+    first.wrapper.unmount()
+    navigation.resolve()
+    await flushPromises()
+
+    expect(JSON.parse(localStorage.getItem('hanzi:draft:user-1:new') ?? '{}')).toMatchObject({
+      intent: 'new', recoveryId: 'created', form: { title: 'Live during navigation' },
+    })
+
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Live during navigation' }))
+      .mockResolvedValueOnce(response({ ...detail, id: 'created', title: 'Live during navigation' }))
+    const refreshed = await mountPage()
+    await flushPromises()
+    await refreshed.wrapper.get('form').trigger('submit.prevent'); await flushPromises()
+
+    expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1)
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')?.[1]?.body))).toMatchObject({ title: 'Live during navigation' })
   })
 
   it('does not expose raw server text in the save alert', async () => {

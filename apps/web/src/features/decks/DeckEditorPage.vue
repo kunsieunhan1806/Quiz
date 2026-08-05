@@ -18,23 +18,82 @@ let draftTimer: ReturnType<typeof setTimeout> | undefined
 let editorGeneration = 0
 let loadController: AbortController | undefined
 let saveController: AbortController | undefined
-let saveDraftContext: { key: string; intent: string } | undefined
-const draftKey = computed(() => `hanzi:draft:${auth.user?.id ?? 'anonymous'}:${deckId.value ?? 'new'}`)
-const draftIntent = computed(() => deckId.value ?? 'new')
+type DraftForm = Omit<DeckForm, 'cards'> & { cards: Array<Omit<DeckForm['cards'][number], 'clientId'>> }
+type DraftRecord = { form: DraftForm; intent: string; recoveryId?: string; revision: number; contextGeneration: number }
+type DraftContext = { key: string; intent: string; contextGeneration: number }
+type DraftCapture = DraftContext & { snapshot: DraftForm; recoveryId?: string }
+type SaveDraftContext = { context: DraftContext; submitted: DraftCapture; startRaw: string; submittedSnapshot: string; navigationSnapshot?: string }
+let revisionSequence = 0
+let activeDraftContext: DraftContext | undefined
+let saveDraftContext: SaveDraftContext | undefined
 const validCards = computed(() => form.cards.filter(validCard).length)
 const publishBlocked = computed(() => validCards.value < 2)
 
-function snapshot(): string { return JSON.stringify({ title: form.title, description: form.description, visibility: form.visibility, hskLevel: form.hskLevel, tags: form.tags, cards: form.cards.map(({ clientId: _clientId, ...card }) => card) }) }
+function draftForm(value: DeckForm): DraftForm { return { title: value.title, description: value.description, visibility: value.visibility, hskLevel: value.hskLevel, tags: [...value.tags], cards: value.cards.map(({ clientId: _clientId, ...card }) => ({ ...card })) } }
+function snapshot(value: DeckForm = form): string { return JSON.stringify(draftForm(value)) }
 function setForm(next: DeckForm): void { Object.assign(form, { ...next, tags: [...next.tags], cards: next.cards.map((card) => ({ ...card })) }) }
-function serializeDraft(value: DeckForm, intent: string, recovered?: string): string { return JSON.stringify({ form: { ...value, cards: value.cards.map(({ clientId: _clientId, ...card }) => card) }, intent, recoveryId: intent === 'new' ? recovered : undefined }) }
-function draftValue(): string { return serializeDraft(form, draftIntent.value, recoveryId.value) }
-function persistActiveSaveDraft(): void { if (saveDraftContext) { clearTimeout(draftTimer); localStorage.setItem(saveDraftContext.key, serializeDraft(form, saveDraftContext.intent, recoveryId.value)) } }
-function restoreDraft(): void { try { const raw = localStorage.getItem(draftKey.value); if (raw) { const draft = JSON.parse(raw) as { form?: Partial<DeckForm>; intent?: string; recoveryId?: string } & Partial<DeckForm>; if (draft.intent && draft.intent !== draftIntent.value) { localStorage.removeItem(draftKey.value); return } const saved = draft.form ?? draft; recoveryId.value = draftIntent.value === 'new' ? draft.recoveryId : undefined; setForm({ ...emptyForm(), ...saved, cards: (saved.cards ?? []).map((card) => ({ ...newCard(), ...card })) }) } } catch { localStorage.removeItem(draftKey.value) } }
+function captureDraft(context: DraftContext, value: DeckForm = form, recovered = recoveryId.value): DraftCapture { return { ...context, snapshot: draftForm(value), recoveryId: context.intent === 'new' ? recovered : undefined } }
+function parseDraft(key: string): DraftRecord | null {
+  const raw = localStorage.getItem(key)
+  if (!raw) return null
+  try {
+    const parsed = JSON.parse(raw) as { form?: Partial<DraftForm>; intent?: string; recoveryId?: string; revision?: number; contextGeneration?: number } & Partial<DraftForm>
+    const saved = parsed.form ?? parsed
+    if (!saved || typeof saved.title !== 'string') return null
+    return {
+      form: { ...draftForm(emptyForm()), ...saved, tags: [...(saved.tags ?? [])], cards: (saved.cards ?? []).map((card) => ({ ...card })) },
+      intent: parsed.intent ?? 'new', recoveryId: parsed.recoveryId,
+      revision: typeof parsed.revision === 'number' ? parsed.revision : 0,
+      contextGeneration: typeof parsed.contextGeneration === 'number' ? parsed.contextGeneration : 0,
+    }
+  } catch { return null }
+}
+function writeDraft(capture: DraftCapture): string {
+  const existing = parseDraft(capture.key)
+  revisionSequence = Math.max(revisionSequence + 1, (existing?.revision ?? 0) + 1)
+  const preservedRecovery = existing?.intent === capture.intent ? existing.recoveryId : undefined
+  const record: DraftRecord = { form: capture.snapshot, intent: capture.intent, recoveryId: capture.intent === 'new' ? capture.recoveryId ?? preservedRecovery : undefined, revision: revisionSequence, contextGeneration: capture.contextGeneration }
+  const raw = JSON.stringify(record)
+  localStorage.setItem(capture.key, raw)
+  return raw
+}
+function mergeRecovery(fallback: DraftCapture, recovered: string): string {
+  const latest = parseDraft(fallback.key)
+  const capture = latest?.intent === fallback.intent
+    ? { ...fallback, snapshot: latest.form, contextGeneration: latest.contextGeneration, recoveryId: recovered }
+    : { ...fallback, recoveryId: recovered }
+  return writeDraft(capture)
+}
+function compareAndDelete(key: string, expectedRaw: string): boolean { if (localStorage.getItem(key) !== expectedRaw) return false; localStorage.removeItem(key); return true }
+function restoreDraft(context: DraftContext): void {
+  const draft = parseDraft(context.key)
+  if (!draft) return
+  if (draft.intent !== context.intent) { localStorage.removeItem(context.key); return }
+  revisionSequence = Math.max(revisionSequence, draft.revision)
+  recoveryId.value = context.intent === 'new' ? draft.recoveryId : undefined
+  setForm({ ...emptyForm(), ...draft.form, tags: [...draft.form.tags], cards: draft.form.cards.map((card) => ({ ...newCard(), ...card })) })
+}
+function cancelDraftTimer(): void { clearTimeout(draftTimer); draftTimer = undefined }
+function flushOldContext(): void {
+  cancelDraftTimer()
+  const context = activeDraftContext
+  if (!context) return
+  const contextSave = saveDraftContext?.context.contextGeneration === context.contextGeneration ? saveDraftContext : undefined
+  const currentSnapshot = snapshot()
+  if (contextSave?.navigationSnapshot === currentSnapshot) return
+  if (!contextSave && (!ready.value || currentSnapshot === baseline.value)) return
+  writeDraft(captureDraft(context))
+}
 function queueDraft(): void {
-  if (!ready.value) return
-  clearTimeout(draftTimer)
-  const key = draftKey.value; const generation = editorGeneration; const userId = auth.user?.id ?? null; const value = draftValue()
-  draftTimer = setTimeout(() => { if (generation === editorGeneration && userId === (auth.user?.id ?? null) && key === draftKey.value) localStorage.setItem(key, value) }, 500)
+  const context = activeDraftContext
+  if (!ready.value || !context) return
+  const contextSave = saveDraftContext?.context.contextGeneration === context.contextGeneration
+  if (!contextSave && snapshot() === baseline.value) return
+  cancelDraftTimer()
+  const capture = captureDraft(context)
+  draftTimer = setTimeout(() => {
+    if (activeDraftContext?.contextGeneration === capture.contextGeneration && activeDraftContext.key === capture.key) writeDraft(capture)
+  }, 500)
 }
 function addCard(): void { if (form.cards.length < 500) form.cards.push(newCard()) }
 function removeCard(index: number): void { form.cards.splice(index, 1) }
@@ -44,47 +103,55 @@ function validationMessage(): string | null { if (!form.title.trim()) return 'Vu
 function apiMessage(cause: unknown): string { return cause instanceof DeckApiError ? cause.message : 'Không thể lưu bộ thẻ. Vui lòng thử lại.' }
 
 async function save(): Promise<void> {
-  if (!ready.value || loadFailed.value) return
+  const context = activeDraftContext
+  if (!ready.value || loadFailed.value || !context) return
   error.value = validationMessage(); if (error.value || saving.value) return
-  const generation = editorGeneration; const userId = auth.user?.id ?? null; const key = draftKey.value; const intent = draftIntent.value
   const submittedSnapshot = snapshot(); const submittedForm = JSON.parse(JSON.stringify(form)) as DeckForm
-  saveDraftContext = { key, intent }
+  const latestDraft = parseDraft(context.key)
+  const submittedRecovery = context.intent === 'new' && latestDraft?.intent === context.intent ? latestDraft.recoveryId : recoveryId.value
+  recoveryId.value = context.intent === 'new' ? submittedRecovery : undefined
+  const submitted = captureDraft(context, submittedForm, submittedRecovery)
+  cancelDraftTimer()
+  const startRaw = writeDraft(submitted)
+  saveDraftContext = { context, submitted, startRaw, submittedSnapshot }
   const controller = new AbortController(); saveController?.abort(); saveController = controller
   saving.value = true
-  const active = (): boolean => saveController === controller && !controller.signal.aborted && generation === editorGeneration && userId === (auth.user?.id ?? null) && key === draftKey.value && intent === draftIntent.value
+  const active = (): boolean => saveController === controller && !controller.signal.aborted && activeDraftContext?.contextGeneration === context.contextGeneration && activeDraftContext.key === context.key
   try {
-    const saved = await store.save(deckId.value ?? recoveryId.value, submittedForm, deckId.value ? undefined : recoveryId.value, controller.signal)
+    const saveId = context.intent === 'new' ? submitted.recoveryId : context.intent
+    const saved = await store.save(saveId, submittedForm, context.intent === 'new' ? submitted.recoveryId : undefined, controller.signal)
     if (!active()) return
     baseline.value = submittedSnapshot
     if (snapshot() !== submittedSnapshot) {
-      recoveryId.value = intent === 'new' ? saved.id : undefined
-      clearTimeout(draftTimer)
-      localStorage.setItem(key, draftValue())
+      recoveryId.value = context.intent === 'new' ? saved.id : undefined
+      cancelDraftTimer()
+      writeDraft(captureDraft(context))
       return
     }
-    recoveryId.value = intent === 'new' ? saved.id : undefined
-    clearTimeout(draftTimer)
-    await router.replace({ name: 'deck-detail', params: { deckId: saved.id } })
+    recoveryId.value = context.intent === 'new' ? saved.id : undefined
+    cancelDraftTimer()
+    const currentRaw = localStorage.getItem(context.key)
+    let deleteCandidate: string | undefined
+    if (context.intent === 'new') {
+      const merged = mergeRecovery(submitted, saved.id)
+      if (currentRaw === startRaw) deleteCandidate = merged
+    } else if (currentRaw === startRaw) deleteCandidate = startRaw
+    if (saveDraftContext) saveDraftContext.navigationSnapshot = submittedSnapshot
+    await router.push({ name: 'deck-detail', params: { deckId: saved.id } })
     if (router.currentRoute.value.name === 'deck-detail' && router.currentRoute.value.params.deckId === saved.id) {
-      localStorage.removeItem(key)
-      recoveryId.value = undefined
-    } else {
-      localStorage.setItem(key, draftValue())
+      if (deleteCandidate && compareAndDelete(context.key, deleteCandidate)) recoveryId.value = undefined
     }
   }
   catch (cause) {
     if (!active()) {
       const recovered = cause instanceof DeckSaveError ? cause.createdId : cause instanceof DeckContextInvalidated ? cause.recoveryId : undefined
-      if (recovered && intent === 'new') {
-        let draftForm = submittedForm
-        try { const existing = JSON.parse(localStorage.getItem(key) ?? 'null') as { intent?: string; form?: DeckForm } | null; if (existing?.intent === intent && existing.form) draftForm = existing.form } catch { /* Fall back to the immutable submitted form. */ }
-        localStorage.setItem(key, serializeDraft(draftForm, intent, recovered))
-      }
+      if (recovered && context.intent === 'new') mergeRecovery(submitted, recovered)
       return
     }
     if (cause instanceof DeckContextInvalidated) return
-    recoveryId.value = deckId.value ? undefined : cause instanceof DeckSaveError ? cause.createdId : recoveryId.value
-    clearTimeout(draftTimer); localStorage.setItem(key, draftValue()); error.value = apiMessage(cause)
+    const recovered = cause instanceof DeckSaveError ? cause.createdId : undefined
+    recoveryId.value = context.intent === 'new' ? recovered ?? recoveryId.value : undefined
+    cancelDraftTimer(); writeDraft(captureDraft(context)); error.value = apiMessage(cause)
   }
   finally { if (active()) saving.value = false; if (saveController === controller) saveDraftContext = undefined }
 }
@@ -93,15 +160,19 @@ function navigateBack(): void { void router.push({ name: 'decks' }) }
 watch(form, queueDraft, { deep: true })
 let loadGeneration = 0
 async function initialize(id = deckId.value): Promise<void> {
-  persistActiveSaveDraft(); clearTimeout(draftTimer); loadController?.abort(); saveController?.abort(); const controller = new AbortController(); loadController = controller; const generation = ++loadGeneration; editorGeneration += 1; ready.value = false; saving.value = false; error.value = null; loadFailed.value = false; recoveryId.value = undefined; setForm(emptyForm()); store.clearCurrent()
-  if (id) { try { const deck = await store.load(id, controller.signal); if (generation !== loadGeneration || controller.signal.aborted) return; setForm(toForm(deck)); const serverBaseline = snapshot(); restoreDraft(); baseline.value = serverBaseline } catch (cause) { if (cause instanceof DeckContextInvalidated) return; if (generation === loadGeneration && !controller.signal.aborted) { error.value = apiMessage(cause); loadFailed.value = true } } }
-  else { setForm(emptyForm()); restoreDraft(); baseline.value = JSON.stringify(emptyForm()) }
+  flushOldContext(); activeDraftContext = undefined; loadController?.abort(); saveController?.abort()
+  const controller = new AbortController(); loadController = controller; const generation = ++loadGeneration; const contextGeneration = ++editorGeneration
+  const context = { key: `hanzi:draft:${auth.user?.id ?? 'anonymous'}:${id ?? 'new'}`, intent: id ?? 'new', contextGeneration }
+  activeDraftContext = context
+  ready.value = false; saving.value = false; error.value = null; loadFailed.value = false; recoveryId.value = undefined; setForm(emptyForm()); store.clearCurrent()
+  if (id) { try { const deck = await store.load(id, controller.signal); if (generation !== loadGeneration || controller.signal.aborted || activeDraftContext?.contextGeneration !== contextGeneration) return; setForm(toForm(deck)); const serverBaseline = snapshot(); restoreDraft(context); baseline.value = serverBaseline } catch (cause) { if (cause instanceof DeckContextInvalidated) return; if (generation === loadGeneration && !controller.signal.aborted) { error.value = apiMessage(cause); loadFailed.value = true } } }
+  else { setForm(emptyForm()); restoreDraft(context); baseline.value = snapshot(emptyForm()) }
   if (generation === loadGeneration && !controller.signal.aborted) ready.value = true
 }
 onMounted(() => { void initialize() })
 watch(deckId, (id, previous) => { if (id !== previous) void initialize(id) })
 watch(() => auth.user?.id, () => { void initialize() })
-onBeforeUnmount(() => { persistActiveSaveDraft(); clearTimeout(draftTimer); loadController?.abort(); saveController?.abort(); editorGeneration += 1; loadGeneration += 1 })
+onBeforeUnmount(() => { flushOldContext(); activeDraftContext = undefined; loadController?.abort(); saveController?.abort(); editorGeneration += 1; loadGeneration += 1 })
 onBeforeRouteLeave(() => { if (ready.value && snapshot() !== baseline.value && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang này?')) return false; return true })
 onBeforeRouteUpdate(() => { if (ready.value && snapshot() !== baseline.value && !window.confirm('Bạn có thay đổi chưa lưu. Rời trang này?')) return false; return true })
 </script>

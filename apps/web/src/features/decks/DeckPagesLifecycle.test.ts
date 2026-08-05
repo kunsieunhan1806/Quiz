@@ -8,7 +8,6 @@ import { useAuthStore } from '../auth/auth.store'
 import DeckDetailPage from './DeckDetailPage.vue'
 import DeckListPage from './DeckListPage.vue'
 import ExplorePage from './ExplorePage.vue'
-import DeckCard from './components/DeckCard.vue'
 
 const user = { id: 'user-1', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' }
 const otherUser = { ...user, id: 'user-2', email: 'lan@example.com', displayName: 'Lan' }
@@ -73,13 +72,42 @@ describe('deck deletion focus', () => {
     await dialog.findAll('button')[1].trigger('click'); await flushPromises()
     expect(dialog.findAll('button').every((button) => button.attributes('disabled') !== undefined)).toBe(true)
 
-    ;(dialog.element as HTMLElement).focus()
+    expect(document.activeElement).toBe(dialog.element)
     await dialog.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(dialog.element)
+    await dialog.trigger('keydown', { key: 'Tab', shiftKey: true })
     expect(document.activeElement).toBe(dialog.element)
     await dialog.trigger('keydown', { key: 'Escape' })
     expect(wrapper.find('[role="dialog"]').exists()).toBe(true)
     pending.resolve(new Response(null, { status: 204 }))
     await flushPromises()
+    expect(document.activeElement).toBe(wrapper.get('[data-deck-list-create-focus]').element)
+  })
+
+  it('keeps a failed list deletion actionable inside the dialog and retries it', async () => {
+    const { wrapper } = await listPage([ownedDeck('a')])
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ error: { code: 'REQUEST_FAILED', message: 'failed' } }, 500))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    await wrapper.findAll('.owner-actions button')[1].trigger('click'); await flushPromises()
+    await wrapper.get('[role="dialog"]').findAll('button')[1].trigger('click'); await flushPromises()
+
+    const failedDialog = wrapper.get('[role="dialog"]')
+    const alert = failedDialog.get('[role="alert"]')
+    expect(wrapper.find('[data-deck-id="a"]').exists()).toBe(true)
+    expect(alert.text()).toContain('Không thể xóa bộ thẻ')
+    expect(document.activeElement).toBe(alert.element)
+    expect(failedDialog.findAll('button').every((button) => button.attributes('disabled') === undefined)).toBe(true)
+    await failedDialog.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(failedDialog.findAll('button')[1].element)
+    ;(alert.element as HTMLElement).focus()
+    await failedDialog.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(failedDialog.findAll('button')[0].element)
+
+    await failedDialog.findAll('button')[1].trigger('click'); await flushPromises()
+
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(wrapper.find('[data-deck-id="a"]').exists()).toBe(false)
     expect(document.activeElement).toBe(wrapper.get('[data-deck-list-create-focus]').element)
   })
 
@@ -206,6 +234,40 @@ describe('deck route and copy cancellation', () => {
     expect(document.activeElement).toBe(trigger.element)
   })
 
+  it('keeps a failed detail deletion actionable inside the dialog and retries it', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(ownedDeck('a')))
+      .mockResolvedValueOnce(json({ error: { code: 'REQUEST_FAILED', message: 'failed' } }, 500))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/decks', name: 'decks', component: { template: '<h1 data-deck-list-focus tabindex="-1">Decks</h1>' } },
+      { path: '/decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
+      { path: '/decks/:deckId/edit', name: 'deck-edit', component: { template: '<div />' } },
+    ] })
+    await router.push('/decks/a'); await router.isReady()
+    const root = mount(defineComponent({ components: { RouterView }, template: '<RouterView />' }), { attachTo: document.body, global: { plugins: [pinia, router] } })
+    await flushPromises()
+    await root.findAll('.actions button')[1].trigger('click'); await flushPromises()
+    await root.get('[role="dialog"]').findAll('button')[1].trigger('click'); await flushPromises()
+
+    const failedDialog = root.get('[role="dialog"]')
+    const alert = failedDialog.get('[role="alert"]')
+    expect(root.text()).toContain('Deck a')
+    expect(alert.text()).toContain('Không thể xóa bộ thẻ')
+    expect(document.activeElement).toBe(alert.element)
+    expect(failedDialog.findAll('button').every((button) => button.attributes('disabled') === undefined)).toBe(true)
+    await failedDialog.trigger('keydown', { key: 'Tab', shiftKey: true })
+    expect(document.activeElement).toBe(failedDialog.findAll('button')[1].element)
+    ;(alert.element as HTMLElement).focus()
+    await failedDialog.trigger('keydown', { key: 'Tab' })
+    expect(document.activeElement).toBe(failedDialog.findAll('button')[0].element)
+
+    await failedDialog.findAll('button')[1].trigger('click'); await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/decks')
+    expect(document.activeElement).toBe(root.get('[data-deck-list-focus]').element)
+  })
+
   it('focuses the deck-list heading after detail deletion navigation renders', async () => {
     vi.mocked(fetch)
       .mockResolvedValueOnce(json(ownedDeck('a')))
@@ -263,17 +325,23 @@ describe('deck route and copy cancellation', () => {
     expect(router.currentRoute.value.fullPath).toBe('/explore')
   })
 
-  it('aborts a card copy and does not navigate after the card unmounts', async () => {
+  it('aborts coordinated copies and does not navigate after Explore unmounts', async () => {
     let signal: AbortSignal | null | undefined
     let observedAbort = false
-    vi.mocked(fetch).mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
-      signal = init?.signal
-      init?.signal?.addEventListener('abort', () => { observedAbort = true; reject(init.signal?.reason) }, { once: true })
-    }))
-    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div />' } }] })
-    await router.push('/decks/public-1'); await router.isReady()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ items: [publicDeck], page: 1, pageSize: 12, total: 1 }))
+      .mockImplementationOnce((_input, init) => new Promise((_resolve, reject) => {
+        signal = init?.signal
+        init?.signal?.addEventListener('abort', () => { observedAbort = true; reject(init.signal?.reason) }, { once: true })
+      }))
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/explore', name: 'explore', component: ExplorePage },
+      { path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div />' } },
+    ] })
+    await router.push('/explore'); await router.isReady()
     const push = vi.spyOn(router, 'push')
-    const wrapper = mount(DeckCard, { props: { deck: publicDeck }, global: { plugins: [pinia, router] } })
+    const wrapper = mount(ExplorePage, { global: { plugins: [pinia, router] } })
+    await flushPromises()
     await wrapper.get('[data-testid="copy-deck"]').trigger('click')
     await vi.waitFor(() => expect(signal).toBeInstanceOf(AbortSignal))
 
