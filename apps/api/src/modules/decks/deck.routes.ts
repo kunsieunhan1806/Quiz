@@ -1,0 +1,37 @@
+import { DeckInput, ReplaceCardsInput } from '@hanzi/shared'
+import { Type } from '@sinclair/typebox'
+import type { FastifyInstance, FastifyRequest } from 'fastify'
+import { prisma } from '../../db/prisma.js'
+import { AppError } from '../../errors.js'
+import { DeckRepository } from './deck.repository.js'
+import { DeckService } from './deck.service.js'
+
+const deckParams = Type.Object({ id: Type.String({ format: 'uuid' }) })
+const deckPatch = Type.Partial(DeckInput)
+
+export async function registerDeckRoutes(app: FastifyInstance): Promise<void> {
+  const service = new DeckService(new DeckRepository(prisma))
+
+  app.get('/api/v1/decks', { onRequest: [app.authenticate] }, async (request) => service.listOwned(request.user.id))
+  app.post('/api/v1/decks', { onRequest: [app.authenticate], schema: { body: DeckInput } }, async (request, reply) => reply.code(201).send(await service.createDeck(request.user.id, request.body as typeof DeckInput.static)))
+  app.get('/api/v1/decks/:id', { schema: { params: deckParams } }, async (request) => service.getDeckForViewer((request.params as { id: string }).id, await optionalViewerId(request)))
+  app.patch('/api/v1/decks/:id', { onRequest: [app.authenticate], schema: { params: deckParams, body: deckPatch } }, async (request) => service.updateDeck((request.params as { id: string }).id, request.user.id, request.body as Partial<typeof DeckInput.static>))
+  app.delete('/api/v1/decks/:id', { onRequest: [app.authenticate], schema: { params: deckParams } }, async (request, reply) => { await service.deleteDeck((request.params as { id: string }).id, request.user.id); return reply.code(204).send() })
+  app.put('/api/v1/decks/:id/cards', { onRequest: [app.authenticate], schema: { params: deckParams, body: ReplaceCardsInput } }, async (request) => service.replaceCards((request.params as { id: string }).id, request.user.id, (request.body as typeof ReplaceCardsInput.static).cards))
+  app.post('/api/v1/decks/:id/copy', { onRequest: [app.authenticate], schema: { params: deckParams } }, async (request, reply) => reply.code(201).send(await service.copyDeck((request.params as { id: string }).id, request.user.id)))
+  app.get('/api/v1/explore/decks', async (request) => service.searchPublicDecks(parseSearch(request.query)))
+}
+
+async function optionalViewerId(request: FastifyRequest): Promise<string | undefined> {
+  if (!request.headers.authorization) return undefined
+  try { await request.jwtVerify(); return request.user.id } catch { throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required') }
+}
+
+function parseSearch(query: unknown): { q?: string; tag?: string; hskLevel?: 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6'; page?: number; pageSize?: number } {
+  const values = query as Record<string, unknown>
+  const hsk = typeof values.hskLevel === 'string' && ['HSK1', 'HSK2', 'HSK3', 'HSK4', 'HSK5', 'HSK6'].includes(values.hskLevel) ? values.hskLevel as 'HSK1' | 'HSK2' | 'HSK3' | 'HSK4' | 'HSK5' | 'HSK6' : undefined
+  return { q: stringValue(values.q), tag: stringValue(values.tag), hskLevel: hsk, page: numberValue(values.page), pageSize: numberValue(values.pageSize) }
+}
+
+function stringValue(value: unknown): string | undefined { return typeof value === 'string' ? value : undefined }
+function numberValue(value: unknown): number | undefined { return typeof value === 'string' && /^\d+$/.test(value) ? Number(value) : undefined }

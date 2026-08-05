@@ -42,7 +42,7 @@ export function registerErrorHandler(app: FastifyInstance): void {
   })
 }
 
-const validationFields = new Set<ApiValidationField>(['email', 'password', 'displayName', 'timezone'])
+const validationFields = new Set<ApiValidationField>(['email', 'password', 'displayName', 'timezone', 'title', 'description', 'visibility', 'hskLevel', 'tags', 'cards', 'hanzi', 'pinyin', 'meaningVi', 'exampleZh', 'examplePinyin', 'exampleVi'])
 
 export function safeValidationDetails(validation: unknown): ApiValidationDetail[] | null {
   if (!Array.isArray(validation)) return null

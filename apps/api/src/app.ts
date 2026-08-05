@@ -47,12 +47,14 @@ export async function buildApp(
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
     registerErrorHandler(app)
-    const [{ registerAuthRoutes }, { registerUserRoutes }] = await Promise.all([
+    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }] = await Promise.all([
       import('./modules/auth/auth.routes.js'),
       import('./modules/users/user.routes.js'),
+      import('./modules/decks/deck.routes.js'),
     ])
     await registerAuthRoutes(app, { nodeEnv: options.nodeEnv ?? process.env.NODE_ENV ?? 'development' })
     await registerUserRoutes(app)
+    await registerDeckRoutes(app)
   }
   return app
 }

@@ -1,4 +1,4 @@
-export type ApiValidationField = 'email' | 'password' | 'displayName' | 'timezone'
+export type ApiValidationField = 'email' | 'password' | 'displayName' | 'timezone' | 'title' | 'description' | 'visibility' | 'hskLevel' | 'tags' | 'cards' | 'hanzi' | 'pinyin' | 'meaningVi' | 'exampleZh' | 'examplePinyin' | 'exampleVi'
 
 export type ApiValidationDetail = {
   field: ApiValidationField
