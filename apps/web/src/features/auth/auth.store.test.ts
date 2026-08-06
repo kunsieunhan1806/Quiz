@@ -393,6 +393,63 @@ describe('auth store', () => {
     expect(store.accessToken).toBeNull()
   })
 
+  it('never lets an older same-session profile response publish over a newer invocation', async () => {
+    let resolveOlder: ((response: Response) => void) | undefined
+    let resolveNewer: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOlder = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveNewer = resolve }))
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    const older = store.updateUser({ displayName: 'Mai cũ' })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    const newer = store.updateUser({ displayName: 'Mai mới' })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    const newestUser = { ...user, displayName: 'Mai mới' }
+    resolveNewer?.(jsonResponse(newestUser))
+    await expect(newer).resolves.toEqual(newestUser)
+    expect(store.user).toEqual(newestUser)
+
+    resolveOlder?.(jsonResponse({ ...user, displayName: 'Mai cũ' }))
+    await older
+
+    expect(store.user).toEqual(newestUser)
+  })
+
+  it('keeps a newer manual profile result when the one-shot timezone response arrives last', async () => {
+    let resolveTimezone: ((response: Response) => void) | undefined
+    let resolveManual: ((response: Response) => void) | undefined
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Asia/Tokyo',
+    } as Intl.ResolvedDateTimeFormatOptions)
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveTimezone = resolve }))
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveManual = resolve }))
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    const timezoneSync = store.syncBrowserTimezone()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    const manualUpdate = store.updateUser({ displayName: 'Mai Anh', timezone: 'Europe/Paris' })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    const manualUser = { ...user, displayName: 'Mai Anh', timezone: 'Europe/Paris' }
+    resolveManual?.(jsonResponse(manualUser))
+    await manualUpdate
+    expect(store.user).toEqual(manualUser)
+
+    resolveTimezone?.(jsonResponse({ ...user, timezone: 'Asia/Tokyo' }))
+    await timezoneSync
+    await store.syncBrowserTimezone()
+
+    expect(store.user).toEqual(manualUser)
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
   it('attempts a differing valid browser timezone only once in one authenticated session', async () => {
     const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
     const storedTimezone = browserTimezone === 'UTC' ? 'Asia/Bangkok' : 'UTC'

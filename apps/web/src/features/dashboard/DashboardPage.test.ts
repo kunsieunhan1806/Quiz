@@ -54,6 +54,13 @@ function deferred<T>() {
   return { promise: new Promise<T>((done) => { resolve = done }), resolve }
 }
 
+const userB = {
+  id: '10000000-0000-4000-8000-000000000002',
+  email: 'lan@example.com',
+  displayName: 'Lan',
+  timezone: 'Asia/Tokyo',
+}
+
 let pinia: Pinia
 
 async function mountPage() {
@@ -64,7 +71,11 @@ async function mountPage() {
   ] })
   await router.push('/app')
   await router.isReady()
-  return { router, wrapper: mount(DashboardPage, { global: { plugins: [pinia, router] } }) }
+  return {
+    auth: useAuthStore(pinia),
+    router,
+    wrapper: mount(DashboardPage, { global: { plugins: [pinia, router] } }),
+  }
 }
 
 describe('learning dashboard', () => {
@@ -134,5 +145,77 @@ describe('learning dashboard', () => {
     expect(wrapper.get('[data-testid="dashboard-zero"]').text()).toContain('Bắt đầu phiên học đầu tiên')
     expect(wrapper.findAll('[data-testid="seven-day-bar"]')).toHaveLength(7)
     expect(wrapper.find('[data-testid="recent-deck"]').exists()).toBe(false)
+  })
+
+  it('discards a pending stats response after logout instead of rendering the prior account data', async () => {
+    const pendingA = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingA.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const { auth, wrapper } = await mountPage()
+
+    await auth.logout()
+    pendingA.resolve(json(stats))
+    await flushPromises()
+
+    expect(auth.user).toBeNull()
+    expect(wrapper.find('[data-testid="due-count"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="recent-deck"]').exists()).toBe(false)
+  })
+
+  it('discards pending stats when credential refresh fails', async () => {
+    const pendingA = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingA.promise)
+      .mockResolvedValueOnce(json({
+        error: { code: 'AUTH_REQUIRED', message: 'Authentication is required', details: null, requestId: 'request-a' },
+      }, 401))
+    const { auth, wrapper } = await mountPage()
+
+    await expect(auth.refresh()).resolves.toBe(false)
+    pendingA.resolve(json(stats))
+    await flushPromises()
+
+    expect(auth.user).toBeNull()
+    expect(wrapper.find('[data-testid="due-count"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="recent-deck"]').exists()).toBe(false)
+  })
+
+  it('reloads for a new authenticated user and ignores the older response when promises resolve inverted', async () => {
+    const pendingA = deferred<Response>()
+    const pendingB = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingA.promise)
+      .mockImplementationOnce(() => pendingB.promise)
+    const { auth, wrapper } = await mountPage()
+
+    auth.$reset()
+    auth.user = userB
+    auth.accessToken = 'dashboard-token-b'
+    auth.isBootstrapped = true
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    const statsB: DashboardStats = {
+      ...zeroStats,
+      dueCount: 2,
+      currentStreak: 3,
+      recentDecks: [{
+        id: '30000000-0000-4000-8000-000000000002',
+        title: 'Bộ của Lan',
+        cardCount: 12,
+        dueCount: 2,
+        lastStudiedAt: '2026-08-06T04:00:00.000Z',
+      }],
+    }
+    pendingB.resolve(json(statsB))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="due-count"]').text()).toContain('2')
+    expect(wrapper.text()).toContain('Bộ của Lan')
+
+    pendingA.resolve(json(stats))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="due-count"]').text()).toContain('2')
+    expect(wrapper.text()).toContain('Bộ của Lan')
+    expect(wrapper.text()).not.toContain('Chào hỏi gần đây')
   })
 })

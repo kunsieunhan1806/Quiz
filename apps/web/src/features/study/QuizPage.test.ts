@@ -154,6 +154,15 @@ afterEach(() => {
 })
 
 describe('deck quiz page', () => {
+  it('focuses the prompt after the initially issued QuizQuestion is mounted', async () => {
+    installBackend()
+    const { wrapper } = await mountPage()
+
+    const prompt = wrapper.get<HTMLElement>('[data-testid="quiz-prompt"]')
+    expect(wrapper.findAll('[data-testid="quiz-option"]')).toHaveLength(2)
+    expect(document.activeElement).toBe(prompt.element)
+  })
+
   it('retries a lost issuance with one exact key/body and installs the recovered opaque tokens', async () => {
     const fetchMock = installBackend((path, _init, occurrence) => {
       if (path === '/api/v1/study/quiz' && occurrence === 1) return Promise.reject(new Error('response lost'))
@@ -175,6 +184,7 @@ describe('deck quiz page', () => {
       new Headers(issuanceCalls[1]?.[1]?.headers).get('idempotency-key'),
     )
     expect(wrapper.get('[data-testid="quiz-prompt"]').text()).toBe(quiz.questions[0]?.prompt)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="quiz-prompt"]').element)
 
     await wrapper.findAll('[data-testid="quiz-option"]')[1]!.trigger('click')
     await flushPromises()

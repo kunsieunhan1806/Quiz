@@ -96,6 +96,7 @@ async function issueQuestions(
   issuing.value = true
   issuanceError.value = null
   const task = (async () => {
+    let focusIssuedQuestion = false
     try {
       const response = await study.startQuiz({
         deckId: expectedDeckId,
@@ -106,8 +107,7 @@ async function issueQuestions(
       if (response.questions.length === 0) {
         await finishSession(expectedGeneration, expectedDeckId, expectedSessionId)
       } else {
-        await nextTick()
-        questionView.value?.focusPrompt()
+        focusIssuedQuestion = true
       }
     } catch (cause) {
       if (
@@ -118,6 +118,10 @@ async function issueQuestions(
       issuanceError.value = `Không thể tải câu hỏi. ${message(cause, 'Vui lòng thử lại với cùng phiên quiz.')}`
     } finally {
       if (isGenerationCurrent(expectedGeneration, expectedDeckId)) issuing.value = false
+    }
+    if (focusIssuedQuestion && isSessionCurrent(expectedGeneration, expectedDeckId, expectedSessionId)) {
+      await nextTick()
+      if (isSessionCurrent(expectedGeneration, expectedDeckId, expectedSessionId)) questionView.value?.focusPrompt()
     }
   })()
   issuanceTask = task

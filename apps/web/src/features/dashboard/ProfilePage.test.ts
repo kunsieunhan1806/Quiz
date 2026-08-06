@@ -12,6 +12,12 @@ const user = {
   displayName: 'Mai',
   timezone: 'Asia/Bangkok',
 }
+const userB = {
+  id: '10000000-0000-4000-8000-000000000002',
+  email: 'lan@example.com',
+  displayName: 'Lan',
+  timezone: 'Asia/Tokyo',
+}
 const stats: DashboardStats = {
   asOf: '2026-08-06T05:00:00.000Z',
   dueCount: 3,
@@ -27,6 +33,11 @@ const stats: DashboardStats = {
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } })
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  return { promise: new Promise<T>((done) => { resolve = done }), resolve }
 }
 
 async function mountPage() {
@@ -98,5 +109,111 @@ describe('profile page', () => {
 
     expect(auth.isAuthenticated).toBe(false)
     expect(router.currentRoute.value.name).toBe('login')
+  })
+
+  it('does not publish pending account A metrics after logout', async () => {
+    const pendingA = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingA.promise)
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const { auth, wrapper } = await mountPage()
+
+    await auth.logout()
+    pendingA.resolve(json(stats))
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="profile-streak"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="profile-minutes"]').exists()).toBe(false)
+  })
+
+  it('reloads metrics for account B and ignores account A when the responses resolve inverted', async () => {
+    const pendingA = deferred<Response>()
+    const pendingB = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingA.promise)
+      .mockImplementationOnce(() => pendingB.promise)
+    const { auth, wrapper } = await mountPage()
+
+    auth.$reset()
+    auth.user = userB
+    auth.accessToken = 'profile-token-b'
+    auth.isBootstrapped = true
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    const statsB: DashboardStats = {
+      ...stats,
+      currentStreak: 2,
+      studiedMinutesLastSevenDays: 17,
+      attemptsLastSevenDays: 6,
+    }
+    pendingB.resolve(json(statsB))
+    await flushPromises()
+    expect(wrapper.text()).toContain(userB.email)
+    expect(wrapper.get('[data-testid="profile-streak"]').text()).toContain('2')
+
+    pendingA.resolve(json(stats))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="profile-streak"]').text()).toContain('2')
+    expect(wrapper.get('[data-testid="profile-minutes"]').text()).toContain('17')
+  })
+
+  it('adopts a late automatic timezone for a clean field without reverting a dirty display name on submit', async () => {
+    const pendingTimezone = deferred<Response>()
+    const synced = { ...user, timezone: 'Asia/Tokyo' }
+    const saved = { ...synced, displayName: 'Mai Anh' }
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Asia/Tokyo',
+    } as Intl.ResolvedDateTimeFormatOptions)
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(stats))
+      .mockImplementationOnce(() => pendingTimezone.promise)
+      .mockResolvedValueOnce(json(saved))
+    const { auth, wrapper } = await mountPage()
+    await flushPromises()
+
+    const syncing = auth.syncBrowserTimezone()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await wrapper.get('#profile-display-name').setValue('Mai Anh')
+    pendingTimezone.resolve(json(synced))
+    await syncing
+    await flushPromises()
+
+    expect((wrapper.get('#profile-display-name').element as HTMLInputElement).value).toBe('Mai Anh')
+    expect((wrapper.get('#profile-timezone').element as HTMLInputElement).value).toBe('Asia/Tokyo')
+
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    const patchCalls = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    expect(JSON.parse(String(patchCalls[1]?.[1]?.body))).toEqual({
+      displayName: 'Mai Anh',
+    })
+  })
+
+  it('keeps an actively edited timezone when a late automatic sync publishes to the store', async () => {
+    const pendingTimezone = deferred<Response>()
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
+      timeZone: 'Asia/Tokyo',
+    } as Intl.ResolvedDateTimeFormatOptions)
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(stats))
+      .mockImplementationOnce(() => pendingTimezone.promise)
+      .mockResolvedValueOnce(json({ ...user, timezone: 'Europe/Paris' }))
+    const { auth, wrapper } = await mountPage()
+    await flushPromises()
+
+    const syncing = auth.syncBrowserTimezone()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    await wrapper.get('#profile-timezone').setValue('Europe/Paris')
+    pendingTimezone.resolve(json({ ...user, timezone: 'Asia/Tokyo' }))
+    await syncing
+    await flushPromises()
+
+    expect((wrapper.get('#profile-timezone').element as HTMLInputElement).value).toBe('Europe/Paris')
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+    const patchCalls = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    expect(JSON.parse(String(patchCalls[1]?.[1]?.body))).toEqual({
+      timezone: 'Europe/Paris',
+    })
   })
 })

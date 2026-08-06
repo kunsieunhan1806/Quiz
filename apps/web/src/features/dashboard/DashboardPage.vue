@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import type { DashboardStats, SevenDayPoint } from '@hanzi/shared'
-import { computed, onBeforeUnmount, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'
 import HCard from '../../components/ui/HCard.vue'
@@ -15,6 +15,9 @@ let generation = 0
 let alive = true
 let controller: AbortController | null = null
 
+const authContext = computed(() => auth.user && auth.accessToken
+  ? `${auth.refreshEpoch}:${auth.user.id}`
+  : null)
 const chartMaximum = computed(() => Math.max(1, ...(stats.value?.sevenDaySeries.map((point) => point.studiedMinutes) ?? [1])))
 const isZero = computed(() => {
   const value = stats.value
@@ -37,24 +40,43 @@ function shortDate(date: string): string {
 }
 
 async function load(): Promise<void> {
+  const expectedAuthContext = authContext.value
+  if (!expectedAuthContext) return
   const expectedGeneration = ++generation
   controller?.abort(new DOMException('Dashboard refreshed', 'AbortError'))
-  controller = new AbortController()
+  const requestController = new AbortController()
+  controller = requestController
   loading.value = true
   error.value = null
   try {
-    const result = await dashboardApi.loadStats(controller.signal)
-    if (!alive || expectedGeneration !== generation) return
+    const result = await dashboardApi.loadStats(requestController.signal)
+    if (!alive || expectedGeneration !== generation || authContext.value !== expectedAuthContext) return
     stats.value = result
   } catch (cause) {
-    if (!alive || expectedGeneration !== generation || controller.signal.aborted) return
+    if (
+      !alive
+      || expectedGeneration !== generation
+      || authContext.value !== expectedAuthContext
+      || requestController.signal.aborted
+    ) return
     error.value = cause instanceof Error && cause.message
       ? `Không thể tải tiến độ. ${cause.message}`
       : 'Không thể tải tiến độ. Vui lòng thử lại.'
   } finally {
-    if (alive && expectedGeneration === generation) loading.value = false
+    if (alive && expectedGeneration === generation && authContext.value === expectedAuthContext) loading.value = false
+    if (controller === requestController) controller = null
   }
 }
+
+watch(authContext, (context) => {
+  generation += 1
+  controller?.abort(new DOMException('Authenticated dashboard context changed', 'AbortError'))
+  controller = null
+  stats.value = null
+  error.value = null
+  loading.value = Boolean(context)
+  if (context) void load()
+}, { immediate: true })
 
 onBeforeUnmount(() => {
   alive = false
@@ -62,7 +84,6 @@ onBeforeUnmount(() => {
   controller?.abort(new DOMException('Dashboard unmounted', 'AbortError'))
 })
 
-void load()
 </script>
 
 <template>

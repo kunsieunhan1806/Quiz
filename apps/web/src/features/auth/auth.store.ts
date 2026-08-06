@@ -16,6 +16,7 @@ export const useAuthStore = defineStore('auth', () => {
   let refreshController: AbortController | null = null
   let mutationTail: Promise<void> | null = null
   let timezoneAttempt: { generation: number; userId: string } | null = null
+  let userUpdateInvocation = 0
   const mutationTimeoutMs = 10_000
 
   function applySession(session: AuthResponse, beginsAuthenticatedSession = false): void {
@@ -119,6 +120,7 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updateUser(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> {
+    const invocation = ++userUpdateInvocation
     const generation = invalidationGeneration.value
     const sessionGeneration = authenticatedSessionGeneration.value
     const userId = user.value?.id
@@ -126,6 +128,7 @@ export const useAuthStore = defineStore('auth', () => {
     const updated = await authApi.updateUser(input, signal)
     if (
       generation === invalidationGeneration.value
+      && invocation === userUpdateInvocation
       && sessionGeneration === authenticatedSessionGeneration.value
       && user.value?.id === userId
       && updated.id === userId
