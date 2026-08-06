@@ -55,6 +55,7 @@ const emptyQueue = ref(false)
 let alive = true
 let generation = 0
 let controller: AbortController | null = null
+let startingSession: Promise<StudySessionDto> | null = null
 let pendingTask: Promise<void> | null = null
 
 const currentItem = computed(() => study.dueItems[0] ?? null)
@@ -137,7 +138,14 @@ async function initialize(): Promise<void> {
   resetDisplay()
 
   try {
-    const started = await study.startSession({ mode: 'REVIEW', deckId: expectedDeckId }, controller.signal)
+    const startRequest = study.startSession({ mode: 'REVIEW', deckId: expectedDeckId }, controller.signal)
+    startingSession = startRequest
+    let started: StudySessionDto
+    try {
+      started = await startRequest
+    } finally {
+      if (startingSession === startRequest) startingSession = null
+    }
     if (!isGenerationCurrent(expectedGeneration, expectedDeckId)) return
     sessionId.value = started.id
 
@@ -155,6 +163,41 @@ async function initialize(): Promise<void> {
     if (
       !isGenerationCurrent(expectedGeneration, expectedDeckId)
       || controller.signal.aborted
+      || cause instanceof StudyContextInvalidated
+    ) return
+    loadError.value = errorMessage(cause, 'Không thể tải hàng đợi ôn tập. Vui lòng thử lại.')
+  } finally {
+    if (isGenerationCurrent(expectedGeneration, expectedDeckId)) loading.value = false
+  }
+}
+
+async function retryDue(): Promise<void> {
+  const expectedGeneration = generation
+  const expectedDeckId = requestedDeckId.value
+  const expectedSessionId = sessionId.value
+  if (!expectedSessionId) {
+    await initialize()
+    return
+  }
+  if (!isSessionCurrent(expectedGeneration, expectedDeckId, expectedSessionId)) return
+
+  loading.value = true
+  loadError.value = null
+  try {
+    const response = await study.loadDue(
+      expectedDeckId ? { deckId: expectedDeckId, limit: 100 } : { limit: 100 },
+      controller?.signal,
+    )
+    if (!isSessionCurrent(expectedGeneration, expectedDeckId, expectedSessionId)) return
+    initialTotal.value = response.items.length
+    if (response.items.length === 0) {
+      emptyQueue.value = true
+      await finishSession(expectedGeneration, expectedDeckId, expectedSessionId)
+    }
+  } catch (cause) {
+    if (
+      !isSessionCurrent(expectedGeneration, expectedDeckId, expectedSessionId)
+      || controller?.signal.aborted
       || cause instanceof StudyContextInvalidated
     ) return
     loadError.value = errorMessage(cause, 'Không thể tải hàng đợi ôn tập. Vui lòng thử lại.')
@@ -268,6 +311,8 @@ function onBeforeUnload(): void {
 }
 
 async function closeForNavigation(): Promise<void> {
+  const startRequest = startingSession
+  if (startRequest) await startRequest.catch(() => undefined)
   const expectedSessionId = sessionId.value
   if (!expectedSessionId || study.activeSession?.id !== expectedSessionId) return
   if (loading.value && !pendingTask) controller?.abort(new DOMException('Review navigation', 'AbortError'))
@@ -340,7 +385,7 @@ onBeforeUnmount(() => {
 
     <div v-else-if="loadError" class="review-page__state" role="alert">
       <p>{{ loadError }}</p>
-      <HButton type="button" @click="initialize">Thử tải lại</HButton>
+      <HButton type="button" @click="retryDue">Thử tải lại</HButton>
     </div>
 
     <template v-else-if="currentItem && currentCard">

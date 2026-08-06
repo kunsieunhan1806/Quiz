@@ -59,6 +59,7 @@ const summary = ref<StudySessionDto | null>(null)
 let alive = true
 let generation = 0
 let controller: AbortController | null = null
+let startingSession: Promise<StudySessionDto> | null = null
 let pendingTask: Promise<void> | null = null
 
 const cards = computed(() => deckSnapshot.value?.cards ?? [])
@@ -124,10 +125,17 @@ async function initialize(): Promise<void> {
     deckSnapshot.value = loadedDeck
     if (loadedDeck.cards.length === 0) return
 
-    const started = await study.startSession(
+    const startRequest = study.startSession(
       { mode: 'FLASHCARD', deckId: expectedDeckId },
       controller.signal,
     )
+    startingSession = startRequest
+    let started: StudySessionDto
+    try {
+      started = await startRequest
+    } finally {
+      if (startingSession === startRequest) startingSession = null
+    }
     if (!isGenerationCurrent(expectedGeneration, expectedDeckId)) return
     sessionId.value = started.id
   } catch (cause) {
@@ -293,6 +301,8 @@ function onBeforeUnload(): void {
 }
 
 async function closeForNavigation(): Promise<void> {
+  const startRequest = startingSession
+  if (startRequest) await startRequest.catch(() => undefined)
   const expectedSessionId = sessionId.value
   if (!expectedSessionId || study.activeSession?.id !== expectedSessionId) return
   if (pendingTask) await pendingTask.catch(() => undefined)

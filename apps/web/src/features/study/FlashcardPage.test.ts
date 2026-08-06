@@ -265,6 +265,8 @@ describe('FlashcardPage', () => {
       dispatchKey(' ', document.body, { ctrlKey: true }),
       dispatchKey(' ', document.body, { altKey: true }),
       dispatchKey(' ', document.body, { metaKey: true }),
+      dispatchKey(' ', document.body, { shiftKey: true }),
+      dispatchKey('R', document.body, { shiftKey: true }),
       dispatchKey(' ', document.body, { repeat: true }),
       dispatchKey(' ', document.body, { isComposing: true }),
     ]
@@ -277,6 +279,32 @@ describe('FlashcardPage', () => {
     expect(prevented.defaultPrevented).toBe(true)
     expect(earlyRating.defaultPrevented).toBe(false)
     expect(wrapper.get('[data-testid="study-card-back"]').attributes('aria-hidden')).toBe('true')
+  })
+
+  it('waits for an in-flight session start during route leave, then closes the exact accepted session', async () => {
+    let resolveStart!: (response: Response) => void
+    const starting = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const { fetchMock } = installBackend({
+      hook(path) {
+        if (path === '/api/v1/study/sessions') return starting
+        return undefined
+      },
+    })
+    const { router } = await mountPage()
+    expect(requestCalls(fetchMock, '/api/v1/study/sessions')).toHaveLength(1)
+
+    const navigation = router.push('/next')
+    await flushPromises()
+    expect(router.currentRoute.value.path).not.toBe('/next')
+
+    resolveStart(json(session(), 201))
+    await navigation
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/next')
+    const closes = requestCalls(fetchMock, `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(closes).toHaveLength(1)
+    expect(JSON.parse(String(closes[0]![1].body))).toEqual({ completedItems: 0 })
   })
 
   it('records one plain attempt for Next, one rating for a rated display, and completes with server-confirmed progress', async () => {

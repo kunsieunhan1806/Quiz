@@ -37,6 +37,7 @@ export function handleStudyShortcut(event: KeyboardEvent, state: StudyShortcutSt
     || event.altKey
     || event.ctrlKey
     || event.metaKey
+    || event.shiftKey
     || isInteractiveTarget(event.target)
   ) return null
 

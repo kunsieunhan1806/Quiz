@@ -318,6 +318,8 @@ describe('ReviewPage', () => {
       dispatchKey(' ', document.body, { ctrlKey: true }),
       dispatchKey(' ', document.body, { altKey: true }),
       dispatchKey(' ', document.body, { metaKey: true }),
+      dispatchKey(' ', document.body, { shiftKey: true }),
+      dispatchKey('R', document.body, { shiftKey: true }),
       dispatchKey(' ', document.body, { repeat: true }),
       dispatchKey(' ', document.body, { isComposing: true }),
     ]
@@ -334,10 +336,78 @@ describe('ReviewPage', () => {
     const flip = dispatchKey(' ')
     await flushPromises()
     expect(flip.defaultPrevented).toBe(true)
+    const shiftedRating = dispatchKey('1', document.body, { shiftKey: true })
+    expect(shiftedRating.defaultPrevented).toBe(false)
     const rate = dispatchKey('4')
     expect(rate.defaultPrevented).toBe(true)
     await flushPromises()
     expect(wrapper.text()).toContain('朋友')
+  })
+
+  it('retries a failed due load inside the existing open session instead of abandoning it', async () => {
+    const { fetchMock } = installBackend({
+      hook(path, _init, occurrence) {
+        if (path.startsWith('/api/v1/review/due') && occurrence === 1) {
+          return Promise.reject(new Error('due queue offline'))
+        }
+        return undefined
+      },
+    })
+    const { wrapper } = await mountPage()
+    expect(wrapper.text()).toContain('Thử tải lại')
+
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+
+    expect(callsMatching(fetchMock, (path) => path === '/api/v1/study/sessions')).toHaveLength(1)
+    expect(callsMatching(fetchMock, (path) => path.startsWith('/api/v1/review/due'))).toHaveLength(2)
+    expect(wrapper.text()).toContain('学习')
+  })
+
+  it('starts a new review session when retrying an initial session-start failure', async () => {
+    const { fetchMock } = installBackend({
+      hook(path, _init, occurrence) {
+        if (path === '/api/v1/study/sessions' && occurrence === 1) {
+          return Promise.reject(new Error('session service offline'))
+        }
+        return undefined
+      },
+    })
+    const { wrapper } = await mountPage()
+    expect(wrapper.text()).toContain('Thử tải lại')
+
+    await wrapper.get('button').trigger('click')
+    await flushPromises()
+
+    expect(callsMatching(fetchMock, (path) => path === '/api/v1/study/sessions')).toHaveLength(2)
+    expect(callsMatching(fetchMock, (path) => path.startsWith('/api/v1/review/due'))).toHaveLength(1)
+    expect(wrapper.text()).toContain('学习')
+  })
+
+  it('waits for an in-flight review session start during route leave, then closes the accepted session', async () => {
+    let resolveStart!: (response: Response) => void
+    const starting = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const { fetchMock } = installBackend({
+      hook(path) {
+        if (path === '/api/v1/study/sessions') return starting
+        return undefined
+      },
+    })
+    const { router } = await mountPage()
+    expect(callsMatching(fetchMock, (path) => path === '/api/v1/study/sessions')).toHaveLength(1)
+
+    const navigation = router.push('/next')
+    await flushPromises()
+    expect(router.currentRoute.value.path).not.toBe('/next')
+
+    resolveStart(json(session(), 201))
+    await navigation
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/next')
+    const closes = callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(closes).toHaveLength(1)
+    expect(JSON.parse(String(closes[0]![1].body))).toEqual({ completedItems: 0 })
   })
 
   it('coalesces pointer/keyboard last-item races, keeps controls disabled/busy, and publishes the first-close summary once', async () => {
