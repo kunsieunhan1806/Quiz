@@ -4,6 +4,9 @@ import App from '../App.vue'
 import { router } from './router'
 import { pinia } from './pinia'
 import { useAuthStore } from '../features/auth/auth.store'
+import DashboardPage from '../features/dashboard/DashboardPage.vue'
+import ProfilePage from '../features/dashboard/ProfilePage.vue'
+import QuizPage from '../features/study/QuizPage.vue'
 
 describe('application routes', () => {
   beforeEach(() => {
@@ -122,6 +125,12 @@ describe('application routes', () => {
     expect(matched.some((record) => record.meta.requiresAuth)).toBe(false)
     expect(matched[0]?.path).toBe('/')
     expect(matched[1]?.name).toBe('deck-detail')
+  })
+
+  it('routes the three Task 7 destinations to their real page components', () => {
+    expect(router.resolve('/app').matched.at(-1)?.components?.default).toBe(DashboardPage)
+    expect(router.resolve('/study/starter/quiz').matched.at(-1)?.components?.default).toBe(QuizPage)
+    expect(router.resolve('/profile').matched.at(-1)?.components?.default).toBe(ProfilePage)
   })
 
   it('keeps public discovery and public deck detail available to guests', async () => {

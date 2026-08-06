@@ -31,7 +31,16 @@ export const AuthResponse = Type.Object({
   user: AuthUser,
 })
 
+export const UpdateUserInput = Type.Partial(Type.Object({
+  displayName: Type.String({
+    minLength: authConstraints.displayNameMinLength,
+    maxLength: authConstraints.displayNameMaxLength,
+  }),
+  timezone: Type.String({ minLength: 1, maxLength: 100 }),
+}, { additionalProperties: false }))
+
 export type RegisterInput = Static<typeof RegisterInput>
 export type LoginInput = Static<typeof LoginInput>
 export type AuthUser = Static<typeof AuthUser>
 export type AuthResponse = Static<typeof AuthResponse>
+export type UpdateUserInput = Static<typeof UpdateUserInput>

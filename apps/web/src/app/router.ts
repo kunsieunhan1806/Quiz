@@ -9,12 +9,13 @@ import DeckListPage from '../features/decks/DeckListPage.vue'
 import DeckDetailPage from '../features/decks/DeckDetailPage.vue'
 import DeckEditorPage from '../features/decks/DeckEditorPage.vue'
 import ExplorePage from '../features/decks/ExplorePage.vue'
+import DashboardPage from '../features/dashboard/DashboardPage.vue'
+import ProfilePage from '../features/dashboard/ProfilePage.vue'
 import FlashcardPage from '../features/study/FlashcardPage.vue'
+import QuizPage from '../features/study/QuizPage.vue'
 import ReviewPage from '../features/study/ReviewPage.vue'
 import { useAuthStore } from '../features/auth/auth.store'
 import { pinia } from './pinia'
-
-const PlaceholderPage = { template: '<section><h1>Đang cập nhật</h1></section>' }
 
 const routes: RouteRecordRaw[] = [
   { path: '/', component: PublicLayout, children: [
@@ -25,7 +26,7 @@ const routes: RouteRecordRaw[] = [
     { path: 'decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
   ] },
   { path: '/app', component: AppLayout, meta: { requiresAuth: true }, children: [
-    { path: '', name: 'dashboard', component: PlaceholderPage },
+    { path: '', name: 'dashboard', component: DashboardPage },
   ] },
   { path: '/decks', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'decks', component: DeckListPage },
@@ -34,13 +35,13 @@ const routes: RouteRecordRaw[] = [
   ] },
   { path: '/study', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: ':deckId/flashcards', name: 'study-flashcards', component: FlashcardPage },
-    { path: ':deckId/quiz', name: 'study-quiz', component: PlaceholderPage },
+    { path: ':deckId/quiz', name: 'study-quiz', component: QuizPage },
   ] },
   { path: '/review', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'review', component: ReviewPage },
   ] },
   { path: '/profile', component: AppLayout, meta: { requiresAuth: true }, children: [
-    { path: '', name: 'profile', component: PlaceholderPage },
+    { path: '', name: 'profile', component: ProfilePage },
   ] },
   { path: '/:pathMatch(.*)*', component: NotFoundPage },
 ]

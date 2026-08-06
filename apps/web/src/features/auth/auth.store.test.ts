@@ -25,7 +25,10 @@ describe('auth store', () => {
     vi.stubGlobal('fetch', vi.fn())
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it('keeps a successful login access token in memory instead of browser storage', async () => {
     const fetchMock = vi.mocked(fetch).mockResolvedValueOnce(jsonResponse({ accessToken: 'memory-only', user }))
@@ -356,5 +359,92 @@ describe('auth store', () => {
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
     await store.login({ email: user.email, password: 'correct-password' })
     expect(store.accessToken).toBe('after-abort')
+  })
+
+  it('atomically replaces the authenticated user after a current profile update', async () => {
+    const updated = { ...user, displayName: 'Mai Anh', timezone: 'Asia/Tokyo' }
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(updated))
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    await expect(store.updateUser({ displayName: 'Mai Anh', timezone: 'Asia/Tokyo' })).resolves.toEqual(updated)
+
+    expect(store.user).toEqual(updated)
+    expect(store.accessToken).toBe('profile-token')
+  })
+
+  it('does not publish a profile update that resolves after logout', async () => {
+    let resolveUpdate: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveUpdate = resolve }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    const updating = store.updateUser({ displayName: 'Late Mai' })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    store.logout()
+    resolveUpdate?.(jsonResponse({ ...user, displayName: 'Late Mai' }))
+    await updating
+
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+  })
+
+  it('attempts a differing valid browser timezone only once in one authenticated session', async () => {
+    const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const storedTimezone = browserTimezone === 'UTC' ? 'Asia/Bangkok' : 'UTC'
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+    const store = useAuthStore()
+    store.user = { ...user, timezone: storedTimezone }
+    store.accessToken = 'profile-token'
+
+    await expect(store.syncBrowserTimezone()).resolves.toBeUndefined()
+    await expect(store.syncBrowserTimezone()).resolves.toBeUndefined()
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body))).toEqual({ timezone: browserTimezone })
+    expect(store.user?.timezone).toBe(storedTimezone)
+  })
+
+  it('does not PATCH when the browser timezone matches or is not a valid IANA value', async () => {
+    const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const store = useAuthStore()
+    store.user = { ...user, timezone: browserTimezone }
+    store.accessToken = 'profile-token'
+
+    await store.syncBrowserTimezone()
+    expect(fetch).not.toHaveBeenCalled()
+
+    vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({ timeZone: 'Mars/Olympus' } as Intl.ResolvedDateTimeFormatOptions)
+    store.user = { ...user, id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8d', timezone: 'Asia/Bangkok' }
+    await store.syncBrowserTimezone()
+
+    expect(fetch).not.toHaveBeenCalled()
+  })
+
+  it('ignores a late timezone response across user crossover and permits one attempt for the new user', async () => {
+    const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
+    const storedTimezone = browserTimezone === 'UTC' ? 'Asia/Bangkok' : 'UTC'
+    let resolveFirst: ((response: Response) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveFirst = resolve }))
+      .mockResolvedValueOnce(jsonResponse({ ...user, id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8d', email: 'lan@example.com', timezone: browserTimezone }))
+    const store = useAuthStore()
+    store.user = { ...user, timezone: storedTimezone }
+    store.accessToken = 'token-a'
+
+    const first = store.syncBrowserTimezone()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    store.user = { ...user, id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8d', email: 'lan@example.com', timezone: storedTimezone }
+    store.accessToken = 'token-b'
+    resolveFirst?.(jsonResponse({ ...user, timezone: browserTimezone }))
+    await first
+    await store.syncBrowserTimezone()
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(store.user).toMatchObject({ email: 'lan@example.com', timezone: browserTimezone })
   })
 })

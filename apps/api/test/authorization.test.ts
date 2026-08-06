@@ -103,6 +103,23 @@ describe('user authorization API', () => {
     expect(response.json().error).toMatchObject({ code: 'VALIDATION_FAILED' })
   })
 
+  it('rejects undeclared profile fields through the shared exact contract', async () => {
+    const instance = await app()
+    const accessToken = await registeredAccessToken(instance)
+    const response = await instance.inject({
+      method: 'PATCH',
+      url: '/api/v1/users/me',
+      headers: { authorization: `Bearer ${accessToken}` },
+      payload: { timezone: 'Asia/Bangkok', hskLevel: 'HSK1' },
+    })
+
+    expect(response.statusCode).toBe(400)
+    expect(response.json().error).toMatchObject({
+      code: 'VALIDATION_FAILED',
+      details: null,
+    })
+  })
+
   it('treats a deleted authenticated user as unauthenticated when updating the profile', async () => {
     const instance = await app()
     const accessToken = await registeredAccessToken(instance)

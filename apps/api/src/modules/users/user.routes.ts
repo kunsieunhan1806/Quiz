@@ -1,19 +1,17 @@
-import { Type } from '@sinclair/typebox'
+import { AuthUser, UpdateUserInput } from '@hanzi/shared'
 import type { FastifyInstance } from 'fastify'
 import { Prisma } from '../../generated/prisma/client.js'
 import { prisma } from '../../db/prisma.js'
 import { AppError } from '../../errors.js'
 import { AuthRepository } from '../auth/auth.repository.js'
 
-const updateUserBody = Type.Partial(Type.Object({
-  displayName: Type.String({ minLength: 2, maxLength: 50 }),
-  timezone: Type.String({ minLength: 1, maxLength: 100 }),
-}))
-
 export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
   const repository = new AuthRepository(prisma)
 
-  app.get('/api/v1/users/me', { onRequest: [app.authenticate] }, async (request) => {
+  app.get('/api/v1/users/me', {
+    onRequest: [app.authenticate],
+    schema: { response: { 200: AuthUser } },
+  }, async (request) => {
     const user = await repository.findPublicUserById(request.user.id)
     if (!user) {
       throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required')
@@ -23,9 +21,12 @@ export async function registerUserRoutes(app: FastifyInstance): Promise<void> {
 
   app.patch('/api/v1/users/me', {
     onRequest: [app.authenticate],
-    schema: { body: updateUserBody },
+    schema: {
+      body: UpdateUserInput,
+      response: { 200: AuthUser },
+    },
   }, async (request) => {
-    const input = request.body as { displayName?: string; timezone?: string }
+    const input = request.body as typeof UpdateUserInput.static
     const displayName = input.displayName?.trim()
     if (displayName !== undefined && !isValidDisplayName(displayName)) {
       throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed')

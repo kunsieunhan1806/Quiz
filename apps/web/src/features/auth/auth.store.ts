@@ -1,7 +1,7 @@
 import { computed, ref } from 'vue'
 import { defineStore } from 'pinia'
 import { authApi } from './auth.api'
-import type { AuthResponse, AuthUser, LoginInput, RegisterInput } from './auth.types'
+import type { AuthResponse, AuthUser, LoginInput, RegisterInput, UpdateUserInput } from './auth.types'
 
 export const useAuthStore = defineStore('auth', () => {
   const user = ref<AuthUser | null>(null)
@@ -10,18 +10,28 @@ export const useAuthStore = defineStore('auth', () => {
   const isBootstrapped = ref(false)
   const refreshEpoch = ref(0)
   const invalidationGeneration = ref(0)
+  const authenticatedSessionGeneration = ref(0)
   const refreshAllowed = ref(true)
   let refreshPromise: Promise<boolean> | null = null
   let refreshController: AbortController | null = null
   let mutationTail: Promise<void> | null = null
+  let timezoneAttempt: { generation: number; userId: string } | null = null
   const mutationTimeoutMs = 10_000
 
-  function applySession(session: AuthResponse): void {
+  function applySession(session: AuthResponse, beginsAuthenticatedSession = false): void {
+    const changedUser = user.value?.id !== session.user.id
+    const wasAuthenticated = Boolean(user.value && accessToken.value)
+    if (beginsAuthenticatedSession || changedUser || !wasAuthenticated) {
+      authenticatedSessionGeneration.value += 1
+      timezoneAttempt = null
+    }
     user.value = session.user
     accessToken.value = session.accessToken
   }
 
   function clearSession(): void {
+    if (user.value || accessToken.value) authenticatedSessionGeneration.value += 1
+    timezoneAttempt = null
     user.value = null
     accessToken.value = null
   }
@@ -32,7 +42,7 @@ export const useAuthStore = defineStore('auth', () => {
     refreshController?.abort()
     refreshController = null
     refreshPromise = null
-    applySession(session)
+    applySession(session, true)
   }
 
   async function login(input: LoginInput): Promise<void> {
@@ -108,6 +118,51 @@ export const useAuthStore = defineStore('auth', () => {
     return refreshAllowed.value && refreshEpoch.value === epoch
   }
 
+  async function updateUser(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> {
+    const generation = invalidationGeneration.value
+    const sessionGeneration = authenticatedSessionGeneration.value
+    const userId = user.value?.id
+    if (!userId || !accessToken.value) throw new Error('AUTH_REQUIRED')
+    const updated = await authApi.updateUser(input, signal)
+    if (
+      generation === invalidationGeneration.value
+      && sessionGeneration === authenticatedSessionGeneration.value
+      && user.value?.id === userId
+      && updated.id === userId
+      && accessToken.value
+    ) user.value = updated
+    return updated
+  }
+
+  async function syncBrowserTimezone(): Promise<void> {
+    const currentUser = user.value
+    if (!currentUser || !accessToken.value) return
+    const attemptIdentity = {
+      generation: authenticatedSessionGeneration.value,
+      userId: currentUser.id,
+    }
+    if (
+      timezoneAttempt?.generation === attemptIdentity.generation
+      && timezoneAttempt.userId === attemptIdentity.userId
+    ) return
+    timezoneAttempt = attemptIdentity
+
+    let browserTimezone: string
+    try {
+      browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone?.trim() ?? ''
+      if (!browserTimezone) return
+      Intl.DateTimeFormat(undefined, { timeZone: browserTimezone }).format()
+    } catch {
+      return
+    }
+    if (browserTimezone === currentUser.timezone) return
+    try {
+      await updateUser({ timezone: browserTimezone })
+    } catch {
+      // This is a one-shot convenience per authenticated session; profile editing remains available.
+    }
+  }
+
   function enqueueMutation<T>(operation: (signal: AbortSignal) => Promise<T>, controller?: AbortController): Promise<T> {
     const run = (): Promise<T> => runWithTimeout(operation, controller)
     const result = mutationTail ? mutationTail.then(run) : run()
@@ -126,5 +181,20 @@ export const useAuthStore = defineStore('auth', () => {
     })
   }
 
-  return { user, accessToken, isAuthenticated, isBootstrapped, refreshEpoch, canRefresh, login, register, refresh, bootstrap, logout, $reset }
+  return {
+    user,
+    accessToken,
+    isAuthenticated,
+    isBootstrapped,
+    refreshEpoch,
+    canRefresh,
+    login,
+    register,
+    refresh,
+    bootstrap,
+    updateUser,
+    syncBrowserTimezone,
+    logout,
+    $reset,
+  }
 })

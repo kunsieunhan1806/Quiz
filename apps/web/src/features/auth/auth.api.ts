@@ -1,5 +1,12 @@
 import type { ApiErrorEnvelope } from '@hanzi/shared'
-import { AuthApiError, type AuthResponse, type LoginInput, type RegisterInput } from './auth.types'
+import {
+  AuthApiError,
+  type AuthResponse,
+  type AuthUser,
+  type LoginInput,
+  type RegisterInput,
+  type UpdateUserInput,
+} from './auth.types'
 
 type RefreshingSession = {
   accessToken: string | null
@@ -38,11 +45,30 @@ async function authRequest<T>(path: string, body?: object, signal?: AbortSignal)
   return response.json() as Promise<T>
 }
 
+async function updateUserRequest(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> {
+  const { useAuthStore } = await import('./auth.store')
+  let response: Response
+  try {
+    response = await authorizedFetch('/api/v1/users/me', {
+      method: 'PATCH',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(input),
+      signal,
+    }, useAuthStore())
+  } catch (cause) {
+    if (signal?.aborted) throw signal.reason ?? cause
+    throw new AuthApiError(0, 'NETWORK_ERROR', 'Network request failed')
+  }
+  if (!response.ok) throw await readError(response)
+  return response.json() as Promise<AuthUser>
+}
+
 export const authApi = {
   login(input: LoginInput, signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/login', input, signal) },
   register(input: RegisterInput, signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/register', input, signal) },
   refresh(signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/refresh', undefined, signal) },
   async logout(signal?: AbortSignal): Promise<void> { await authRequest<void>('/logout', undefined, signal) },
+  updateUser(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> { return updateUserRequest(input, signal) },
 }
 
 export async function authorizedFetch(

@@ -1,6 +1,6 @@
-import type { AuthResponse, AuthUser, LoginInput, RegisterInput } from '@hanzi/shared'
+import type { AuthResponse, AuthUser, LoginInput, RegisterInput, UpdateUserInput } from '@hanzi/shared'
 
-export type { AuthResponse, AuthUser, LoginInput, RegisterInput }
+export type { AuthResponse, AuthUser, LoginInput, RegisterInput, UpdateUserInput }
 
 export class AuthApiError extends Error {
   constructor(

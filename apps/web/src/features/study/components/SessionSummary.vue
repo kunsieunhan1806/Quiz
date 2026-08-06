@@ -5,7 +5,7 @@ import HCard from '../../../components/ui/HCard.vue'
 const props = withDefaults(defineProps<{
   completedItems: number
   durationSeconds?: number | null
-  mode?: 'flashcard' | 'review'
+  mode?: 'flashcard' | 'review' | 'quiz'
   empty?: boolean
 }>(), {
   durationSeconds: null,
@@ -26,9 +26,9 @@ const durationCopy = computed(() => {
   <HCard data-testid="session-summary" class="session-summary" aria-labelledby="session-summary-title">
     <span aria-hidden="true" class="session-summary__mark">✓</span>
     <h2 id="session-summary-title">
-      {{ empty ? 'Hôm nay bạn đã ôn hết rồi' : mode === 'review' ? 'Hoàn thành phiên ôn tập' : 'Hoàn thành bộ flashcard' }}
+      {{ empty ? 'Hôm nay bạn đã ôn hết rồi' : mode === 'review' ? 'Hoàn thành phiên ôn tập' : mode === 'quiz' ? 'Hoàn thành quiz' : 'Hoàn thành bộ flashcard' }}
     </h2>
-    <p v-if="!empty">Bạn đã hoàn thành <strong>{{ completedItems }} thẻ</strong>.</p>
+    <p v-if="!empty">Bạn đã hoàn thành <strong>{{ completedItems }} {{ mode === 'quiz' ? 'câu' : 'thẻ' }}</strong>.</p>
     <p v-else>Không có thẻ đến hạn trong hàng đợi từ máy chủ.</p>
     <p v-if="durationCopy" class="session-summary__time">Thời gian học: {{ durationCopy }}</p>
     <slot />
