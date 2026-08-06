@@ -8,11 +8,12 @@ import {
   type UpdateUserInput,
 } from './auth.types'
 
-type RefreshingSession = {
+export type RefreshingSession = {
   accessToken: string | null
   refresh: () => Promise<boolean>
   refreshEpoch: number
   canRefresh: (epoch: number) => boolean
+  assertAuthorization?: () => void
 }
 
 const authEndpoint = '/api/v1/auth'
@@ -45,7 +46,11 @@ async function authRequest<T>(path: string, body?: object, signal?: AbortSignal)
   return response.json() as Promise<T>
 }
 
-async function updateUserRequest(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> {
+async function updateUserRequest(
+  input: UpdateUserInput,
+  signal?: AbortSignal,
+  boundSession?: RefreshingSession,
+): Promise<AuthUser> {
   const { useAuthStore } = await import('./auth.store')
   let response: Response
   try {
@@ -54,7 +59,7 @@ async function updateUserRequest(input: UpdateUserInput, signal?: AbortSignal): 
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(input),
       signal,
-    }, useAuthStore())
+    }, boundSession ?? useAuthStore())
   } catch (cause) {
     if (signal?.aborted) throw signal.reason ?? cause
     throw new AuthApiError(0, 'NETWORK_ERROR', 'Network request failed')
@@ -68,7 +73,9 @@ export const authApi = {
   register(input: RegisterInput, signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/register', input, signal) },
   refresh(signal?: AbortSignal): Promise<AuthResponse> { return authRequest<AuthResponse>('/refresh', undefined, signal) },
   async logout(signal?: AbortSignal): Promise<void> { await authRequest<void>('/logout', undefined, signal) },
-  updateUser(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> { return updateUserRequest(input, signal) },
+  updateUser(input: UpdateUserInput, signal?: AbortSignal, session?: RefreshingSession): Promise<AuthUser> {
+    return updateUserRequest(input, signal, session)
+  },
 }
 
 export async function authorizedFetch(
@@ -80,7 +87,9 @@ export async function authorizedFetch(
   const requestEpoch = session.refreshEpoch
   const send = async (): Promise<Response> => {
     throwIfAborted(init.signal)
+    session.assertAuthorization?.()
     const headers = new Headers(init.headers)
+    headers.delete('Authorization')
     const accessToken = session.accessToken
     if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
     onAuthorization?.(accessToken)
@@ -89,6 +98,7 @@ export async function authorizedFetch(
 
   const firstResponse = await send()
   throwIfAborted(init.signal)
+  session.assertAuthorization?.()
   if (firstResponse.status !== 401) return firstResponse
   if (!session.canRefresh(requestEpoch)) return firstResponse
   const refreshed = await waitForRefresh(session.refresh(), init.signal)

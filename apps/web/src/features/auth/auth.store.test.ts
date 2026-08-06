@@ -17,6 +17,37 @@ function jsonResponse(body: unknown, status = 200): Response {
   })
 }
 
+type SettledOutcome<T> =
+  | { status: 'fulfilled'; value: T }
+  | { status: 'rejected'; reason: unknown }
+
+type PromptOutcome<T> = SettledOutcome<T>
+  | { status: 'pending' }
+
+function captureOutcome<T>(promise: Promise<T>): Promise<SettledOutcome<T>> {
+  return promise.then(
+    (value): SettledOutcome<T> => ({ status: 'fulfilled', value }),
+    (reason): SettledOutcome<T> => ({ status: 'rejected', reason }),
+  )
+}
+
+function outcomeBeforeNextTask<T>(promise: Promise<T>): Promise<PromptOutcome<T>> {
+  return Promise.race([
+    captureOutcome(promise),
+    new Promise<PromptOutcome<T>>((resolve) => {
+      setTimeout(() => resolve({ status: 'pending' }), 0)
+    }),
+  ])
+}
+
+const authRaceRepetitions = Array.from(
+  { length: Math.max(1, Number.parseInt(process.env.AUTH_RACE_REPETITIONS ?? '1', 10) || 1) },
+  (_value, index) => index + 1,
+)
+const authorizationBoundaryCases = authRaceRepetitions.flatMap((repetition) =>
+  (['replacement user', 'logout'] as const).map((invalidation) => [invalidation, repetition] as const),
+)
+
 describe('auth store', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -88,6 +119,34 @@ describe('auth store', () => {
     expect(response.status).toBe(401)
     expect(fetch).toHaveBeenCalledTimes(3)
   })
+
+  it.each(authRaceRepetitions)(
+    'revalidates a bound authorization context after refresh before dispatching a retry (repetition %i)',
+    async () => {
+      const invalidated = new DOMException('Authenticated profile context changed', 'AbortError')
+      let current = true
+      const assertAuthorization = vi.fn(() => {
+        if (!current) throw invalidated
+      })
+      const refresh = vi.fn().mockImplementation(async () => {
+        current = false
+        return true
+      })
+      const session = {
+        get accessToken(): string { return current ? 'profile-token-a' : 'profile-token-b' },
+        refresh,
+        refreshEpoch: 0,
+        canRefresh: () => true,
+        assertAuthorization,
+      }
+      vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 401 }))
+
+      await expect(authorizedFetch('/api/v1/users/me', { method: 'PATCH' }, session)).rejects.toBe(invalidated)
+
+      expect(fetch).toHaveBeenCalledTimes(1)
+      expect(assertAuthorization).toHaveBeenCalled()
+    },
+  )
 
   it('does not start refresh when the caller aborts before a deferred 401 settles', async () => {
     const controller = new AbortController()
@@ -384,10 +443,12 @@ describe('auth store', () => {
     store.accessToken = 'profile-token'
 
     const updating = store.updateUser({ displayName: 'Late Mai' })
+    const updatingOutcome = captureOutcome(updating)
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     store.logout()
     resolveUpdate?.(jsonResponse({ ...user, displayName: 'Late Mai' }))
-    await updating
+    await expect(updatingOutcome).resolves.toMatchObject({ status: 'rejected' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
 
     expect(store.user).toBeNull()
     expect(store.accessToken).toBeNull()
@@ -504,11 +565,15 @@ describe('auth store', () => {
     const first = store.updateUser({ displayName: 'First update' })
     await vi.waitFor(() => expect(profileCalls).toBe(1))
     const queued = store.updateUser({ displayName: 'Must not dispatch' })
+    const firstOutcome = captureOutcome(first)
+    const queuedOutcome = captureOutcome(queued)
     await store.logout()
     resolveFirst?.(jsonResponse({ ...user, displayName: 'First update' }))
 
-    await expect(first).resolves.toEqual({ ...user, displayName: 'First update' })
-    await expect(queued).rejects.toThrow()
+    await expect(Promise.all([firstOutcome, queuedOutcome])).resolves.toMatchObject([
+      { status: 'rejected' },
+      { status: 'rejected' },
+    ])
 
     expect(profileCalls).toBe(1)
     expect(store.user).toBeNull()
@@ -535,12 +600,16 @@ describe('auth store', () => {
     const first = store.updateUser({ displayName: 'First update' })
     await vi.waitFor(() => expect(profileCalls).toBe(1))
     const queued = store.updateUser({ displayName: 'Must not cross users' })
+    const firstOutcome = captureOutcome(first)
+    const queuedOutcome = captureOutcome(queued)
     store.user = replacementUser
     store.accessToken = 'profile-token-b'
     resolveFirst?.(jsonResponse({ ...user, displayName: 'First update' }))
 
-    await expect(first).resolves.toEqual({ ...user, displayName: 'First update' })
-    await expect(queued).rejects.toThrow()
+    await expect(Promise.all([firstOutcome, queuedOutcome])).resolves.toMatchObject([
+      { status: 'rejected' },
+      { status: 'rejected' },
+    ])
 
     expect(profileCalls).toBe(1)
     expect(store.user).toEqual(replacementUser)
@@ -572,17 +641,165 @@ describe('auth store', () => {
     const first = store.updateUser({ displayName: 'First update' })
     await vi.waitFor(() => expect(profileCalls).toBe(1))
     const queued = store.updateUser({ displayName: 'Must not dispatch' })
+    const firstOutcome = captureOutcome(first)
+    const queuedOutcome = captureOutcome(queued)
     await expect(store.refresh()).resolves.toBe(false)
     resolveFirst?.(jsonResponse({ ...user, displayName: 'First update' }))
 
-    await expect(first).resolves.toEqual({ ...user, displayName: 'First update' })
-    await expect(queued).rejects.toThrow()
+    await expect(Promise.all([firstOutcome, queuedOutcome])).resolves.toMatchObject([
+      { status: 'rejected' },
+      { status: 'rejected' },
+    ])
 
     expect(profileCalls).toBe(1)
     expect(refreshCalls).toBe(1)
     expect(store.user).toBeNull()
     expect(store.accessToken).toBeNull()
   })
+
+  it.each(authorizationBoundaryCases)(
+    'does not authorize queued user A profile work from a mutable session after %s at the API boundary (repetition %i)',
+    async (invalidation) => {
+      let resolveFirst: ((response: Response) => void) | undefined
+      let resolveBoundary: (() => void) | undefined
+      let invalidatedAtBoundary = false
+      const replacementUser = {
+        ...user,
+        id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8e',
+        email: 'lan@example.com',
+      }
+      const profileRequests: Array<{ authorization: string | null; body: unknown }> = []
+      vi.mocked(fetch).mockImplementation((input, init) => {
+        const path = String(input)
+        if (path === '/api/v1/users/me') {
+          profileRequests.push({
+            authorization: new Headers(init?.headers).get('authorization'),
+            body: JSON.parse(String(init?.body)),
+          })
+          if (profileRequests.length === 1) {
+            return new Promise((resolve) => { resolveFirst = resolve })
+          }
+          return Promise.resolve(jsonResponse({ ...user, displayName: 'Queued user A' }))
+        }
+        if (path === '/api/v1/auth/logout') return Promise.resolve(new Response(null, { status: 204 }))
+        throw new Error(`Unexpected request: ${path}`)
+      })
+      const store = useAuthStore()
+      store.user = user
+      store.accessToken = 'profile-token-a'
+
+      const first = store.updateUser({ displayName: 'First user A' })
+      await vi.waitFor(() => expect(profileRequests).toHaveLength(1))
+      const queued = store.updateUser({ displayName: 'Queued user A' })
+      const boundaryInvalidated = new Promise<void>((resolve) => { resolveBoundary = resolve })
+      void first.then(() => {
+        queueMicrotask(() => {
+          invalidatedAtBoundary = true
+          if (invalidation === 'replacement user') {
+            store.user = replacementUser
+            store.accessToken = 'profile-token-b'
+          } else {
+            void store.logout()
+          }
+          resolveBoundary?.()
+        })
+      })
+
+      resolveFirst?.(jsonResponse({ ...user, displayName: 'First user A' }))
+      await boundaryInvalidated
+      const queuedOutcome = await outcomeBeforeNextTask(queued)
+      await Promise.allSettled([first, queued])
+
+      expect(invalidatedAtBoundary).toBe(true)
+      expect(profileRequests).toEqual([{
+        authorization: 'Bearer profile-token-a',
+        body: { displayName: 'First user A' },
+      }])
+      expect(queuedOutcome).toMatchObject({ status: 'rejected' })
+    },
+  )
+
+  it.each(authRaceRepetitions)(
+    'invalidates hanging user A profile jobs promptly and lets user B update on an independent queue (repetition %i)',
+    async () => {
+      let resolveActiveA: ((response: Response) => void) | undefined
+      const userB = {
+        ...user,
+        id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8e',
+        email: 'lan@example.com',
+        displayName: 'Lan',
+      }
+      const updatedUserB = { ...userB, displayName: 'Lan Anh' }
+      const profileRequests: Array<{ authorization: string | null; body: unknown }> = []
+      vi.mocked(fetch).mockImplementation((input, init) => {
+        const path = String(input)
+        if (path === '/api/v1/users/me') {
+          const body = JSON.parse(String(init?.body)) as { displayName?: string }
+          profileRequests.push({
+            authorization: new Headers(init?.headers).get('authorization'),
+            body,
+          })
+          if (body.displayName === 'Active user A') {
+            return new Promise((resolve) => { resolveActiveA = resolve })
+          }
+          if (body.displayName === 'User B update') return Promise.resolve(jsonResponse(updatedUserB))
+          return Promise.resolve(jsonResponse({ ...user, displayName: 'Queued user A' }))
+        }
+        if (path === '/api/v1/auth/logout') return Promise.resolve(new Response(null, { status: 204 }))
+        if (path === '/api/v1/auth/login') {
+          return Promise.resolve(jsonResponse({ accessToken: 'profile-token-b', user: userB }))
+        }
+        throw new Error(`Unexpected request: ${path}`)
+      })
+      const store = useAuthStore()
+      store.user = user
+      store.accessToken = 'profile-token-a'
+
+      const activeA = store.updateUser({ displayName: 'Active user A' })
+      await vi.waitFor(() => expect(profileRequests).toHaveLength(1))
+      const queuedA = store.updateUser({ displayName: 'Queued user A' })
+      const activeAOutcome = activeA.then(
+        (value): PromptOutcome<typeof value> => ({ status: 'fulfilled', value }),
+        (reason): PromptOutcome<never> => ({ status: 'rejected', reason }),
+      )
+      const queuedAOutcome = queuedA.then(
+        (value): PromptOutcome<typeof value> => ({ status: 'fulfilled', value }),
+        (reason): PromptOutcome<never> => ({ status: 'rejected', reason }),
+      )
+
+      await store.logout()
+      await store.login({ email: userB.email, password: 'correct-password' })
+      const updatingB = store.updateUser({ displayName: 'User B update' })
+
+      const [activePrompt, queuedPrompt, userBPrompt] = await Promise.all([
+        outcomeBeforeNextTask(activeA),
+        outcomeBeforeNextTask(queuedA),
+        outcomeBeforeNextTask(updatingB),
+      ])
+
+      const lateUserAResponse = jsonResponse({ ...user, displayName: 'Late user A' })
+      resolveActiveA?.(lateUserAResponse)
+      await Promise.all([activeAOutcome, queuedAOutcome, updatingB.then(
+        (value): PromptOutcome<typeof value> => ({ status: 'fulfilled', value }),
+        (reason): PromptOutcome<never> => ({ status: 'rejected', reason }),
+      )])
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      if (!lateUserAResponse.bodyUsed) await lateUserAResponse.body?.cancel()
+
+      expect([activePrompt.status, queuedPrompt.status, userBPrompt.status]).toEqual([
+        'rejected',
+        'rejected',
+        'fulfilled',
+      ])
+      expect(userBPrompt).toEqual({ status: 'fulfilled', value: updatedUserB })
+      expect(profileRequests).toEqual([
+        { authorization: 'Bearer profile-token-a', body: { displayName: 'Active user A' } },
+        { authorization: 'Bearer profile-token-b', body: { displayName: 'User B update' } },
+      ])
+      expect(store.user).toEqual(updatedUserB)
+      expect(store.accessToken).toBe('profile-token-b')
+    },
+  )
 
   it('attempts a differing valid browser timezone only once in one authenticated session', async () => {
     const browserTimezone = Intl.DateTimeFormat().resolvedOptions().timeZone
