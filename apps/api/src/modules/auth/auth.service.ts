@@ -26,13 +26,18 @@ export class AuthService {
       throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed', [{ field: 'displayName' }])
     }
     const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id })
+    const refreshToken = generateRefreshToken()
     try {
-      const user = await this.repository.createUser({
+      const user = await this.repository.createUserWithRefreshSession({
         email,
         passwordHash,
         displayName,
+      }, {
+        familyId: randomUUID(),
+        tokenHash: hashRefreshToken(refreshToken),
+        expiresAt: refreshSessionExpiry(),
       })
-      return this.createSession(user)
+      return { accessToken: this.signAccessToken(principal(user)), refreshToken, user }
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new AppError(409, 'EMAIL_TAKEN', 'Email is already registered')

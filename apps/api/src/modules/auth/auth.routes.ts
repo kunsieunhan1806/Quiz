@@ -34,7 +34,10 @@ export async function registerAuthRoutes(
     maxAge: cookieMaxAge,
   }
 
-  app.post('/api/v1/auth/register', { schema: { body: registerBody } }, async (request, reply) => {
+  app.post('/api/v1/auth/register', {
+    schema: { body: registerBody },
+    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+  }, async (request, reply) => {
     const result = await service.register(request.body as typeof registerBody.static)
     reply.setCookie('hanzi_refresh', result.refreshToken, refreshCookie)
     return reply.code(201).send({ accessToken: result.accessToken, user: result.user })
@@ -49,7 +52,9 @@ export async function registerAuthRoutes(
     return { accessToken: result.accessToken, user: result.user }
   })
 
-  app.post('/api/v1/auth/refresh', async (request, reply) => {
+  app.post('/api/v1/auth/refresh', {
+    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+  }, async (request, reply) => {
     const refreshToken = request.cookies.hanzi_refresh
     if (!refreshToken) {
       throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required')

@@ -33,7 +33,7 @@ services:
     environment:
       DATABASE_URL: postgresql://${POSTGRES_USER:-hanzi}:${POSTGRES_PASSWORD:-hanzi-local-development-password}@db:5432/${POSTGRES_DB:-hanzi}
       TEST_DATABASE_URL: postgresql://${POSTGRES_USER:-hanzi}:${POSTGRES_PASSWORD:-hanzi-local-development-password}@db:5432/${POSTGRES_DB:-hanzi}
-      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:-local-development-secret-change-before-production}
+      JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?Set JWT_ACCESS_SECRET in .env to a securely generated value}
       PORT: '3000'
       WEB_PORT: '8080'
       NODE_ENV: production
@@ -54,7 +54,7 @@ services:
       context: .
       dockerfile: Dockerfile.web
     ports:
-      - '${WEB_PORT:-8080}:8080'
+      - '127.0.0.1:${WEB_PORT:-8080}:8080'
     depends_on:
       api:
         condition: service_healthy

@@ -20,7 +20,14 @@ Create a development-only environment file before running host-side tooling:
 Copy-Item .env.example .env
 ```
 
-On macOS or Linux, use `cp .env.example .env`. The checked-in values are local placeholders. Never reuse them in a deployed environment, and never commit `.env`.
+On macOS or Linux, use `cp .env.example .env`. The checked-in JWT value is deliberately rejected and Compose will refuse to start until it is replaced. Generate a secret with either Node.js or OpenSSL:
+
+```powershell
+node -e "console.log(require('node:crypto').randomBytes(64).toString('base64url'))"
+openssl rand -base64 64
+```
+
+Paste one generated value after `JWT_ACCESS_SECRET=` in `.env`. Never reuse it across environments and never commit `.env`.
 
 Development and test data are deliberately separate:
 
@@ -41,7 +48,7 @@ docker compose ps
 
 `docker compose down -v` permanently deletes only this project's local development volume. Omit it when you want to preserve existing local data.
 
-Open the app at <http://127.0.0.1:8080>. Check the proxied API at <http://127.0.0.1:8080/api/health> and the web health endpoint at <http://127.0.0.1:8080/healthz>. `docker compose ps` should report `web`, `api`, and `db` as healthy; `migrate` should have exited successfully.
+Open the app at <http://127.0.0.1:8080>. The development web port binds explicitly to loopback; API and PostgreSQL have no host port. Check the proxied API at <http://127.0.0.1:8080/api/health> and the web health endpoint at <http://127.0.0.1:8080/healthz>. `docker compose ps` should report `web`, `api`, and `db` as healthy; `migrate` should have exited successfully.
 
 The Compose startup runs `prisma migrate deploy` and the idempotent seed automatically. To rerun them explicitly:
 

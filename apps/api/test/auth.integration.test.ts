@@ -3,6 +3,7 @@ import { afterAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { prisma } from '../src/db/prisma.js'
 import { resetDatabase } from './database.js'
+import { seedDatabase } from '../../../prisma/seed.js'
 
 const registerPayload = {
   email: 'Learner@Example.COM',
@@ -58,6 +59,43 @@ describe('authentication API', () => {
     expect(response.headers['set-cookie']).toMatch(/HttpOnly/)
     expect(response.headers['set-cookie']).toMatch(/SameSite=Lax/)
     expect(response.headers['set-cookie']).toMatch(/Path=\/api\/v1\/auth/)
+  })
+
+  it('rolls back the user when initial refresh-session creation fails', async () => {
+    const instance = await app()
+    await prisma.$executeRawUnsafe(`
+      CREATE FUNCTION reject_initial_refresh_session() RETURNS trigger AS $$
+      BEGIN RAISE EXCEPTION 'injected session create failure'; END;
+      $$ LANGUAGE plpgsql;
+      CREATE TRIGGER reject_initial_refresh_session
+      BEFORE INSERT ON "RefreshSession"
+      FOR EACH ROW EXECUTE FUNCTION reject_initial_refresh_session();
+    `)
+    let response
+    try {
+      response = await instance.inject({ method: 'POST', url: '/api/v1/auth/register', payload: registerPayload })
+    } finally {
+      await prisma.$executeRawUnsafe(`
+        DROP TRIGGER IF EXISTS reject_initial_refresh_session ON "RefreshSession";
+        DROP FUNCTION IF EXISTS reject_initial_refresh_session();
+      `)
+    }
+
+    expect(response.statusCode).toBe(500)
+    expect(response.json().error).toMatchObject({ code: 'INTERNAL_ERROR' })
+    await expect(prisma.user.count({ where: { email: 'learner@example.com' } })).resolves.toBe(0)
+    await expect(prisma.refreshSession.count()).resolves.toBe(0)
+  })
+
+  it('returns uniform invalid credentials for the official seed account', async () => {
+    await seedDatabase(prisma)
+    const response = await (await app()).inject({
+      method: 'POST', url: '/api/v1/auth/login',
+      payload: { email: 'seed@hanzi.local', password: 'not-the-inaccessible-seed-password' },
+    })
+
+    expect(response.statusCode).toBe(401)
+    expect(response.json().error).toMatchObject({ code: 'INVALID_CREDENTIALS' })
   })
 
   it('rejects a duplicate email with a conflict envelope', async () => {
@@ -290,5 +328,34 @@ describe('authentication API', () => {
     })
     expect(limited.statusCode).toBe(429)
     expect(limited.json().error).toMatchObject({ code: 'RATE_LIMITED' })
+  })
+
+  it('uses the nearest forwarded client for login buckets and ignores a spoofed extra hop', async () => {
+    const instance = await app()
+    const payload = { email: 'absent@example.com', password: 'not the registered password' }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      expect((await instance.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { 'x-forwarded-for': '198.51.100.10' }, payload })).statusCode).toBe(401)
+    }
+    const spoofed = await instance.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { 'x-forwarded-for': '203.0.113.250, 198.51.100.10' }, payload })
+    const separate = await instance.inject({ method: 'POST', url: '/api/v1/auth/login', headers: { 'x-forwarded-for': '198.51.100.11' }, payload })
+
+    expect(spoofed.statusCode).toBe(429)
+    expect(separate.statusCode).toBe(401)
+  })
+
+  it('rate limits register and refresh per proxied client without sharing their buckets', async () => {
+    const instance = await app()
+    const client = { 'x-forwarded-for': '198.51.100.20' }
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      const registered = await instance.inject({ method: 'POST', url: '/api/v1/auth/register', headers: client, payload: { ...registerPayload, email: `learner-${attempt}@example.com` } })
+      expect(registered.statusCode).toBe(201)
+    }
+    expect((await instance.inject({ method: 'POST', url: '/api/v1/auth/register', headers: client, payload: { ...registerPayload, email: 'limited@example.com' } })).statusCode).toBe(429)
+    expect((await instance.inject({ method: 'POST', url: '/api/v1/auth/register', headers: { 'x-forwarded-for': '198.51.100.21' }, payload: { ...registerPayload, email: 'separate@example.com' } })).statusCode).toBe(201)
+
+    for (let attempt = 0; attempt < 10; attempt += 1) {
+      expect((await instance.inject({ method: 'POST', url: '/api/v1/auth/refresh', headers: client })).statusCode).toBe(401)
+    }
+    expect((await instance.inject({ method: 'POST', url: '/api/v1/auth/refresh', headers: client })).statusCode).toBe(429)
   })
 })

@@ -16,6 +16,7 @@ export async function buildApp(
   } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
+    trustProxy: 1,
     logger: options.logger === false ? false : {
       redact: {
         paths: [
@@ -33,6 +34,7 @@ export async function buildApp(
     },
     genReqId: () => crypto.randomUUID(),
   })
+  registerErrorHandler(app)
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('x-request-id', request.id)
     return payload
@@ -46,7 +48,6 @@ export async function buildApp(
   if (jwtAccessSecret) {
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
-    registerErrorHandler(app)
     const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }] = await Promise.all([
       import('./modules/auth/auth.routes.js'),
       import('./modules/users/user.routes.js'),

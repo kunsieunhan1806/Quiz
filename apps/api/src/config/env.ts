@@ -27,6 +27,16 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
   if (jwtAccessSecret.length < 32) {
     throw new Error('JWT_ACCESS_SECRET must be at least 32 characters long')
   }
+  const normalizedSecret = jwtAccessSecret.trim().toLowerCase()
+  if (
+    normalizedSecret === 'local-development-secret-change-before-production'
+    || normalizedSecret === 'replace-this-with-a-secret-of-at-least-32-characters'
+    || normalizedSecret.startsWith('generate_')
+    || normalizedSecret.startsWith('replace-')
+    || normalizedSecret.includes('placeholder')
+  ) {
+    throw new Error('JWT_ACCESS_SECRET must be a securely generated value')
+  }
 
   return {
     databaseUrl: required('DATABASE_URL', env.DATABASE_URL),

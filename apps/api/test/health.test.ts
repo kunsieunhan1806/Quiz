@@ -26,4 +26,16 @@ describe('loadEnv', () => {
       }),
     ).toThrow('JWT_ACCESS_SECRET must be at least 32 characters long')
   })
+
+  it.each([
+    'local-development-secret-change-before-production',
+    'replace-this-with-a-secret-of-at-least-32-characters',
+    'GENERATE_A_RANDOM_SECRET_AND_REPLACE_THIS_VALUE',
+  ])('rejects the known JWT placeholder %s', (jwtAccessSecret) => {
+    expect(() => loadEnv({
+      DATABASE_URL: 'postgresql://localhost/hanzi',
+      TEST_DATABASE_URL: 'postgresql://localhost/hanzi_test',
+      JWT_ACCESS_SECRET: jwtAccessSecret,
+    })).toThrow('JWT_ACCESS_SECRET must be a securely generated value')
+  })
 })

@@ -12,12 +12,20 @@ type StoredUser = PublicUser & { passwordHash: string }
 export class AuthRepository {
   constructor(private readonly database: PrismaClient) {}
 
-  async createUser(data: {
+  async createUserWithRefreshSession(data: {
     email: string
     passwordHash: string
     displayName: string
+  }, session: {
+    familyId: string
+    tokenHash: string
+    expiresAt: Date
   }): Promise<PublicUser> {
-    return this.database.user.create({ data, select: publicUserSelect })
+    return this.database.$transaction(async (transaction) => {
+      const user = await transaction.user.create({ data, select: publicUserSelect })
+      await transaction.refreshSession.create({ data: { ...session, userId: user.id } })
+      return user
+    })
   }
 
   async findUserByEmail(email: string): Promise<StoredUser | null> {

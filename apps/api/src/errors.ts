@@ -22,6 +22,9 @@ export function errorEnvelope(
 }
 
 export function registerErrorHandler(app: FastifyInstance): void {
+  app.setNotFoundHandler((request, reply) => reply.status(404).send(
+    errorEnvelope(request, 'ROUTE_NOT_FOUND', 'Route not found'),
+  ))
   app.setErrorHandler((error: FastifyError | AppError, request, reply) => {
     if (error instanceof AppError) {
       return reply.status(error.statusCode).send(
@@ -35,11 +38,35 @@ export function registerErrorHandler(app: FastifyInstance): void {
       )
     }
 
+    const frameworkError = safeFrameworkError(error)
+    if (frameworkError) {
+      return reply.status(frameworkError.statusCode).send(
+        errorEnvelope(request, frameworkError.code, frameworkError.message),
+      )
+    }
+
     request.log.error({ err: error }, 'Unhandled request error')
     return reply.status(500).send(
       errorEnvelope(request, 'INTERNAL_ERROR', 'An unexpected error occurred'),
     )
   })
+}
+
+function safeFrameworkError(error: FastifyError): { statusCode: number; code: string; message: string } | null {
+  if (error.code === 'FST_ERR_CTP_INVALID_JSON_BODY') {
+    return { statusCode: 400, code: 'MALFORMED_JSON', message: 'Malformed JSON body' }
+  }
+  if (error.code === 'FST_ERR_CTP_BODY_TOO_LARGE') {
+    return { statusCode: 413, code: 'PAYLOAD_TOO_LARGE', message: 'Request payload is too large' }
+  }
+  if (error.code === 'FST_ERR_CTP_INVALID_MEDIA_TYPE') {
+    return { statusCode: 415, code: 'UNSUPPORTED_MEDIA_TYPE', message: 'Unsupported media type' }
+  }
+  const statusCode = error.statusCode
+  if (typeof statusCode === 'number' && statusCode >= 400 && statusCode < 500) {
+    return { statusCode, code: 'INVALID_REQUEST', message: 'Request could not be processed' }
+  }
+  return null
 }
 
 const validationFields = new Set<ApiValidationField>(['email', 'password', 'displayName', 'timezone', 'title', 'description', 'visibility', 'hskLevel', 'tags', 'cards', 'id', 'version', 'hanzi', 'pinyin', 'meaningVi', 'exampleZh', 'examplePinyin', 'exampleVi'])

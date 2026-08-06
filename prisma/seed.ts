@@ -5,6 +5,7 @@ import { hsk1Starter } from './seed/hsk1-starter.js'
 
 const SYSTEM_OWNER_ID = '00000000-0000-4000-8000-000000000000'
 const OFFICIAL_DECK_ID = '00000000-0000-4000-8000-000000000001'
+const INACCESSIBLE_SEED_PASSWORD_HASH = '$argon2id$v=19$m=65536,p=4,t=3$6lNhub8FY4EPGo4MANEbyA$HvI6ZzhylJNSZnesppgugLtA7uG2o9KtrdCssGgAXBc'
 
 function validateStarterData(): void {
   const uniqueHanzi = new Set(hsk1Starter.map((card) => card.hanzi))
@@ -24,13 +25,14 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
     const owner = await transaction.user.upsert({
       where: { email: 'seed@hanzi.local' },
       update: {
+        passwordHash: INACCESSIBLE_SEED_PASSWORD_HASH,
         displayName: 'Hanzi Starter',
         timezone: 'Asia/Bangkok',
       },
       create: {
         id: SYSTEM_OWNER_ID,
         email: 'seed@hanzi.local',
-        passwordHash: 'seed-account-not-for-login',
+        passwordHash: INACCESSIBLE_SEED_PASSWORD_HASH,
         displayName: 'Hanzi Starter',
         timezone: 'Asia/Bangkok',
       },
