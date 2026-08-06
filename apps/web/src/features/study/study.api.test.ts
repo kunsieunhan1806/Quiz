@@ -2,7 +2,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
 import type { StudySessionDto } from '@hanzi/shared'
-import { StudyApiError, studyApi } from './study.api'
+import { StudyApiError, studyApi, type AcceptedSessionCleanup } from './study.api'
 
 const user = {
   id: '10000000-0000-4000-8000-000000000001',
@@ -169,12 +169,14 @@ describe('study API', () => {
 
   it('offers one captured-authority cleanup for an accepted start without refresh or a newer token', async () => {
     let resolveStart!: (response: Response) => void
+    let resolveCleanup!: (response: Response) => void
     const pendingStart = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const pendingCleanup = new Promise<Response>((resolve) => { resolveCleanup = resolve })
     vi.mocked(fetch)
       .mockImplementationOnce(() => pendingStart)
-      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+      .mockImplementationOnce(() => pendingCleanup)
     const auth = useAuthStore()
-    let cleanup: ((completedItems: number) => void) | null = null
+    let cleanup: AcceptedSessionCleanup | null = null
     const accepted: StudySessionDto = {
       id: sessionId,
       userId: user.id,
@@ -189,7 +191,7 @@ describe('study API', () => {
     const starting = studyApi.startSession(
       { mode: 'FLASHCARD', deckId },
       undefined,
-      (_session: StudySessionDto, completeAccepted: (completedItems: number) => void) => {
+      (_session: StudySessionDto, completeAccepted: AcceptedSessionCleanup) => {
         cleanup = completeAccepted
       },
     )
@@ -199,9 +201,10 @@ describe('study API', () => {
     await expect(starting).resolves.toEqual(accepted)
 
     expect(cleanup).not.toBeNull()
-    cleanup!(3)
-    cleanup!(99)
-    await Promise.resolve()
+    expect(cleanup!.isReleased()).toBe(false)
+    cleanup!.complete(3)
+    expect(cleanup!.isReleased()).toBe(true)
+    cleanup!.complete(99)
 
     expect(fetch).toHaveBeenCalledTimes(2)
     const [url, init] = requestAt(1)
@@ -209,6 +212,36 @@ describe('study API', () => {
     expect(init).toMatchObject({ method: 'POST', credentials: 'omit', keepalive: true })
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer study-token')
     expect(JSON.parse(String(init.body))).toEqual({ completedItems: 3 })
+    resolveCleanup(new Response(null, { status: 401 }))
+    await Promise.resolve()
     expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === '/api/v1/auth/refresh')).toBe(false)
+  })
+
+  it('releases captured cleanup credentials without dispatch and makes later completion a no-op', async () => {
+    const accepted: StudySessionDto = {
+      id: sessionId,
+      userId: user.id,
+      deckId,
+      mode: 'REVIEW',
+      startedAt: '2026-08-05T17:30:00.000Z',
+      endedAt: null,
+      durationSeconds: null,
+      completedItems: 0,
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(jsonResponse(accepted, 201))
+    let cleanup: AcceptedSessionCleanup | null = null
+
+    await studyApi.startSession(
+      { mode: 'REVIEW', deckId },
+      undefined,
+      (_session, acceptedCleanup) => { cleanup = acceptedCleanup },
+    )
+    expect(cleanup!.isReleased()).toBe(false)
+
+    cleanup!.release()
+    expect(cleanup!.isReleased()).toBe(true)
+    cleanup!.complete(7)
+
+    expect(fetch).toHaveBeenCalledTimes(1)
   })
 })

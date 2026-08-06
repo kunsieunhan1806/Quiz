@@ -9,6 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
+import { studyApi, type AcceptedSessionCleanup } from './study.api'
 import { StudyContextInvalidated, useStudyStore } from './study.store'
 
 const userA = {
@@ -98,6 +99,21 @@ function keyAt(index: number): string | null {
   return new Headers(vi.mocked(fetch).mock.calls[index]?.[1]?.headers).get('idempotency-key')
 }
 
+function inspectableCleanup() {
+  let released = false
+  const completedItems: number[] = []
+  const cleanup: AcceptedSessionCleanup = {
+    complete(value) {
+      if (released) return
+      released = true
+      completedItems.push(value)
+    },
+    release() { released = true },
+    isReleased() { return released },
+  }
+  return { cleanup, completedItems }
+}
+
 describe('study store session lifecycle and retry ownership', () => {
   beforeEach(() => {
     setActivePinia(createPinia())
@@ -109,7 +125,10 @@ describe('study store session lifecycle and retry ownership', () => {
     vi.stubGlobal('fetch', vi.fn())
   })
 
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
 
   it('keeps the active study session and opaque quiz material in memory only', async () => {
     vi.mocked(fetch)
@@ -286,6 +305,49 @@ describe('study store session lifecycle and retry ownership', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     expect(bodyAt(1)).toEqual({ completedItems: 3 })
     expect(store.activeSession).toEqual(closed)
+  })
+
+  it('releases and drops accepted cleanup state after normal completion succeeds', async () => {
+    const accepted = session(sessionA, deckA, 'FLASHCARD')
+    const closed = { ...accepted, endedAt: now, durationSeconds: 42, completedItems: 3 }
+    const state = inspectableCleanup()
+    vi.spyOn(studyApi, 'startSession').mockImplementationOnce(async (_input, _signal, onAccepted) => {
+      onAccepted?.(accepted, state.cleanup)
+      return accepted
+    })
+    vi.spyOn(studyApi, 'completeSession').mockResolvedValueOnce(closed)
+    const store = useStudyStore()
+
+    await store.startSession({ mode: 'FLASHCARD', deckId: deckA })
+    expect(state.cleanup.isReleased()).toBe(false)
+    store.completedItems = 3
+    await store.completeSession()
+
+    expect(state.cleanup.isReleased()).toBe(true)
+    store.completeSessionOnUnload()
+    expect(state.completedItems).toEqual([])
+  })
+
+  it('retains accepted cleanup after normal completion failure, then moves and releases it on unload', async () => {
+    const accepted = session(sessionA, deckA, 'REVIEW')
+    const state = inspectableCleanup()
+    vi.spyOn(studyApi, 'startSession').mockImplementationOnce(async (_input, _signal, onAccepted) => {
+      onAccepted?.(accepted, state.cleanup)
+      return accepted
+    })
+    vi.spyOn(studyApi, 'completeSession').mockRejectedValueOnce(new Error('completion offline'))
+    const store = useStudyStore()
+
+    await store.startSession({ mode: 'REVIEW', deckId: deckA })
+    store.completedItems = 4
+    await expect(store.completeSession()).rejects.toThrow('completion offline')
+    expect(state.cleanup.isReleased()).toBe(false)
+
+    store.completeSessionOnUnload()
+    store.completeSessionOnUnload()
+
+    expect(state.cleanup.isReleased()).toBe(true)
+    expect(state.completedItems).toEqual([4])
   })
 
   it('retries quiz issuance with one session key/body and ignores the older late publication', async () => {

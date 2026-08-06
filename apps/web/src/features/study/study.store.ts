@@ -76,6 +76,8 @@ export const useStudyStore = defineStore('study', () => {
   const interactionPending = new Map<string, { payloadIdentity: string; request: Promise<unknown> }>()
 
   function clearMemoryState(): void {
+    activeSessionCleanup?.release()
+    activeSessionCleanup = null
     activeSession.value = null
     completedItems.value = 0
     dueItems.value = []
@@ -87,7 +89,6 @@ export const useStudyStore = defineStore('study', () => {
     completionPending = null
     completionResult = null
     unloadCompletionSent = false
-    activeSessionCleanup = null
     interactionKeys.clear()
     interactionPending.clear()
     dueRequestGeneration += 1
@@ -140,9 +141,11 @@ export const useStudyStore = defineStore('study', () => {
 
   function cleanupActiveSession(): void {
     const session = activeSession.value
-    if (!session || session.endedAt || completionResult || unloadCompletionSent || !activeSessionCleanup) return
+    const cleanup = activeSessionCleanup
+    if (!session || session.endedAt || completionResult || unloadCompletionSent || !cleanup) return
+    activeSessionCleanup = null
     unloadCompletionSent = true
-    activeSessionCleanup(completedItems.value)
+    cleanup.complete(completedItems.value)
   }
 
   async function startSession(
@@ -157,14 +160,16 @@ export const useStudyStore = defineStore('study', () => {
     const context: UserContext = { generation: contextGeneration, userId }
     let acceptedCleanup: AcceptedSessionCleanup | null = null
     let acceptedCompletedItems: number | null = null
-    let acceptedCleanupSent = false
     const pageIsCurrent = (): boolean => {
       try { return isPageCurrent?.() ?? true } catch { return false }
     }
     const cleanupAcceptedSession = (): void => {
-      if (acceptedCleanupSent || !acceptedCleanup || acceptedCompletedItems === null) return
-      acceptedCleanupSent = true
-      acceptedCleanup(acceptedCompletedItems)
+      const cleanup = acceptedCleanup
+      const count = acceptedCompletedItems
+      if (!cleanup || count === null) return
+      acceptedCleanup = null
+      acceptedCompletedItems = null
+      cleanup.complete(count)
     }
     try {
       const result = await studyApi.startSession(input, signal, (accepted, cleanup) => {
@@ -177,6 +182,8 @@ export const useStudyStore = defineStore('study', () => {
       }
       activeSession.value = result
       activeSessionCleanup = acceptedCleanup
+      acceptedCleanup = null
+      acceptedCompletedItems = null
       completedItems.value = result.completedItems
       if (result.mode === 'QUIZ') issuanceIdempotencyKey = crypto.randomUUID()
       return result
@@ -194,11 +201,14 @@ export const useStudyStore = defineStore('study', () => {
     if (completionResult) return Promise.resolve(completionResult)
     if (completionPending) return completionPending
     const countAtFirstCall = completedItems.value
+    const cleanupAtFirstCall = activeSessionCleanup
     const request = studyApi.completeSession(
       context.sessionId,
       { completedItems: countAtFirstCall },
       signal,
     ).then((result) => {
+      cleanupAtFirstCall?.release()
+      if (activeSessionCleanup === cleanupAtFirstCall) activeSessionCleanup = null
       assertCurrentActive(context)
       completionResult = result
       activeSession.value = result

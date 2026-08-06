@@ -34,7 +34,13 @@ type RequestOptions = {
   onAuthorization?: (accessToken: string | null) => void
 }
 
-export type AcceptedSessionCleanup = (completedItems: number) => void
+type MutableAuthorization = { value: string | null }
+
+export type AcceptedSessionCleanup = Readonly<{
+  complete(completedItems: number): void
+  release(): void
+  isReleased(): boolean
+}>
 export type AcceptedSessionHandler = (
   session: StudySessionDto,
   cleanup: AcceptedSessionCleanup,
@@ -92,26 +98,44 @@ function post(body: object, idempotencyKey?: string): RequestInit {
 
 function createAcceptedSessionCleanup(
   sessionId: string,
-  accessToken: string | null,
+  authorization: MutableAuthorization,
 ): AcceptedSessionCleanup {
-  let sent = false
-  return (completedItems) => {
-    if (sent) return
-    sent = true
-    const headers = new Headers({ 'content-type': 'application/json' })
-    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+  let available = true
+
+  const release = (): void => {
+    available = false
+    authorization.value = null
+  }
+
+  const complete = (completedItems: number): void => {
+    if (!available) return
+    available = false
     try {
-      void fetch(`/api/v1/study/sessions/${encodeURIComponent(sessionId)}/complete`, {
+      const headers = new Headers({ 'content-type': 'application/json' })
+      if (authorization.value) headers.set('Authorization', `Bearer ${authorization.value}`)
+      const requestInit: RequestInit = {
         method: 'POST',
         headers,
         body: JSON.stringify({ completedItems }),
         credentials: 'omit',
         keepalive: true,
-      }).catch(() => undefined)
+      }
+      void fetch(
+        `/api/v1/study/sessions/${encodeURIComponent(sessionId)}/complete`,
+        requestInit,
+      ).catch(() => undefined)
     } catch {
       // Best-effort cleanup must never publish or interfere with the current session.
+    } finally {
+      authorization.value = null
     }
   }
+
+  return Object.freeze({
+    complete,
+    release,
+    isReleased: () => !available && authorization.value === null,
+  })
 }
 
 export const studyApi = {
@@ -120,11 +144,21 @@ export const studyApi = {
     signal?: AbortSignal,
     onAccepted?: AcceptedSessionHandler,
   ): Promise<StudySessionDto> {
-    let acceptedAuthorization: string | null = null
+    const acceptedAuthorization: MutableAuthorization = { value: null }
     const result = await request<StudySessionDto>('/api/v1/study/sessions', post(input), signal, {
-      onAuthorization: (accessToken) => { acceptedAuthorization = accessToken },
+      onAuthorization: (accessToken) => { acceptedAuthorization.value = accessToken },
     })
-    onAccepted?.(result, createAcceptedSessionCleanup(result.id, acceptedAuthorization))
+    if (onAccepted) {
+      const cleanup = createAcceptedSessionCleanup(result.id, acceptedAuthorization)
+      try {
+        onAccepted(result, cleanup)
+      } catch (cause) {
+        cleanup.release()
+        throw cause
+      }
+    } else {
+      acceptedAuthorization.value = null
+    }
     return result
   },
 
