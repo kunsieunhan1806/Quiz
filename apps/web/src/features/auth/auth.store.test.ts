@@ -393,7 +393,7 @@ describe('auth store', () => {
     expect(store.accessToken).toBeNull()
   })
 
-  it('never lets an older same-session profile response publish over a newer invocation', async () => {
+  it('serializes same-session profile updates at dispatch and publishes them in invocation order', async () => {
     let resolveOlder: ((response: Response) => void) | undefined
     let resolveNewer: ((response: Response) => void) | undefined
     vi.mocked(fetch)
@@ -406,20 +406,51 @@ describe('auth store', () => {
     const older = store.updateUser({ displayName: 'Mai cũ' })
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     const newer = store.updateUser({ displayName: 'Mai mới' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    const olderUser = { ...user, displayName: 'Mai cũ' }
+    resolveOlder?.(jsonResponse(olderUser))
+    await expect(older).resolves.toEqual(olderUser)
+    expect(store.user).toEqual(olderUser)
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
 
     const newestUser = { ...user, displayName: 'Mai mới' }
     resolveNewer?.(jsonResponse(newestUser))
     await expect(newer).resolves.toEqual(newestUser)
     expect(store.user).toEqual(newestUser)
-
-    resolveOlder?.(jsonResponse({ ...user, displayName: 'Mai cũ' }))
-    await older
-
-    expect(store.user).toEqual(newestUser)
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body))).toEqual({ displayName: 'Mai cũ' })
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1]?.[1]?.body))).toEqual({ displayName: 'Mai mới' })
   })
 
-  it('keeps a newer manual profile result when the one-shot timezone response arrives last', async () => {
+  it('keeps an older authoritative success when the queued newer profile request fails', async () => {
+    let resolveOlder: ((response: Response) => void) | undefined
+    let rejectNewer: ((cause: Error) => void) | undefined
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => new Promise((resolve) => { resolveOlder = resolve }))
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectNewer = reject }))
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    const older = store.updateUser({ displayName: 'Mai đã lưu' })
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+    const newer = store.updateUser({ displayName: 'Mai chưa lưu' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    const olderUser = { ...user, displayName: 'Mai đã lưu' }
+    resolveOlder?.(jsonResponse(olderUser))
+    await expect(older).resolves.toEqual(olderUser)
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    rejectNewer?.(new Error('offline'))
+    await expect(newer).rejects.toThrow('Network request failed')
+
+    expect(store.user).toEqual(olderUser)
+  })
+
+  it('dispatches the one-shot timezone update before a later manual profile save', async () => {
     let resolveTimezone: ((response: Response) => void) | undefined
     let resolveManual: ((response: Response) => void) | undefined
     vi.spyOn(Intl.DateTimeFormat.prototype, 'resolvedOptions').mockReturnValue({
@@ -435,19 +466,122 @@ describe('auth store', () => {
     const timezoneSync = store.syncBrowserTimezone()
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
     const manualUpdate = store.updateUser({ displayName: 'Mai Anh', timezone: 'Europe/Paris' })
+    await new Promise((resolve) => setTimeout(resolve, 0))
+    expect(fetch).toHaveBeenCalledTimes(1)
+
+    const timezoneUser = { ...user, timezone: 'Asia/Tokyo' }
+    resolveTimezone?.(jsonResponse(timezoneUser))
+    await timezoneSync
+    expect(store.user).toEqual(timezoneUser)
     await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
 
     const manualUser = { ...user, displayName: 'Mai Anh', timezone: 'Europe/Paris' }
     resolveManual?.(jsonResponse(manualUser))
     await manualUpdate
     expect(store.user).toEqual(manualUser)
-
-    resolveTimezone?.(jsonResponse({ ...user, timezone: 'Asia/Tokyo' }))
-    await timezoneSync
     await store.syncBrowserTimezone()
 
     expect(store.user).toEqual(manualUser)
     expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not dispatch a queued profile update after logout invalidates its captured session', async () => {
+    let resolveFirst: ((response: Response) => void) | undefined
+    let profileCalls = 0
+    vi.mocked(fetch).mockImplementation((input) => {
+      if (String(input) === '/api/v1/users/me') {
+        profileCalls += 1
+        if (profileCalls === 1) return new Promise((resolve) => { resolveFirst = resolve })
+        return Promise.resolve(jsonResponse({ ...user, displayName: 'Leaked update' }))
+      }
+      if (String(input) === '/api/v1/auth/logout') return Promise.resolve(new Response(null, { status: 204 }))
+      throw new Error(`Unexpected request: ${String(input)}`)
+    })
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    const first = store.updateUser({ displayName: 'First update' })
+    await vi.waitFor(() => expect(profileCalls).toBe(1))
+    const queued = store.updateUser({ displayName: 'Must not dispatch' })
+    await store.logout()
+    resolveFirst?.(jsonResponse({ ...user, displayName: 'First update' }))
+
+    await expect(first).resolves.toEqual({ ...user, displayName: 'First update' })
+    await expect(queued).rejects.toThrow()
+
+    expect(profileCalls).toBe(1)
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
+  })
+
+  it('does not dispatch a queued profile update with a replacement user token', async () => {
+    let resolveFirst: ((response: Response) => void) | undefined
+    let profileCalls = 0
+    vi.mocked(fetch).mockImplementation((input, init) => {
+      if (String(input) !== '/api/v1/users/me') throw new Error(`Unexpected request: ${String(input)}`)
+      profileCalls += 1
+      if (profileCalls === 1) {
+        expect((init?.headers as Headers).get('Authorization')).toBe('Bearer profile-token-a')
+        return new Promise((resolve) => { resolveFirst = resolve })
+      }
+      return Promise.resolve(jsonResponse({ ...user, displayName: 'Leaked update' }))
+    })
+    const replacementUser = { ...user, id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8e', email: 'lan@example.com' }
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token-a'
+
+    const first = store.updateUser({ displayName: 'First update' })
+    await vi.waitFor(() => expect(profileCalls).toBe(1))
+    const queued = store.updateUser({ displayName: 'Must not cross users' })
+    store.user = replacementUser
+    store.accessToken = 'profile-token-b'
+    resolveFirst?.(jsonResponse({ ...user, displayName: 'First update' }))
+
+    await expect(first).resolves.toEqual({ ...user, displayName: 'First update' })
+    await expect(queued).rejects.toThrow()
+
+    expect(profileCalls).toBe(1)
+    expect(store.user).toEqual(replacementUser)
+    expect(store.accessToken).toBe('profile-token-b')
+  })
+
+  it('does not dispatch or retry a queued profile update after refresh failure clears the session', async () => {
+    let resolveFirst: ((response: Response) => void) | undefined
+    let profileCalls = 0
+    let refreshCalls = 0
+    vi.mocked(fetch).mockImplementation((input) => {
+      if (String(input) === '/api/v1/users/me') {
+        profileCalls += 1
+        if (profileCalls === 1) return new Promise((resolve) => { resolveFirst = resolve })
+        return Promise.resolve(jsonResponse({ ...user, displayName: 'Leaked update' }))
+      }
+      if (String(input) === '/api/v1/auth/refresh') {
+        refreshCalls += 1
+        return Promise.resolve(jsonResponse({
+          error: { code: 'AUTH_REQUIRED', message: 'Authentication is required', details: null, requestId: 'request-1' },
+        }, 401))
+      }
+      throw new Error(`Unexpected request: ${String(input)}`)
+    })
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'profile-token'
+
+    const first = store.updateUser({ displayName: 'First update' })
+    await vi.waitFor(() => expect(profileCalls).toBe(1))
+    const queued = store.updateUser({ displayName: 'Must not dispatch' })
+    await expect(store.refresh()).resolves.toBe(false)
+    resolveFirst?.(jsonResponse({ ...user, displayName: 'First update' }))
+
+    await expect(first).resolves.toEqual({ ...user, displayName: 'First update' })
+    await expect(queued).rejects.toThrow()
+
+    expect(profileCalls).toBe(1)
+    expect(refreshCalls).toBe(1)
+    expect(store.user).toBeNull()
+    expect(store.accessToken).toBeNull()
   })
 
   it('attempts a differing valid browser timezone only once in one authenticated session', async () => {

@@ -28,7 +28,7 @@ let formUserId = auth.user?.id ?? null
 let statsController: AbortController | null = null
 
 const authContext = computed(() => auth.user && auth.accessToken
-  ? `${auth.refreshEpoch}:${auth.user.id}`
+  ? JSON.stringify([auth.refreshEpoch, auth.user.id, auth.user.timezone])
   : null)
 
 async function loadStats(): Promise<void> {
@@ -107,7 +107,9 @@ async function save(): Promise<void> {
       timezone.value = currentUser.timezone
       timezoneDirty.value = false
     }
-    saveStatus.value = 'Đã lưu hồ sơ.'
+    saveStatus.value = displayNameDirty.value || timezoneDirty.value
+      ? 'Đã lưu phiên bản trước. Bạn còn thay đổi chưa lưu.'
+      : 'Đã lưu hồ sơ.'
   } catch (cause) {
     if (!alive || expectedGeneration !== saveGeneration) return
     saveStatus.value = cause instanceof Error && cause.message

@@ -218,4 +218,41 @@ describe('learning dashboard', () => {
     expect(wrapper.text()).toContain('Bộ của Lan')
     expect(wrapper.text()).not.toContain('Chào hỏi gần đây')
   })
+
+  it('reloads once for an exact same-user timezone change and ignores the older local-day response', async () => {
+    const pendingBangkok = deferred<Response>()
+    const pendingTokyo = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingBangkok.promise)
+      .mockImplementationOnce(() => pendingTokyo.promise)
+    const { auth, wrapper } = await mountPage()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+
+    auth.user = { ...auth.user!, timezone: 'Asia/Tokyo' }
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    expect(wrapper.find('[data-testid="due-count"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="dashboard-skeleton"]').exists()).toBe(true)
+
+    auth.user = { ...auth.user!, displayName: 'Mai Anh' }
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    const tokyoStats: DashboardStats = {
+      ...zeroStats,
+      dueCount: 12,
+      currentStreak: 4,
+    }
+    pendingTokyo.resolve(json(tokyoStats))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="due-count"]').text()).toContain('12')
+
+    pendingBangkok.resolve(json(stats))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="due-count"]').text()).toContain('12')
+
+    auth.user = { ...auth.user!, displayName: 'Mai Anh mới' }
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
 })

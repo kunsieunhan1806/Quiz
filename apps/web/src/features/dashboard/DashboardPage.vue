@@ -16,7 +16,7 @@ let alive = true
 let controller: AbortController | null = null
 
 const authContext = computed(() => auth.user && auth.accessToken
-  ? `${auth.refreshEpoch}:${auth.user.id}`
+  ? JSON.stringify([auth.refreshEpoch, auth.user.id, auth.user.timezone])
   : null)
 const chartMaximum = computed(() => Math.max(1, ...(stats.value?.sevenDaySeries.map((point) => point.studiedMinutes) ?? [1])))
 const isZero = computed(() => {

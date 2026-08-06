@@ -15,8 +15,8 @@ export const useAuthStore = defineStore('auth', () => {
   let refreshPromise: Promise<boolean> | null = null
   let refreshController: AbortController | null = null
   let mutationTail: Promise<void> | null = null
+  let profileMutationTail: Promise<void> | null = null
   let timezoneAttempt: { generation: number; userId: string } | null = null
-  let userUpdateInvocation = 0
   const mutationTimeoutMs = 10_000
 
   function applySession(session: AuthResponse, beginsAuthenticatedSession = false): void {
@@ -120,21 +120,30 @@ export const useAuthStore = defineStore('auth', () => {
   }
 
   async function updateUser(input: UpdateUserInput, signal?: AbortSignal): Promise<AuthUser> {
-    const invocation = ++userUpdateInvocation
     const generation = invalidationGeneration.value
     const sessionGeneration = authenticatedSessionGeneration.value
     const userId = user.value?.id
     if (!userId || !accessToken.value) throw new Error('AUTH_REQUIRED')
-    const updated = await authApi.updateUser(input, signal)
-    if (
-      generation === invalidationGeneration.value
-      && invocation === userUpdateInvocation
-      && sessionGeneration === authenticatedSessionGeneration.value
-      && user.value?.id === userId
-      && updated.id === userId
-      && accessToken.value
-    ) user.value = updated
-    return updated
+    const capturedInput = { ...input }
+    return enqueueProfileMutation(async () => {
+      if (signal?.aborted) throw signal.reason ?? new DOMException('Aborted', 'AbortError')
+      if (
+        generation !== invalidationGeneration.value
+        || sessionGeneration !== authenticatedSessionGeneration.value
+        || user.value?.id !== userId
+        || !accessToken.value
+      ) throw new DOMException('Authenticated profile context changed', 'AbortError')
+
+      const updated = await authApi.updateUser(capturedInput, signal)
+      if (
+        generation === invalidationGeneration.value
+        && sessionGeneration === authenticatedSessionGeneration.value
+        && user.value?.id === userId
+        && updated.id === userId
+        && accessToken.value
+      ) user.value = updated
+      return updated
+    })
   }
 
   async function syncBrowserTimezone(): Promise<void> {
@@ -173,6 +182,16 @@ export const useAuthStore = defineStore('auth', () => {
     mutationTail = settled
     void settled.finally(() => {
       if (mutationTail === settled) mutationTail = null
+    })
+    return result
+  }
+
+  function enqueueProfileMutation<T>(operation: () => Promise<T>): Promise<T> {
+    const result = profileMutationTail ? profileMutationTail.then(operation) : operation()
+    const settled = result.then(() => undefined, () => undefined)
+    profileMutationTail = settled
+    void settled.finally(() => {
+      if (profileMutationTail === settled) profileMutationTail = null
     })
     return result
   }

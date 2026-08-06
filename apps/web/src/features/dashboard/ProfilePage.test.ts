@@ -216,4 +216,80 @@ describe('profile page', () => {
       timezone: 'Europe/Paris',
     })
   })
+
+  it('reloads stats once for an exact same-user timezone change and rejects an inverted old response', async () => {
+    const pendingBangkok = deferred<Response>()
+    const pendingTokyo = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingBangkok.promise)
+      .mockImplementationOnce(() => pendingTokyo.promise)
+    const { auth, wrapper } = await mountPage()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1))
+
+    auth.user = { ...auth.user!, timezone: 'Asia/Tokyo' }
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+
+    expect(wrapper.find('[data-testid="profile-streak"]').exists()).toBe(false)
+    expect(wrapper.text()).toContain('Đang tải thống kê')
+    expect((wrapper.get('#profile-timezone').element as HTMLInputElement).value).toBe('Asia/Tokyo')
+
+    auth.user = { ...auth.user!, displayName: 'Mai Anh' }
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(2)
+
+    const tokyoStats: DashboardStats = {
+      ...stats,
+      currentStreak: 14,
+      studiedMinutesLastSevenDays: 88,
+    }
+    pendingTokyo.resolve(json(tokyoStats))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="profile-streak"]').text()).toContain('14')
+
+    pendingBangkok.resolve(json(stats))
+    await flushPromises()
+    expect(wrapper.get('[data-testid="profile-streak"]').text()).toContain('14')
+
+    auth.user = { ...auth.user!, displayName: 'Mai Anh mới' }
+    await flushPromises()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it('keeps edits made during a pending save dirty until an exact second partial save succeeds', async () => {
+    const pendingFirstSave = deferred<Response>()
+    const firstSavedUser = { ...user, displayName: 'Mai Anh' }
+    const secondSavedUser = { ...user, displayName: 'Mai Anh mới' }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(stats))
+      .mockImplementationOnce(() => pendingFirstSave.promise)
+      .mockResolvedValueOnce(json(secondSavedUser))
+    const { auth, wrapper } = await mountPage()
+    await flushPromises()
+
+    await wrapper.get('#profile-display-name').setValue('Mai Anh')
+    await wrapper.get('form').trigger('submit.prevent')
+    await vi.waitFor(() => {
+      const patchCalls = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')
+      expect(patchCalls).toHaveLength(1)
+    })
+    await wrapper.get('#profile-display-name').setValue('Mai Anh mới')
+
+    pendingFirstSave.resolve(json(firstSavedUser))
+    await flushPromises()
+
+    expect((wrapper.get('#profile-display-name').element as HTMLInputElement).value).toBe('Mai Anh mới')
+    expect(wrapper.get('[data-testid="profile-status"]').text()).toMatch(/chưa lưu/i)
+    expect(wrapper.get('[data-testid="profile-status"]').text()).not.toContain('Đã lưu hồ sơ')
+    expect(wrapper.get('button[type="submit"]').attributes('disabled')).toBeUndefined()
+
+    await wrapper.get('form').trigger('submit.prevent')
+    await flushPromises()
+
+    const patchCalls = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')
+    expect(patchCalls).toHaveLength(2)
+    expect(JSON.parse(String(patchCalls[0]?.[1]?.body))).toEqual({ displayName: 'Mai Anh' })
+    expect(JSON.parse(String(patchCalls[1]?.[1]?.body))).toEqual({ displayName: 'Mai Anh mới' })
+    expect(auth.user).toEqual(secondSavedUser)
+    expect(wrapper.get('[data-testid="profile-status"]').text()).toContain('Đã lưu hồ sơ')
+  })
 })
