@@ -68,6 +68,20 @@ export type LockedQuizQuestionSnapshot = {
   expiresAt: Date
 }
 
+const quizIssuanceSelect = {
+  id: true,
+  userId: true,
+  sessionId: true,
+  idempotencyKey: true,
+  requestHash: true,
+  responseCiphertext: true,
+  responseNonce: true,
+  responseTag: true,
+  createdAt: true,
+} satisfies Prisma.QuizIssuanceSelect
+
+export type QuizIssuanceRecord = Prisma.QuizIssuanceGetPayload<{ select: typeof quizIssuanceSelect }>
+
 const dueReviewInclude = {
   card: { include: { deck: true } },
 } satisfies Prisma.ReviewStateInclude
@@ -100,6 +114,13 @@ export class StudyRepository {
   findQuizQuestionLockHint(jti: string) {
     return this.client.quizQuestionSnapshot.findUnique({
       where: { jti },
+      select: { id: true, deckId: true, sessionId: true },
+    })
+  }
+
+  findQuizQuestionByTokenHashLockHint(tokenHash: string) {
+    return this.client.quizQuestionSnapshot.findUnique({
+      where: { tokenHash },
       select: { id: true, deckId: true, sessionId: true },
     })
   }
@@ -169,6 +190,20 @@ export class StudyRepository {
     return rows[0] ?? null
   }
 
+  lockQuizQuestionSnapshotsByIssuance(
+    transaction: Prisma.TransactionClient,
+    issuanceId: string,
+  ): Promise<LockedQuizQuestionSnapshot[]> {
+    return transaction.$queryRaw<LockedQuizQuestionSnapshot[]>(Prisma.sql`
+      SELECT id, jti, "tokenHash", "issuanceId", "userId", "deckId", "cardId", "sessionId",
+             position, type, prompt, options, "correctOptionId", explanation, "expiresAt"
+      FROM "QuizQuestionSnapshot"
+      WHERE "issuanceId" = ${issuanceId}::uuid
+      ORDER BY position ASC
+      FOR UPDATE
+    `)
+  }
+
   findAttemptByKey(transaction: Prisma.TransactionClient, userId: string, idempotencyKey: string) {
     return transaction.studyAttempt.findUnique({
       where: { userId_idempotencyKey: { userId, idempotencyKey } },
@@ -176,8 +211,63 @@ export class StudyRepository {
     })
   }
 
+  findAttemptByQuizJti(transaction: Prisma.TransactionClient, userId: string, quizQuestionJti: string) {
+    return transaction.studyAttempt.findUnique({
+      where: { userId_quizQuestionJti: { userId, quizQuestionJti } },
+      select: { requestHash: true, resultSnapshot: true },
+    })
+  }
+
   createAttempt(transaction: Prisma.TransactionClient, data: Prisma.StudyAttemptUncheckedCreateInput) {
     return transaction.studyAttempt.create({ data })
+  }
+
+  findQuizIssuanceByKey(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    idempotencyKey: string,
+  ): Promise<QuizIssuanceRecord | null> {
+    return transaction.quizIssuance.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+      select: quizIssuanceSelect,
+    })
+  }
+
+  findQuizIssuanceBySession(
+    transaction: Prisma.TransactionClient,
+    sessionId: string,
+  ): Promise<QuizIssuanceRecord | null> {
+    return transaction.quizIssuance.findUnique({ where: { sessionId }, select: quizIssuanceSelect })
+  }
+
+  findQuizIssuanceById(
+    transaction: Prisma.TransactionClient,
+    id: string,
+  ): Promise<QuizIssuanceRecord | null> {
+    return transaction.quizIssuance.findUnique({ where: { id }, select: quizIssuanceSelect })
+  }
+
+  createQuizIssuance(
+    transaction: Prisma.TransactionClient,
+    data: Prisma.QuizIssuanceUncheckedCreateInput,
+  ): Promise<QuizIssuanceRecord> {
+    return transaction.quizIssuance.create({ data, select: quizIssuanceSelect })
+  }
+
+  createQuizQuestionSnapshots(
+    transaction: Prisma.TransactionClient,
+    data: Prisma.QuizQuestionSnapshotCreateManyInput[],
+  ) {
+    if (!data.length) return Promise.resolve({ count: 0 })
+    return transaction.quizQuestionSnapshot.createMany({ data })
+  }
+
+  findCardsForQuiz(transaction: Prisma.TransactionClient, deckId: string) {
+    return transaction.card.findMany({
+      where: { deckId },
+      select: { id: true, hanzi: true, pinyin: true, meaningVi: true },
+      orderBy: [{ position: 'asc' }, { id: 'asc' }],
+    })
   }
 
   updateStreak(

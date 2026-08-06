@@ -8,9 +8,13 @@ type DatabaseHealthCheck = {
   $queryRaw(query: TemplateStringsArray): Promise<unknown>
 }
 
+type AppLoggerOptions = {
+  stream?: { write(message: string): void }
+}
+
 export async function buildApp(
   options: {
-    logger?: boolean
+    logger?: boolean | AppLoggerOptions
     database?: DatabaseHealthCheck
     jwtAccessSecret?: string
     nodeEnv?: string
@@ -21,16 +25,19 @@ export async function buildApp(
     trustProxy: 1,
     ajv: { customOptions: { removeAdditional: false } },
     logger: options.logger === false ? false : {
+      ...(typeof options.logger === 'object' ? options.logger : {}),
       redact: {
         paths: [
           'req.headers.authorization',
           'req.headers.cookie',
           'req.body.password',
           'req.body.token',
+          'req.body.questionToken',
           '*.authorization',
           '*.cookie',
           '*.password',
           '*.token',
+          '*.questionToken',
         ],
         censor: '[REDACTED]',
       },
@@ -60,7 +67,10 @@ export async function buildApp(
     await registerAuthRoutes(app, { nodeEnv: options.nodeEnv ?? process.env.NODE_ENV ?? 'development' })
     await registerUserRoutes(app)
     await registerDeckRoutes(app)
-    await registerStudyRoutes(app, { clock: options.clock ?? new SystemClock() })
+    await registerStudyRoutes(app, {
+      clock: options.clock ?? new SystemClock(),
+      jwtAccessSecret,
+    })
   }
   return app
 }

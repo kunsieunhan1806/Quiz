@@ -2,11 +2,17 @@ import { Value } from '@sinclair/typebox/value'
 import { FormatRegistry } from '@sinclair/typebox'
 import { describe, expect, it } from 'vitest'
 import {
+  AnswerDeckQuizInput,
   CompleteStudySessionInput,
+  CreateDeckQuizInput,
+  CreateDeckQuizResult,
   DashboardStats,
   DueReviewQuery,
   DueReviewResponse,
   IdempotencyHeaders,
+  QuizAnswerResult,
+  QuizQuestionPublic,
+  QuizQuestionType,
   RateCardInput,
   RateCardResult,
   RecordFlashcardAttemptInput,
@@ -60,6 +66,28 @@ describe('study request contracts', () => {
     expect(Value.Check(IdempotencyHeaders, {})).toBe(false)
     expect(Value.Check(IdempotencyHeaders, { 'idempotency-key': 'not-a-uuid' })).toBe(false)
   })
+
+  it('accepts only bounded exact quiz issuance and answer bodies', () => {
+    const issuance = {
+      deckId: '00000000-0000-4000-8000-000000000001',
+      sessionId: '00000000-0000-4000-8000-000000000002',
+      questionCount: 10,
+    }
+    const answer = {
+      sessionId: issuance.sessionId,
+      questionToken: 'A'.repeat(43),
+      selectedOptionId: '00000000-0000-4000-8000-000000000003',
+    }
+
+    expect(Value.Check(CreateDeckQuizInput, issuance)).toBe(true)
+    expect(Value.Check(CreateDeckQuizInput, { ...issuance, questionCount: 0 })).toBe(false)
+    expect(Value.Check(CreateDeckQuizInput, { ...issuance, questionCount: 51 })).toBe(false)
+    expect(Value.Check(CreateDeckQuizInput, { ...issuance, answer: 'leak' })).toBe(false)
+    expect(Value.Check(AnswerDeckQuizInput, answer)).toBe(true)
+    expect(Value.Check(AnswerDeckQuizInput, { ...answer, questionToken: 'A'.repeat(42) })).toBe(false)
+    expect(Value.Check(AnswerDeckQuizInput, { ...answer, questionToken: `${'A'.repeat(42)}+` })).toBe(false)
+    expect(Value.Check(AnswerDeckQuizInput, { ...answer, correctOptionId: answer.selectedOptionId })).toBe(false)
+  })
 })
 
 describe('study response contracts', () => {
@@ -110,5 +138,38 @@ describe('study response contracts', () => {
       ...stats,
       sevenDaySeries: stats.sevenDaySeries.map((point, index) => index ? point : { ...point, studiedMinutes: 0.5 }),
     })).toBe(false)
+  })
+
+  it('keeps quiz issuance public while allowing the answer response to reveal feedback', () => {
+    const question = {
+      questionId: '00000000-0000-4000-8000-000000000001',
+      questionToken: 'A'.repeat(43),
+      type: 'HANZI_TO_MEANING',
+      prompt: '“你” có nghĩa là gì?',
+      options: [
+        { id: '00000000-0000-4000-8000-000000000002', label: 'bạn' },
+        { id: '00000000-0000-4000-8000-000000000003', label: 'tôi' },
+      ],
+    }
+    const response = { questions: [question] }
+    const answer = {
+      attemptId: '00000000-0000-4000-8000-000000000004',
+      answeredAt: '2026-08-05T17:30:00.000Z',
+      questionId: question.questionId,
+      isCorrect: true,
+      correctOptionId: question.options[0].id,
+      explanation: '“你” có nghĩa là “bạn”.',
+    }
+
+    expect(Value.Check(QuizQuestionType, 'HANZI_TO_MEANING')).toBe(true)
+    expect(Value.Check(QuizQuestionType, 'LISTENING')).toBe(false)
+    expect(Value.Check(QuizQuestionPublic, question)).toBe(true)
+    expect(Value.Check(CreateDeckQuizResult, response)).toBe(true)
+    expect(Value.Check(CreateDeckQuizResult, {
+      questions: [{ ...question, correctOptionId: question.options[0].id }],
+    })).toBe(false)
+    expect(Value.Check(CreateDeckQuizResult, { questions: Array(51).fill(question) })).toBe(false)
+    expect(Value.Check(QuizAnswerResult, answer)).toBe(true)
+    expect(Value.Check(QuizAnswerResult, { ...answer, sourceCardId: crypto.randomUUID() })).toBe(false)
   })
 })

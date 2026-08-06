@@ -38,6 +38,11 @@ export function registerErrorHandler(app: FastifyInstance): void {
           errorEnvelope(request, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required'),
         )
       }
+      if (hasQuestionTokenValidation(error.validation)) {
+        return reply.status(400).send(
+          errorEnvelope(request, 'QUIZ_QUESTION_INVALID', 'Quiz question is invalid'),
+        )
+      }
       return reply.status(400).send(
         errorEnvelope(request, 'VALIDATION_FAILED', 'Request validation failed', safeValidationDetails(error.validation)),
       )
@@ -88,6 +93,21 @@ function hasMissingIdempotencyKey(validation: unknown): boolean {
     const params = (item as { params?: unknown }).params
     return Boolean(params && typeof params === 'object'
       && (params as { missingProperty?: unknown }).missingProperty === 'idempotency-key')
+  })
+}
+
+function hasQuestionTokenValidation(validation: unknown): boolean {
+  if (!Array.isArray(validation)) return false
+  return validation.some((item) => {
+    if (!item || typeof item !== 'object') return false
+    const record = item as Record<string, unknown>
+    const params = record.params && typeof record.params === 'object'
+      ? record.params as Record<string, unknown>
+      : null
+    const instanceField = typeof record.instancePath === 'string'
+      ? record.instancePath.split('/').filter(Boolean)[0]
+      : undefined
+    return (instanceField || params?.missingProperty) === 'questionToken'
   })
 }
 

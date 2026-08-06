@@ -15,6 +15,12 @@ export const ReviewRating = Type.Union([
   Type.Literal('EASY'),
 ])
 
+export const QuizQuestionType = Type.Union([
+  Type.Literal('HANZI_TO_MEANING'),
+  Type.Literal('MEANING_TO_HANZI'),
+  Type.Literal('PINYIN_TO_HANZI'),
+])
+
 export const Uuid = Type.String({ format: 'uuid' })
 export const Instant = Type.String({ format: 'date-time' })
 
@@ -47,6 +53,43 @@ export const IdempotencyHeaders = Type.Object({
   'idempotency-key': Uuid,
 }, { additionalProperties: true })
 
+export const QuizOption = Type.Object({
+  id: Uuid,
+  label: Type.String(),
+}, { additionalProperties: false })
+
+export const QuizQuestionPublic = Type.Object({
+  questionId: Uuid,
+  questionToken: Type.String({
+    minLength: 43,
+    maxLength: 43,
+    pattern: '^[A-Za-z0-9_-]{43}$',
+  }),
+  type: QuizQuestionType,
+  prompt: Type.String(),
+  options: Type.Array(QuizOption, { minItems: 2, maxItems: 4 }),
+}, { additionalProperties: false })
+
+export const CreateDeckQuizInput = Type.Object({
+  deckId: Uuid,
+  sessionId: Uuid,
+  questionCount: Type.Integer({ minimum: 1, maximum: 50 }),
+}, { additionalProperties: false })
+
+export const CreateDeckQuizResult = Type.Object({
+  questions: Type.Array(QuizQuestionPublic, { maxItems: 50 }),
+}, { additionalProperties: false })
+
+export const AnswerDeckQuizInput = Type.Object({
+  sessionId: Uuid,
+  questionToken: Type.String({
+    minLength: 43,
+    maxLength: 43,
+    pattern: '^[A-Za-z0-9_-]{43}$',
+  }),
+  selectedOptionId: Uuid,
+}, { additionalProperties: false })
+
 export const StudySessionDto = Type.Object({
   id: Uuid,
   userId: Uuid,
@@ -72,6 +115,14 @@ export const RateCardResult = Type.Object({
   easeFactor: Type.Number({ minimum: 1.3, maximum: 2.8 }),
   repetitions: Type.Integer({ minimum: 0 }),
   lapses: Type.Integer({ minimum: 0 }),
+}, { additionalProperties: false })
+
+export const QuizAnswerResult = Type.Object({
+  ...StudyAttemptResult.properties,
+  questionId: Uuid,
+  isCorrect: Type.Boolean(),
+  correctOptionId: Uuid,
+  explanation: Type.String(),
 }, { additionalProperties: false })
 
 const DeckCardDto = Type.Object({
@@ -125,15 +176,22 @@ export const DashboardStats = Type.Object({
 
 export type StudyMode = Static<typeof StudyMode>
 export type ReviewRating = Static<typeof ReviewRating>
+export type QuizQuestionType = Static<typeof QuizQuestionType>
 export type StartStudySessionInput = Static<typeof StartStudySessionInput>
 export type CompleteStudySessionInput = Static<typeof CompleteStudySessionInput>
 export type RecordFlashcardAttemptInput = Static<typeof RecordFlashcardAttemptInput>
 export type RateCardInput = Static<typeof RateCardInput>
 export type DueReviewQuery = Static<typeof DueReviewQuery>
 export type IdempotencyHeaders = Static<typeof IdempotencyHeaders>
+export type QuizOption = Static<typeof QuizOption>
+export type QuizQuestionPublic = Static<typeof QuizQuestionPublic>
+export type CreateDeckQuizInput = Static<typeof CreateDeckQuizInput>
+export type CreateDeckQuizResult = Static<typeof CreateDeckQuizResult>
+export type AnswerDeckQuizInput = Static<typeof AnswerDeckQuizInput>
 export type StudySessionDto = Static<typeof StudySessionDto>
 export type StudyAttemptResult = Static<typeof StudyAttemptResult>
 export type RateCardResult = Static<typeof RateCardResult>
+export type QuizAnswerResult = Static<typeof QuizAnswerResult>
 export type DueReviewItem = Static<typeof DueReviewItem>
 export type DueReviewResponse = Static<typeof DueReviewResponse>
 export type SevenDayPoint = Static<typeof SevenDayPoint>

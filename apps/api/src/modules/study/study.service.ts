@@ -1,6 +1,11 @@
 import {
+  type AnswerDeckQuizInput,
+  type CreateDeckQuizInput,
+  type CreateDeckQuizResult,
   type DashboardStats,
   type DueReviewResponse,
+  type QuizAnswerResult,
+  type QuizOption,
   type RateCardInput,
   type RateCardResult,
   type RecordFlashcardAttemptInput,
@@ -8,7 +13,7 @@ import {
   type StudyAttemptResult,
   type StudySessionDto,
 } from '@hanzi/shared'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { AppError } from '../../errors.js'
 import { Prisma } from '../../generated/prisma/client.js'
 import {
@@ -19,18 +24,31 @@ import {
 } from './clock.js'
 import { scheduleReview } from './srs.js'
 import {
+  generateDeckQuiz,
+  toPublicQuizQuestion,
+} from './quiz-generator.js'
+import {
+  decryptQuizIssuanceResponse,
+  encryptQuizIssuanceResponse,
+  type QuizIssuanceCryptoContext,
+} from './quiz-issuance-crypto.js'
+import {
   StudyRepository,
   type DueReviewRecord,
+  type LockedQuizQuestionSnapshot,
   type LockedStudySession,
+  type QuizIssuanceRecord,
 } from './study.repository.js'
 
 const maxSessionSeconds = 7_200
 const defaultDueLimit = 100
+const quizLifetimeMilliseconds = 15 * 60_000
 
 export class StudyService {
   constructor(
     private readonly repository: StudyRepository,
     private readonly clock: Clock,
+    private readonly jwtAccessSecret: string,
   ) {}
 
   async startSession(userId: string, input: StartStudySessionInput): Promise<StudySessionDto> {
@@ -87,6 +105,206 @@ export class StudyService {
       limit: input.limit ?? defaultDueLimit,
     })
     return { serverNow: now.toISOString(), items: records.map(presentDueReview) }
+  }
+
+  async createDeckQuiz(
+    userId: string,
+    idempotencyKey: string,
+    input: CreateDeckQuizInput,
+  ): Promise<CreateDeckQuizResult> {
+    const normalizedKey = normalizeIdempotencyKey(idempotencyKey)
+    const requestHash = quizIssuanceRequestHash(input)
+    const now = this.clock.now()
+
+    return this.repository.transaction(async (transaction) => {
+      const user = await this.repository.lockUser(transaction, userId)
+      if (!user) authRequired()
+      const existingForKey = await this.repository.findQuizIssuanceByKey(
+        transaction,
+        userId,
+        normalizedKey,
+      )
+      if (existingForKey && existingForKey.requestHash !== requestHash) idempotencyConflict()
+
+      const deck = await this.repository.lockDeck(transaction, input.deckId)
+      const session = await this.repository.lockStudySession(transaction, input.sessionId)
+      validateOwnedSession(session, userId)
+      if (session.endedAt) sessionClosed()
+      if (session.mode !== 'QUIZ') sessionModeMismatch()
+      if (!deck || !isVisibleDeck(deck, userId)) deckNotFound()
+      if (session.deckId !== input.deckId) sessionDeckMismatch()
+
+      if (existingForKey) {
+        if (existingForKey.sessionId !== input.sessionId) idempotencyConflict()
+        const snapshots = await this.repository.lockQuizQuestionSnapshotsByIssuance(
+          transaction,
+          existingForKey.id,
+        )
+        validateQuizIssuance(existingForKey, snapshots, userId, input.sessionId, now)
+        return decryptQuizIssuanceSafely(existingForKey, snapshots, {
+          jwtAccessSecret: this.jwtAccessSecret,
+          userId,
+          sessionId: input.sessionId,
+          idempotencyKey: normalizedKey,
+          requestHash,
+        })
+      }
+
+      const existingForSession = await this.repository.findQuizIssuanceBySession(
+        transaction,
+        input.sessionId,
+      )
+      if (existingForSession) {
+        const snapshots = await this.repository.lockQuizQuestionSnapshotsByIssuance(
+          transaction,
+          existingForSession.id,
+        )
+        validateQuizIssuance(
+          existingForSession,
+          snapshots,
+          userId,
+          input.sessionId,
+          now,
+        )
+        quizAlreadyIssued()
+      }
+
+      const cards = await this.repository.findCardsForQuiz(transaction, input.deckId)
+      const questions = generateDeckQuiz(cards, {
+        userId,
+        deckId: input.deckId,
+        sessionId: input.sessionId,
+        questionCount: input.questionCount,
+      })
+      const tokens = questions.map(() => randomBytes(32).toString('base64url'))
+      const response: CreateDeckQuizResult = {
+        questions: questions.map((question, index) => toPublicQuizQuestion(question, tokens[index])),
+      }
+      const encrypted = encryptQuizIssuanceResponse(response, {
+        jwtAccessSecret: this.jwtAccessSecret,
+        userId,
+        sessionId: input.sessionId,
+        idempotencyKey: normalizedKey,
+        requestHash,
+      })
+      const issuance = await this.repository.createQuizIssuance(transaction, {
+        userId,
+        sessionId: input.sessionId,
+        idempotencyKey: normalizedKey,
+        requestHash,
+        responseCiphertext: Uint8Array.from(encrypted.responseCiphertext),
+        responseNonce: Uint8Array.from(encrypted.responseNonce),
+        responseTag: Uint8Array.from(encrypted.responseTag),
+        createdAt: now,
+        updatedAt: now,
+      })
+      const expiresAt = new Date(now.getTime() + quizLifetimeMilliseconds)
+      await this.repository.createQuizQuestionSnapshots(
+        transaction,
+        questions.map((question, position) => ({
+          jti: question.jti,
+          tokenHash: quizQuestionTokenHash(tokens[position]),
+          issuanceId: issuance.id,
+          userId,
+          deckId: input.deckId,
+          cardId: question.cardId,
+          sessionId: input.sessionId,
+          position,
+          type: question.type,
+          prompt: question.prompt,
+          options: question.options as Prisma.InputJsonValue,
+          correctOptionId: question.correctOptionId,
+          explanation: question.explanation,
+          expiresAt,
+        })),
+      )
+      return response
+    })
+  }
+
+  async answerDeckQuiz(
+    userId: string,
+    idempotencyKey: string,
+    input: AnswerDeckQuizInput,
+  ): Promise<QuizAnswerResult> {
+    const normalizedKey = normalizeIdempotencyKey(idempotencyKey)
+    const requestHash = studyAttemptRequestHash('quiz-answer', input)
+    const tokenHash = quizQuestionTokenHash(input.questionToken)
+    const hint = await this.repository.findQuizQuestionByTokenHashLockHint(tokenHash)
+
+    const resolveSnapshot = async (transaction: Prisma.TransactionClient, now: Date) => {
+      if (!hint) quizQuestionInvalid()
+      if (hint.deckId) await this.repository.lockDeck(transaction, hint.deckId)
+      const session = await this.repository.lockStudySession(transaction, input.sessionId)
+      const snapshot = await this.repository.lockQuizQuestionSnapshot(transaction, hint.id)
+      if (!snapshot || snapshot.tokenHash !== tokenHash) quizQuestionInvalid()
+      const issuance = await this.repository.findQuizIssuanceById(transaction, snapshot.issuanceId)
+      const validated = validateQuizAnswerSnapshot({ userId, input, now, session, snapshot, issuance })
+      const options = parseQuizOptions(snapshot.options)
+      if (!options.some((option) => option.id === input.selectedOptionId)) {
+        validation('selectedOptionId')
+      }
+      return { session: validated.session, snapshot, options }
+    }
+
+    return this.executeIdempotentAttempt({
+      userId,
+      idempotencyKey: normalizedKey,
+      requestHash,
+      validateReplay: async (transaction, now, result) => {
+        const { snapshot } = await resolveSnapshot(transaction, now)
+        if (!isQuizAnswerResult(result) || result.questionId !== snapshot.jti) internalError()
+      },
+      recoverUnique: async (transaction, now) => {
+        const { snapshot } = await resolveSnapshot(transaction, now)
+        const existing = await this.repository.findAttemptByQuizJti(transaction, userId, snapshot.jti)
+        if (!existing) return null
+        if (existing.requestHash !== requestHash) quizAnswerConflict()
+        const result = replayAttempt<QuizAnswerResult>(existing, requestHash)
+        if (!isQuizAnswerResult(result) || result.questionId !== snapshot.jti) internalError()
+        return result
+      },
+      run: async (transaction, now) => {
+        const { snapshot } = await resolveSnapshot(transaction, now)
+        const existing = await this.repository.findAttemptByQuizJti(transaction, userId, snapshot.jti)
+        if (existing) {
+          if (existing.requestHash !== requestHash) quizAnswerConflict()
+          const result = replayAttempt<QuizAnswerResult>(existing, requestHash)
+          if (!isQuizAnswerResult(result) || result.questionId !== snapshot.jti) internalError()
+          return { replay: true as const, result }
+        }
+
+        const attemptId = randomUUID()
+        const isCorrect = input.selectedOptionId === snapshot.correctOptionId
+        const result: QuizAnswerResult = {
+          attemptId,
+          answeredAt: now.toISOString(),
+          questionId: snapshot.jti,
+          isCorrect,
+          correctOptionId: snapshot.correctOptionId,
+          explanation: snapshot.explanation,
+        }
+        return {
+          attempt: {
+            id: attemptId,
+            userId,
+            deckId: snapshot.deckId,
+            cardId: snapshot.cardId,
+            sessionId: input.sessionId,
+            mode: 'QUIZ',
+            rating: null,
+            isCorrect,
+            metadata: { selectedOptionId: input.selectedOptionId },
+            answeredAt: now,
+            idempotencyKey: normalizedKey,
+            requestHash,
+            resultSnapshot: result as Prisma.InputJsonObject,
+            quizQuestionJti: snapshot.jti,
+          },
+          result,
+        }
+      },
+    })
   }
 
   async recordFlashcardAttempt(
@@ -227,7 +445,20 @@ export class StudyService {
     run: (transaction: Prisma.TransactionClient, now: Date) => Promise<{
       attempt: Prisma.StudyAttemptUncheckedCreateInput
       result: T
+      replay?: false
+    } | {
+      replay: true
+      result: T
     }>
+    validateReplay?: (
+      transaction: Prisma.TransactionClient,
+      now: Date,
+      result: T,
+    ) => Promise<void>
+    recoverUnique?: (
+      transaction: Prisma.TransactionClient,
+      now: Date,
+    ) => Promise<T | null>
   }): Promise<T> {
     const idempotencyKey = normalizeIdempotencyKey(input.idempotencyKey)
     const now = this.clock.now()
@@ -236,9 +467,14 @@ export class StudyService {
         const user = await this.repository.lockUser(transaction, input.userId)
         if (!user) authRequired()
         const existing = await this.repository.findAttemptByKey(transaction, input.userId, idempotencyKey)
-        if (existing) return replayAttempt<T>(existing, input.requestHash)
+        if (existing) {
+          const result = replayAttempt<T>(existing, input.requestHash)
+          await input.validateReplay?.(transaction, now, result)
+          return result
+        }
 
         const output = await input.run(transaction, now)
+        if ('replay' in output && output.replay) return output.result
         await this.repository.createAttempt(transaction, {
           ...output.attempt,
           userId: input.userId,
@@ -263,8 +499,14 @@ export class StudyService {
         const user = await this.repository.lockUser(transaction, input.userId)
         if (!user) authRequired()
         const existing = await this.repository.findAttemptByKey(transaction, input.userId, idempotencyKey)
-        if (!existing) throw error
-        return replayAttempt<T>(existing, input.requestHash)
+        if (existing) {
+          const result = replayAttempt<T>(existing, input.requestHash)
+          await input.validateReplay?.(transaction, now, result)
+          return result
+        }
+        const recovered = await input.recoverUnique?.(transaction, now)
+        if (recovered) return recovered
+        throw error
       })
     }
   }
@@ -341,6 +583,20 @@ export function studyAttemptRequestHash(
     .digest('hex')
 }
 
+export function quizIssuanceRequestHash(value: CreateDeckQuizInput): string {
+  return createHash('sha256')
+    .update('hanzi-study-quiz-issuance:v1\0')
+    .update(canonicalJson(value))
+    .digest('hex')
+}
+
+export function quizQuestionTokenHash(questionToken: string): string {
+  return createHash('sha256')
+    .update('hanzi-study-quiz-token:v1\0')
+    .update(questionToken)
+    .digest('hex')
+}
+
 export function canonicalJson(value: unknown): string {
   return canonicalize(value, new Set())
 }
@@ -364,6 +620,113 @@ function canonicalize(value: unknown, ancestors: Set<object>): string {
   } finally {
     ancestors.delete(value)
   }
+}
+
+function validateQuizIssuance(
+  issuance: QuizIssuanceRecord,
+  snapshots: LockedQuizQuestionSnapshot[],
+  userId: string,
+  sessionId: string,
+  now: Date,
+): void {
+  if (issuance.userId !== userId || issuance.sessionId !== sessionId) internalError()
+  if (snapshots.some((snapshot) => (
+    snapshot.issuanceId !== issuance.id
+    || snapshot.userId !== userId
+    || snapshot.sessionId !== sessionId
+  ))) internalError()
+  const expiresAt = snapshots.length
+    ? Math.min(...snapshots.map((snapshot) => snapshot.expiresAt.getTime()))
+    : issuance.createdAt.getTime() + quizLifetimeMilliseconds
+  if (now.getTime() >= expiresAt) quizIssuanceExpired()
+}
+
+function decryptQuizIssuanceSafely(
+  issuance: QuizIssuanceRecord,
+  snapshots: LockedQuizQuestionSnapshot[],
+  context: QuizIssuanceCryptoContext,
+): CreateDeckQuizResult {
+  try {
+    const result = decryptQuizIssuanceResponse({
+      responseCiphertext: Buffer.from(issuance.responseCiphertext),
+      responseNonce: Buffer.from(issuance.responseNonce),
+      responseTag: Buffer.from(issuance.responseTag),
+    }, context)
+    if (result.questions.length !== snapshots.length) internalError()
+    for (const [position, snapshot] of snapshots.entries()) {
+      const question = result.questions[position]
+      if (
+        snapshot.position !== position
+        || question.questionId !== snapshot.jti
+        || quizQuestionTokenHash(question.questionToken) !== snapshot.tokenHash
+        || question.type !== snapshot.type
+        || question.prompt !== snapshot.prompt
+        || canonicalJson(question.options) !== canonicalJson(snapshot.options)
+      ) internalError()
+    }
+    return result
+  } catch {
+    internalError()
+  }
+}
+
+function validateQuizAnswerSnapshot(input: {
+  userId: string
+  input: AnswerDeckQuizInput
+  now: Date
+  session: LockedStudySession | null
+  snapshot: LockedQuizQuestionSnapshot
+  issuance: QuizIssuanceRecord | null
+}): { session: LockedStudySession; issuance: QuizIssuanceRecord } {
+  const { userId, now, session, snapshot, issuance } = input
+  if (
+    !issuance
+    || snapshot.userId !== userId
+    || issuance.userId !== userId
+    || snapshot.issuanceId !== issuance.id
+    || snapshot.sessionId !== input.input.sessionId
+    || issuance.sessionId !== input.input.sessionId
+    || !session
+    || session.id !== input.input.sessionId
+    || session.userId !== userId
+  ) quizQuestionInvalid()
+  if (session.endedAt) sessionClosed()
+  if (session.mode !== 'QUIZ') sessionModeMismatch()
+  if (now.getTime() >= snapshot.expiresAt.getTime()) quizQuestionExpired()
+  return { session, issuance }
+}
+
+function parseQuizOptions(value: Prisma.JsonValue): QuizOption[] {
+  if (!Array.isArray(value) || value.length < 2 || value.length > 4) internalError()
+  const options: QuizOption[] = value.map((item) => {
+    if (!item || Array.isArray(item) || typeof item !== 'object') internalError()
+    const keys = Object.keys(item).sort()
+    const record = item as Record<string, Prisma.JsonValue>
+    if (
+      keys.length !== 2
+      || keys[0] !== 'id'
+      || keys[1] !== 'label'
+      || typeof record.id !== 'string'
+      || typeof record.label !== 'string'
+    ) internalError()
+    return { id: record.id, label: record.label }
+  })
+  if (
+    new Set(options.map((option) => option.id)).size !== options.length
+    || new Set(options.map((option) => option.label)).size !== options.length
+  ) internalError()
+  return options
+}
+
+function isQuizAnswerResult(value: unknown): value is QuizAnswerResult {
+  if (!value || Array.isArray(value) || typeof value !== 'object') return false
+  const record = value as Record<string, unknown>
+  return typeof record.attemptId === 'string'
+    && typeof record.answeredAt === 'string'
+    && typeof record.questionId === 'string'
+    && typeof record.isCorrect === 'boolean'
+    && typeof record.correctOptionId === 'string'
+    && typeof record.explanation === 'string'
 }
 
 function replayAttempt<T extends object>(
@@ -444,7 +807,7 @@ function isUniqueConstraint(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
 }
 
-function validation(field: 'deckId'): never {
+function validation(field: 'deckId' | 'selectedOptionId'): never {
   throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed', [{ field }])
 }
 function authRequired(): never { throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required') }
@@ -455,3 +818,9 @@ function sessionClosed(): never { throw new AppError(409, 'STUDY_SESSION_CLOSED'
 function sessionModeMismatch(): never { throw new AppError(409, 'STUDY_SESSION_MODE_MISMATCH', 'Study session mode does not match') }
 function sessionDeckMismatch(): never { throw new AppError(409, 'STUDY_SESSION_DECK_MISMATCH', 'Study session deck does not match') }
 function idempotencyConflict(): never { throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was reused with a different request') }
+function quizAlreadyIssued(): never { throw new AppError(409, 'QUIZ_ALREADY_ISSUED', 'A quiz was already issued for this session') }
+function quizIssuanceExpired(): never { throw new AppError(409, 'QUIZ_ISSUANCE_EXPIRED', 'The quiz issuance has expired') }
+function quizQuestionInvalid(): never { throw new AppError(400, 'QUIZ_QUESTION_INVALID', 'Quiz question token is invalid') }
+function quizQuestionExpired(): never { throw new AppError(409, 'QUIZ_QUESTION_EXPIRED', 'Quiz question has expired') }
+function quizAnswerConflict(): never { throw new AppError(409, 'QUIZ_ANSWER_CONFLICT', 'This quiz question was already answered differently') }
+function internalError(): never { throw new AppError(500, 'INTERNAL_ERROR', 'An unexpected error occurred') }

@@ -1,5 +1,8 @@
 import {
+  AnswerDeckQuizInput,
   CompleteStudySessionInput,
+  CreateDeckQuizInput,
+  CreateDeckQuizResult,
   DashboardStats,
   DueReviewQuery,
   DueReviewResponse,
@@ -7,6 +10,7 @@ import {
   RateCardInput,
   RateCardResult,
   RecordFlashcardAttemptInput,
+  QuizAnswerResult,
   StartStudySessionInput,
   StudyAttemptResult,
   StudySessionDto,
@@ -24,9 +28,13 @@ const cardParams = Type.Object({ cardId: Uuid }, { additionalProperties: false }
 
 export async function registerStudyRoutes(
   app: FastifyInstance,
-  options: { clock: Clock },
+  options: { clock: Clock; jwtAccessSecret: string },
 ): Promise<void> {
-  const service = new StudyService(new StudyRepository(prisma), options.clock)
+  const service = new StudyService(
+    new StudyRepository(prisma),
+    options.clock,
+    options.jwtAccessSecret,
+  )
 
   app.post('/api/v1/study/sessions', {
     onRequest: [app.authenticate],
@@ -62,6 +70,32 @@ export async function registerStudyRoutes(
     request.user.id,
     (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
     request.body as typeof RecordFlashcardAttemptInput.static,
+  ))
+
+  app.post('/api/v1/study/quiz', {
+    onRequest: [app.authenticate],
+    schema: {
+      headers: IdempotencyHeaders,
+      body: CreateDeckQuizInput,
+      response: { 200: CreateDeckQuizResult },
+    },
+  }, async (request) => service.createDeckQuiz(
+    request.user.id,
+    (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
+    request.body as typeof CreateDeckQuizInput.static,
+  ))
+
+  app.post('/api/v1/study/quiz/answer', {
+    onRequest: [app.authenticate],
+    schema: {
+      headers: IdempotencyHeaders,
+      body: AnswerDeckQuizInput,
+      response: { 200: QuizAnswerResult },
+    },
+  }, async (request) => service.answerDeckQuiz(
+    request.user.id,
+    (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
+    request.body as typeof AnswerDeckQuizInput.static,
   ))
 
   app.get('/api/v1/review/due', {
