@@ -1,4 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
 import { buildApp } from '../src/app.js'
 import { prisma } from '../src/db/prisma.js'
 import { resetDatabase } from './database.js'
@@ -30,7 +31,7 @@ describe('deck privacy and copy API', () => {
   it('lets anyone read public decks but only the owner edit them', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
     const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(ownerToken), payload: { title: 'Open' } }); const id = created.json().id as string
-    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: [{ hanzi: '开', pinyin: 'kāi', meaningVi: 'mở' }, { hanzi: '门', pinyin: 'mén', meaningVi: 'cửa' }] } })
+    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: withCardIds([{ hanzi: '开', pinyin: 'kāi', meaningVi: 'mở' }, { hanzi: '门', pinyin: 'mén', meaningVi: 'cửa' }]) } })
     await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(ownerToken), payload: { visibility: 'PUBLIC' } })
     const visible = await instance.inject({ method: 'GET', url: `/api/v1/decks/${id}` })
     expect(visible.statusCode).toBe(200); expect(visible.json()).toMatchObject({ canEdit: false, canCopy: true, owner: { displayName: owner.displayName } })
@@ -41,7 +42,7 @@ describe('deck privacy and copy API', () => {
   it('copies public cards atomically with provenance and clears provenance if the source is deleted', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner); const otherToken = await token(instance, other)
     const source = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(ownerToken), payload: { title: 'Source' } }); const id = source.json().id as string
-    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: [{ hanzi: '学', pinyin: 'xué', meaningVi: 'học' }, { hanzi: '习', pinyin: 'xí', meaningVi: 'tập' }] } })
+    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: withCardIds([{ hanzi: '学', pinyin: 'xué', meaningVi: 'học' }, { hanzi: '习', pinyin: 'xí', meaningVi: 'tập' }]) } })
     await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(ownerToken), payload: { visibility: 'PUBLIC' } })
     const copy = await instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(otherToken) })
     expect(copy.statusCode).toBe(201); expect(copy.json()).toMatchObject({ title: 'Source \u2014 B\u1ea3n sao', visibility: 'PRIVATE', sourceDeckId: id, cards: [expect.objectContaining({ position: 1 }), expect.objectContaining({ position: 2 })] })
@@ -65,7 +66,7 @@ describe('deck privacy and copy API', () => {
   it('keeps a public deck publishable when replacement would reduce it below two cards', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner)
     const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(ownerToken), payload: { title: 'Minimum cards' } }); const id = created.json().id as string
-    const cards = [{ hanzi: '一', pinyin: 'yī', meaningVi: 'một' }, { hanzi: '二', pinyin: 'èr', meaningVi: 'hai' }]
+    const cards = withCardIds([{ hanzi: '一', pinyin: 'yī', meaningVi: 'một' }, { hanzi: '二', pinyin: 'èr', meaningVi: 'hai' }])
     await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards } })
     await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(ownerToken), payload: { visibility: 'PUBLIC' } })
     const rejected = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: [cards[0]] } })
@@ -77,7 +78,7 @@ describe('deck privacy and copy API', () => {
   it('serializes publication and replacement so a public deck never exposes fewer than two cards', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner)
     const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(ownerToken), payload: { title: 'Race invariant' } }); const id = created.json().id as string
-    const cards = [{ hanzi: '三', pinyin: 'sān', meaningVi: 'ba' }, { hanzi: '四', pinyin: 'sì', meaningVi: 'bốn' }]
+    const cards = withCardIds([{ hanzi: '三', pinyin: 'sān', meaningVi: 'ba' }, { hanzi: '四', pinyin: 'sì', meaningVi: 'bốn' }])
     await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards } })
     const [publish, replace] = await Promise.all([
       instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(ownerToken), payload: { visibility: 'PUBLIC' } }),
@@ -107,7 +108,7 @@ describe('deck privacy and copy API', () => {
   it('serializes duplicate self-copies of a public source into complete private copies', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner)
     const source = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(ownerToken), payload: { title: 'Self copy' } }); const id = source.json().id as string
-    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: [{ hanzi: '五', pinyin: 'wǔ', meaningVi: 'năm' }, { hanzi: '六', pinyin: 'liù', meaningVi: 'sáu' }] } })
+    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: withCardIds([{ hanzi: '五', pinyin: 'wǔ', meaningVi: 'năm' }, { hanzi: '六', pinyin: 'liù', meaningVi: 'sáu' }]) } })
     await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(ownerToken), payload: { visibility: 'PUBLIC' } })
     const copies = await Promise.all([1, 2].map(() => instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(ownerToken) })))
     expect(copies.map((response) => response.statusCode)).toEqual([201, 201])
@@ -120,9 +121,9 @@ describe('deck privacy and copy API', () => {
   it('rolls back a replacement when a later card is invalid', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner)
     const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(ownerToken), payload: { title: 'Rollback cards' } }); const id = created.json().id as string
-    const valid = [{ hanzi: '七', pinyin: 'qī', meaningVi: 'bảy' }, { hanzi: '八', pinyin: 'bā', meaningVi: 'tám' }]
+    const valid = withCardIds([{ hanzi: '七', pinyin: 'qī', meaningVi: 'bảy' }, { hanzi: '八', pinyin: 'bā', meaningVi: 'tám' }])
     await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: valid } })
-    const rejected = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: [valid[0], { hanzi: '九', pinyin: 'jiǔ', meaningVi: '   ' }] } })
+    const rejected = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: [valid[0], { id: randomUUID(), hanzi: '九', pinyin: 'jiǔ', meaningVi: '   ' }] } })
     expect(rejected.statusCode).toBe(400)
     expect((await prisma.card.findMany({ where: { deckId: id }, orderBy: { position: 'asc' } })).map((card) => card.hanzi)).toEqual(valid.map((card) => card.hanzi))
   })
@@ -173,8 +174,8 @@ describe('deck privacy and copy API', () => {
   it('serializes two overlapping replacements behind an observed deck lock', async () => {
     const instance = await app(); const ownerToken = await token(instance, owner)
     const id = await publicSource(instance, ownerToken, 'Staged replacement lock')
-    const a = [{ hanzi: 'A1', pinyin: 'a1', meaningVi: 'one' }, { hanzi: 'A2', pinyin: 'a2', meaningVi: 'two' }]
-    const b = [{ hanzi: 'B1', pinyin: 'b1', meaningVi: 'one' }, { hanzi: 'B2', pinyin: 'b2', meaningVi: 'two' }]
+    const a = withCardIds([{ hanzi: 'A1', pinyin: 'a1', meaningVi: 'one' }, { hanzi: 'A2', pinyin: 'a2', meaningVi: 'two' }])
+    const b = withCardIds([{ hanzi: 'B1', pinyin: 'b1', meaningVi: 'one' }, { hanzi: 'B2', pinyin: 'b2', meaningVi: 'two' }])
     await withDeckBlocker(id, async (blocker, blockerPid, track) => {
       let settledA = false; let settledB = false
       const first = track(instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(ownerToken), payload: { cards: a } }).finally(() => { settledA = true }))
@@ -186,7 +187,7 @@ describe('deck privacy and copy API', () => {
       expect((await first).statusCode).toBe(200); expect((await second).statusCode).toBe(200)
       const rows = await prisma.card.findMany({ where: { deckId: id }, orderBy: { position: 'asc' } })
       const actual = rows.map((card) => ({ hanzi: card.hanzi, pinyin: card.pinyin, meaningVi: card.meaningVi, position: card.position }))
-      const expected = [a, b].map((cards) => cards.map((card, index) => ({ ...card, position: index + 1 })))
+      const expected = [a, b].map((cards) => cards.map((card, index) => ({ hanzi: card.hanzi, pinyin: card.pinyin, meaningVi: card.meaningVi, position: index + 1 })))
       expect(expected).toContainEqual(actual)
     })
   }, 10_000)
@@ -195,7 +196,11 @@ describe('deck privacy and copy API', () => {
 
 async function publicSource(instance: Awaited<ReturnType<typeof buildApp>>, token: string, title: string): Promise<string> {
   const created = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: { authorization: `Bearer ${token}` }, payload: { title } }); const id = created.json().id as string
-  await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: { authorization: `Bearer ${token}` }, payload: { cards: [{ hanzi: '旧', pinyin: 'jiù', meaningVi: 'old' }, { hanzi: '卡', pinyin: 'kǎ', meaningVi: 'card' }] } })
+  await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: { authorization: `Bearer ${token}` }, payload: { cards: withCardIds([{ hanzi: '旧', pinyin: 'jiù', meaningVi: 'old' }, { hanzi: '卡', pinyin: 'kǎ', meaningVi: 'card' }]) } })
   await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: { authorization: `Bearer ${token}` }, payload: { visibility: 'PUBLIC' } })
   return id
+}
+
+function withCardIds<T extends { hanzi: string; pinyin: string; meaningVi: string }>(cards: T[]): Array<T & { id: string }> {
+  return cards.map((card) => ({ id: randomUUID(), ...card }))
 }

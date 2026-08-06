@@ -1,4 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
+import { randomUUID } from 'node:crypto'
+import { Client } from 'pg'
 import { buildApp } from '../src/app.js'
 import { prisma } from '../src/db/prisma.js'
 import { resetDatabase } from './database.js'
@@ -34,7 +36,7 @@ describe('deck and card API', () => {
     const instance = await app(); const accessToken = await token(instance)
     const deck = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title: 'Cards' } })
     const id = deck.json().id as string
-    const cards = [{ hanzi: '你', pinyin: ' nǐ ', meaningVi: ' bạn ' }, { hanzi: '好', pinyin: 'hǎo', meaningVi: ' tốt ', exampleZh: '你好' }]
+    const cards = withCardIds([{ hanzi: '你', pinyin: ' nǐ ', meaningVi: ' bạn ' }, { hanzi: '好', pinyin: 'hǎo', meaningVi: ' tốt ', exampleZh: '你好' }])
     const replaced = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards } })
     expect(replaced.statusCode).toBe(200)
     expect(replaced.json().cards).toEqual(expect.arrayContaining([expect.objectContaining({ position: 1, hanzi: '你', pinyin: 'nǐ', meaningVi: 'bạn' }), expect.objectContaining({ position: 2, hanzi: '好', meaningVi: 'tốt' })]))
@@ -47,7 +49,7 @@ describe('deck and card API', () => {
     const instance = await app(); const accessToken = await token(instance)
     const deck = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title: 'Concurrent cards' } })
     const id = deck.json().id as string
-    const replacement = (hanzi: string) => instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: [{ hanzi, pinyin: 'pīn', meaningVi: 'nghĩa' }, { hanzi: `${hanzi}好`, pinyin: 'hǎo', meaningVi: 'tốt' }] } })
+    const replacement = (hanzi: string) => instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: withCardIds([{ hanzi, pinyin: 'pīn', meaningVi: 'nghĩa' }, { hanzi: `${hanzi}好`, pinyin: 'hǎo', meaningVi: 'tốt' }]) } })
     const results = await Promise.all([replacement('甲'), replacement('乙')])
     expect(results.map((result) => result.statusCode)).toEqual([200, 200])
     const persisted = await prisma.card.findMany({ where: { deckId: id }, orderBy: { position: 'asc' } })
@@ -62,7 +64,7 @@ describe('deck and card API', () => {
     expect(invalidDeck.statusCode).toBe(400)
     expect(invalidDeck.json().error).toMatchObject({ code: 'VALIDATION_FAILED', requestId: expect.any(String) })
     const deck = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title: 'Cards' } })
-    const invalidCards = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${deck.json().id as string}/cards`, headers: auth(accessToken), payload: { cards: [{ hanzi: '', pinyin: 'p', meaningVi: 'm' }] } })
+    const invalidCards = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${deck.json().id as string}/cards`, headers: auth(accessToken), payload: { cards: withCardIds([{ hanzi: '', pinyin: 'p', meaningVi: 'm' }]) } })
     expect(invalidCards.statusCode).toBe(400)
     expect(invalidCards.json().error).toMatchObject({ code: 'VALIDATION_FAILED' })
   })
@@ -71,7 +73,7 @@ describe('deck and card API', () => {
     const instance = await app(); const accessToken = await token(instance)
     for (const title of ['Dragon travel', 'Private dragon']) {
       const deck = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title, description: 'Dragon notes', tags: ['Travel'], hskLevel: 'HSK1' } })
-      if (title.startsWith('Dragon')) await instance.inject({ method: 'PUT', url: `/api/v1/decks/${deck.json().id as string}/cards`, headers: auth(accessToken), payload: { cards: [{ hanzi: '龙', pinyin: 'lóng', meaningVi: 'rồng' }, { hanzi: '行', pinyin: 'xíng', meaningVi: 'đi' }] } })
+      if (title.startsWith('Dragon')) await instance.inject({ method: 'PUT', url: `/api/v1/decks/${deck.json().id as string}/cards`, headers: auth(accessToken), payload: { cards: withCardIds([{ hanzi: '龙', pinyin: 'lóng', meaningVi: 'rồng' }, { hanzi: '行', pinyin: 'xíng', meaningVi: 'đi' }]) } })
       if (title.startsWith('Dragon')) await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${deck.json().id as string}`, headers: auth(accessToken), payload: { visibility: 'PUBLIC' } })
     }
     const response = await instance.inject({ method: 'GET', url: '/api/v1/explore/decks?q=DRAGON&tag=travel&hskLevel=HSK1&page=1&pageSize=99' })
@@ -105,7 +107,7 @@ describe('deck and card API', () => {
     expect(created.statusCode).toBe(201)
     expect(created.json().tags).toEqual(['hsk'])
     const id = created.json().id as string
-    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: [{ hanzi: '甲', pinyin: 'jiǎ', meaningVi: 'một' }, { hanzi: '乙', pinyin: 'yǐ', meaningVi: 'hai' }] } })
+    await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: withCardIds([{ hanzi: '甲', pinyin: 'jiǎ', meaningVi: 'một' }, { hanzi: '乙', pinyin: 'yǐ', meaningVi: 'hai' }]) } })
     await instance.inject({ method: 'PATCH', url: `/api/v1/decks/${id}`, headers: auth(accessToken), payload: { visibility: 'PUBLIC' } })
     const copy = await instance.inject({ method: 'POST', url: `/api/v1/decks/${id}/copy`, headers: auth(accessToken) })
     expect(copy.statusCode).toBe(201)
@@ -116,9 +118,9 @@ describe('deck and card API', () => {
   it('accepts exactly 500 cards and rejects 501 without replacing the prior complete set', async () => {
     const instance = await app(); const accessToken = await token(instance)
     const deck = await instance.inject({ method: 'POST', url: '/api/v1/decks', headers: auth(accessToken), payload: { title: 'Capacity' } }); const id = deck.json().id as string
-    const cards = Array.from({ length: 500 }, (_, index) => ({ hanzi: `字${index}`, pinyin: 'pīn', meaningVi: 'nghĩa' }))
+    const cards = withCardIds(Array.from({ length: 500 }, (_, index) => ({ hanzi: `字${index}`, pinyin: 'pīn', meaningVi: 'nghĩa' })))
     expect((await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards } })).statusCode).toBe(200)
-    const rejected = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: [...cards, { hanzi: 'extra', pinyin: 'pīn', meaningVi: 'nghĩa' }] } })
+    const rejected = await instance.inject({ method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken), payload: { cards: [...cards, ...withCardIds([{ hanzi: 'extra', pinyin: 'pīn', meaningVi: 'nghĩa' }])] } })
     expect(rejected.statusCode).toBe(400)
     expect(await prisma.card.count({ where: { deckId: id } })).toBe(500)
   })
@@ -182,6 +184,128 @@ describe('deck and card API', () => {
     expect(await prisma.deck.count()).toBe(before)
     await expect(prisma.card.findUniqueOrThrow({ where: { id: sharedId } })).resolves.toMatchObject({
       deckId: original.json().id, hanzi: '原',
+    })
+  })
+
+  it('rolls back the losing aggregate when a card identity is claimed between its ownership checks', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const sharedId = '21000000-0000-4000-8000-000000000001'
+    const advisoryKey = 2_100_001
+    const gate = new Client({ connectionString: process.env.TEST_DATABASE_URL })
+    let loser: ReturnType<typeof instance.inject> | undefined
+    let gateHeld = false
+    await gate.connect()
+
+    try {
+      await gate.query(`
+        CREATE FUNCTION test_delay_losing_aggregate() RETURNS trigger
+        LANGUAGE plpgsql AS $$
+        BEGIN
+          IF NEW.title = 'Race loser' THEN
+            PERFORM pg_advisory_xact_lock(${advisoryKey});
+          END IF;
+          RETURN NEW;
+        END;
+        $$;
+        CREATE TRIGGER test_delay_losing_aggregate
+        BEFORE INSERT ON "Deck"
+        FOR EACH ROW EXECUTE FUNCTION test_delay_losing_aggregate();
+      `)
+      await gate.query('SELECT pg_advisory_lock($1)', [advisoryKey])
+      gateHeld = true
+
+      loser = instance.inject({
+        method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+        payload: { title: 'Race loser', cards: [{ id: sharedId, hanzi: '负', pinyin: 'fù', meaningVi: 'thua' }] },
+      })
+      await waitForAdvisoryWait()
+
+      const winner = await instance.inject({
+        method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+        payload: { title: 'Race winner', cards: [{ id: sharedId, hanzi: '胜', pinyin: 'shèng', meaningVi: 'thắng' }] },
+      })
+      expect(winner.statusCode, winner.body).toBe(201)
+
+      await gate.query('SELECT pg_advisory_unlock($1)', [advisoryKey])
+      gateHeld = false
+      const rejected = await loser
+      expect(rejected.statusCode).toBe(409)
+      expect(rejected.json().error).toMatchObject({ code: 'CARD_ID_CONFLICT' })
+
+      const racedDecks = await prisma.deck.findMany({
+        where: { title: { in: ['Race winner', 'Race loser'] } },
+        include: { cards: true },
+      })
+      expect(racedDecks).toEqual([
+        expect.objectContaining({ title: 'Race winner', cards: [expect.objectContaining({ id: sharedId })] }),
+      ])
+    } finally {
+      if (gateHeld) await gate.query('SELECT pg_advisory_unlock($1)', [advisoryKey])
+      if (loser) await Promise.allSettled([loser])
+      await gate.query('DROP TRIGGER IF EXISTS test_delay_losing_aggregate ON "Deck"; DROP FUNCTION IF EXISTS test_delay_losing_aggregate();')
+      await gate.end()
+    }
+  })
+
+  it('preserves retained IDs through repeated legacy replacements and reorders', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const firstId = '22000000-0000-4000-8000-000000000001'
+    const secondId = '22000000-0000-4000-8000-000000000002'
+    const created = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Legacy stable IDs', cards: [
+        { id: firstId, hanzi: '一', pinyin: 'yī', meaningVi: 'một' },
+        { id: secondId, hanzi: '二', pinyin: 'èr', meaningVi: 'hai' },
+      ] },
+    })
+    const id = created.json().id as string
+
+    const reordered = await instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken),
+      payload: { cards: [
+        { id: secondId, hanzi: '二', pinyin: 'èr', meaningVi: 'hai — sửa' },
+        { id: firstId, hanzi: '一', pinyin: 'yī', meaningVi: 'một — sửa' },
+      ] },
+    })
+    expect(reordered.statusCode).toBe(200)
+    expect(reordered.json().cards).toMatchObject([
+      { id: secondId, position: 1 }, { id: firstId, position: 2 },
+    ])
+
+    const restored = await instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken),
+      payload: { cards: [
+        { id: firstId, hanzi: '一', pinyin: 'yī', meaningVi: 'một — lần hai' },
+        { id: secondId, hanzi: '二', pinyin: 'èr', meaningVi: 'hai — lần hai' },
+      ] },
+    })
+    expect(restored.statusCode).toBe(200)
+    expect(restored.json().cards).toMatchObject([
+      { id: firstId, position: 1 }, { id: secondId, position: 2 },
+    ])
+  })
+
+  it('rejects an id-less legacy replacement without mutating the deck', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const cardId = '23000000-0000-4000-8000-000000000001'
+    const created = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Legacy validation', cards: [{ id: cardId, hanzi: '原', pinyin: 'yuán', meaningVi: 'gốc' }] },
+    })
+    const id = created.json().id as string
+
+    const rejected = await instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${id}/cards`, headers: auth(accessToken),
+      payload: { cards: [{ hanzi: '改', pinyin: 'gǎi', meaningVi: 'đổi' }] },
+    })
+
+    expect(rejected.statusCode).toBe(400)
+    expect(rejected.json().error).toMatchObject({ code: 'VALIDATION_FAILED' })
+    await expect(prisma.deck.findUniqueOrThrow({
+      where: { id }, include: { cards: { orderBy: { position: 'asc' } } },
+    })).resolves.toMatchObject({
+      version: 1,
+      cards: [{ id: cardId, hanzi: '原', meaningVi: 'gốc', position: 1 }],
     })
   })
 
@@ -271,3 +395,20 @@ describe('deck and card API', () => {
     })
   })
 })
+
+async function waitForAdvisoryWait(): Promise<void> {
+  for (let attempt = 0; attempt < 200; attempt += 1) {
+    const rows = await prisma.$queryRaw<Array<{ blocked: boolean }>>`
+      SELECT EXISTS (
+        SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+      ) AS blocked
+    `
+    if (rows[0].blocked) return
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  throw new Error('losing aggregate did not block on the advisory gate')
+}
+
+function withCardIds<T extends { hanzi: string; pinyin: string; meaningVi: string }>(cards: T[]): Array<T & { id: string }> {
+  return cards.map((card) => ({ id: randomUUID(), ...card }))
+}

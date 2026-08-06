@@ -1,5 +1,4 @@
-import type { ApiValidationField, CardInput, CardWriteInput, CreateDeckAggregateInput, DeckDetail, DeckInput, HskLevel, UpdateDeckAggregateInput } from '@hanzi/shared'
-import { randomUUID } from 'node:crypto'
+import type { ApiValidationField, CardWriteInput, CreateDeckAggregateInput, DeckDetail, DeckInput, HskLevel, UpdateDeckAggregateInput } from '@hanzi/shared'
 import { AppError } from '../../errors.js'
 import type { HskLevel as DatabaseHskLevel } from '../../generated/prisma/client.js'
 import { DeckRepository, type DeckRecord, type DeckWrite, type OwnedMutation } from './deck.repository.js'
@@ -50,7 +49,7 @@ export class DeckService {
     if (result === 'forbidden') throw forbidden()
   }
 
-  async replaceCards(id: string, ownerId: string, cards: Array<CardInput | CardWriteInput>): Promise<DeckDetail> {
+  async replaceCards(id: string, ownerId: string, cards: CardWriteInput[]): Promise<DeckDetail> {
     const normalized = normalizeCards(cards)
     return presentOwned(await this.repository.replaceCardsOwned(id, ownerId, normalized), ownerId)
   }
@@ -86,15 +85,15 @@ function normalizeDeck(input: DeckInput | DeckPatch, creating: boolean) {
   return output as { title?: string; description?: string; visibility?: 'PRIVATE' | 'PUBLIC'; hskLevel?: DatabaseHskLevel | null; tags?: string[] }
 }
 
-function normalizeCards(inputs: Array<CardInput | CardWriteInput>) {
+function normalizeCards(inputs: CardWriteInput[]) {
   const cards = inputs.map(normalizeCard)
   if (new Set(cards.map((card) => card.id)).size !== cards.length) validation('cards')
   return cards
 }
 
-function normalizeCard(input: CardInput | CardWriteInput) {
+function normalizeCard(input: CardWriteInput) {
   return {
-    id: 'id' in input ? input.id : randomUUID(),
+    id: input.id,
     hanzi: requiredText(input.hanzi, 30, 'hanzi'), pinyin: requiredText(input.pinyin, 100, 'pinyin'), meaningVi: requiredText(input.meaningVi, 200, 'meaningVi'),
     exampleZh: optionalText(input.exampleZh, 300, 'exampleZh'), examplePinyin: optionalText(input.examplePinyin, 300, 'examplePinyin'), exampleVi: optionalText(input.exampleVi, 300, 'exampleVi'),
   }

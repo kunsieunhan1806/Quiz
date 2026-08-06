@@ -42,7 +42,7 @@ export const CardWriteInput = Type.Object({
 }, { additionalProperties: false })
 
 export const ReplaceCardsInput = Type.Object({
-  cards: Type.Array(Type.Union([CardInput, CardWriteInput]), { maxItems: deckConstraints.cardMaxCount }),
+  cards: Type.Array(CardWriteInput, { maxItems: deckConstraints.cardMaxCount }),
 }, { additionalProperties: false })
 
 export const CreateDeckAggregateInput = Type.Object({

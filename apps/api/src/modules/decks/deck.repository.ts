@@ -11,6 +11,8 @@ export type CardWrite = Pick<Prisma.CardUncheckedCreateInput, 'id' | 'hanzi' | '
 type LockedDeck = { id: string; ownerId: string; visibility: 'PRIVATE' | 'PUBLIC'; version: number }
 export type OwnedMutation = DeckRecord | 'missing' | 'forbidden' | 'public_minimum' | 'card_conflict' | 'version_conflict'
 
+class CardIdentityConflict extends Error {}
+
 export class DeckRepository {
   constructor(private readonly client: PrismaClient) {}
 
@@ -34,11 +36,11 @@ export class DeckRepository {
       return await this.client.$transaction(async (transaction) => {
         if (await hasForeignCardId(transaction, cards.map((card) => card.id))) return 'card_conflict'
         const deck = await transaction.deck.create({ data: { ...data, ownerId } })
-        if (!await synchronizeCards(transaction, deck.id, cards)) return 'card_conflict'
+        if (!await synchronizeCards(transaction, deck.id, cards)) throw new CardIdentityConflict()
         return transaction.deck.findUniqueOrThrow({ where: { id: deck.id }, include: deckInclude })
       })
     } catch (error) {
-      if (isUniqueConstraint(error)) return 'card_conflict'
+      if (error instanceof CardIdentityConflict || isUniqueConstraint(error)) return 'card_conflict'
       throw error
     }
   }
