@@ -117,7 +117,7 @@ type HanziCharacterData = {
 }
 ```
 
-Each stroke is a non-empty SVG path, `medians.length === strokes.length`, every median has at least two finite `[x,y]` points, and every coordinate is within the Hanzi Writer 1024-unit character box. Build validates all source data into a temporary sibling directory before removing/replacing only `apps/web/public/hanzi-data`. Verify is read-only and fails on missing/extra files, parse/shape errors, or any byte mismatch from pinned `hanzi-writer-data`.
+Each stroke is a non-empty SVG path, `medians.length === strokes.length`, and every median has at least two finite `[x,y]` points. Validate against Hanzi Writer 3.7.3's exact 1024-unit Make Me a Hanzi bounds from `Positioner.ts`: `x` is `0..1024` and `y` is `-124..900`; include accepted boundary/negative-y fixtures and just-outside rejection tests. Build validates all source data into a temporary sibling directory before removing/replacing only `apps/web/public/hanzi-data`. Verify is read-only and fails on missing/extra files, parse/shape errors, or any byte mismatch from pinned `hanzi-writer-data`.
 
 - [ ] **Step 4: Wire build, Nginx, and CI**
 
@@ -419,7 +419,7 @@ Install a Playwright `request` listener before navigation and fail if any reques
 
 ```text
 screenX = left + padding + (x / 1024) * (size - 2 * padding)
-screenY = top  + padding + ((1024 - y) / 1024) * (size - 2 * padding)
+screenY = top  + padding + ((900 - y) / 1024) * (size - 2 * padding)
 ```
 
 Use one real hint before completing. Assert saved completion, session summary, exact dashboard attempt increase, and persisted reload. Do not inject a factory, query flag, global hook, debug endpoint, or test-only branch into the production bundle.
