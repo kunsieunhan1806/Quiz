@@ -1,6 +1,7 @@
 import { Client } from 'pg'
 
 export type TrackRequest = <T>(request: PromiseLike<T>) => Promise<T>
+export type StudyLockTable = 'User' | 'Deck' | 'StudySession' | 'Card' | 'ReviewState' | 'QuizQuestionSnapshot'
 
 export interface LockHarnessOptions {
   createClient?: () => Client
@@ -14,6 +15,16 @@ export async function withDeckBlocker<T>(
   body: (client: Client, blockerPid: number, track: TrackRequest) => Promise<T>,
   options: LockHarnessOptions = {},
 ): Promise<T> {
+  return withRowBlocker('Deck', id, body, options)
+}
+
+export async function withRowBlocker<T>(
+  table: StudyLockTable,
+  id: string,
+  body: (client: Client, blockerPid: number, track: TrackRequest) => Promise<T>,
+  options: LockHarnessOptions = {},
+): Promise<T> {
+  if (!studyLockTables.includes(table)) throw new Error(`Unsupported study lock table: ${String(table)}`)
   const client = options.createClient?.() ?? new Client({ connectionString: process.env.TEST_DATABASE_URL })
   const pendingRequests: Promise<unknown>[] = []
   const track: TrackRequest = <R>(request: PromiseLike<R>) => {
@@ -22,19 +33,28 @@ export async function withDeckBlocker<T>(
     return pending
   }
   let began = false
+  let result: T | undefined
+  let bodyError: unknown
   try {
     await client.connect()
     await client.query('BEGIN'); began = true
     const blockerPid = (await client.query<{ pid: number }>('SELECT pg_backend_pid() AS pid')).rows[0].pid
-    await client.query('SELECT id FROM "Deck" WHERE id = $1 FOR UPDATE', [id])
-    return await body(client, blockerPid, track)
+    await client.query(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, [id])
+    result = await body(client, blockerPid, track)
+  } catch (error) {
+    bodyError = error
   } finally {
     if (began) {
       try { await client.query('ROLLBACK') } catch {}
     }
     try { await client.end() } catch {}
-    await Promise.allSettled(pendingRequests)
   }
+  const pendingResults = await Promise.allSettled(pendingRequests)
+  const deadlock = pendingResults.find((pending) => pending.status === 'rejected' && postgresSqlState(pending.reason) === '40P01')
+  if (deadlock?.status === 'rejected') throw new Error('Tracked PostgreSQL request failed with SQLSTATE 40P01', { cause: deadlock.reason })
+  if (postgresSqlState(bodyError) === '40P01') throw new Error('PostgreSQL request failed with SQLSTATE 40P01', { cause: bodyError })
+  if (bodyError !== undefined) throw bodyError
+  return result as T
 }
 
 export async function waitForLockWait(
@@ -55,14 +75,16 @@ export async function waitForLockWait(
           FROM pg_stat_activity activity
           WHERE activity.wait_event_type = 'Lock'
             AND $1 = ANY(pg_blocking_pids(activity.pid))
-            AND activity.query LIKE '%FROM "Deck"%FOR UPDATE%'
+            AND activity.query LIKE '%FOR UPDATE%'
+            AND (${studyLockQueryPredicates})
           UNION ALL
           SELECT activity.pid, lock_waiters.path || activity.pid
           FROM pg_stat_activity activity
           JOIN lock_waiters ON lock_waiters.pid = ANY(pg_blocking_pids(activity.pid))
           WHERE activity.wait_event_type = 'Lock'
             AND NOT activity.pid = ANY(lock_waiters.path)
-            AND activity.query LIKE '%FROM "Deck"%FOR UPDATE%'
+            AND activity.query LIKE '%FOR UPDATE%'
+            AND (${studyLockQueryPredicates})
         )
         SELECT DISTINCT pid FROM lock_waiters ORDER BY pid`,
         [blockerPid],
@@ -81,3 +103,22 @@ export async function waitForLockWait(
     try { await observer.end() } catch {}
   }
 }
+
+export function postgresSqlState(error: unknown): string | undefined {
+  const visited = new Set<unknown>()
+  let current = error
+  while (current && (typeof current === 'object' || typeof current === 'function') && !visited.has(current)) {
+    visited.add(current)
+    const record = current as { code?: unknown; cause?: unknown }
+    if (typeof record.code === 'string' && /^[0-9A-Z]{5}$/.test(record.code)) return record.code
+    current = record.cause
+  }
+  return undefined
+}
+
+const studyLockTables: readonly StudyLockTable[] = [
+  'User', 'Deck', 'StudySession', 'Card', 'ReviewState', 'QuizQuestionSnapshot',
+]
+const studyLockQueryPredicates = studyLockTables
+  .map((table) => `activity.query LIKE '%"${table}"%'`)
+  .join(' OR ')

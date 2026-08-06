@@ -189,6 +189,9 @@ describe('deck and card API', () => {
 
   it('rolls back the losing aggregate when a card identity is claimed between its ownership checks', async () => {
     const instance = await app(); const accessToken = await token(instance)
+    const winnerAccessToken = await token(instance, {
+      email: 'deck-race-winner@example.com', password: user.password, displayName: 'Deck Race Winner',
+    })
     const sharedId = '21000000-0000-4000-8000-000000000001'
     const advisoryKey = 2_100_001
     const gate = new Client({ connectionString: process.env.TEST_DATABASE_URL })
@@ -221,7 +224,7 @@ describe('deck and card API', () => {
       await waitForAdvisoryWait()
 
       const winner = await instance.inject({
-        method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+        method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(winnerAccessToken),
         payload: { title: 'Race winner', cards: [{ id: sharedId, hanzi: '胜', pinyin: 'shèng', meaningVi: 'thắng' }] },
       })
       expect(winner.statusCode, winner.body).toBe(201)

@@ -8,7 +8,23 @@ describe('safeValidationDetails', () => {
       { instancePath: '/password', message: 'must NOT have fewer than 8 characters', params: { limit: 8 } },
       { instancePath: '/unknown', message: 'must match schema', params: { value: 'secret' } },
       { instancePath: '', message: 'must have required property', params: { missingProperty: 'email' } },
-    ])).toEqual([{ field: 'password' }, { field: 'email' }])
+      { instancePath: '/deckId', message: 'must match format', params: { format: 'uuid' } },
+      { instancePath: '/cardId', message: 'must match format', params: { format: 'uuid' } },
+      { instancePath: '/sessionId', message: 'must match format', params: { format: 'uuid' } },
+      { instancePath: '/mode', message: 'must equal constant', params: { allowedValue: 'secret' } },
+      { instancePath: '/rating', message: 'must equal constant', params: { allowedValue: 'secret' } },
+      { instancePath: '/completedItems', message: 'must be integer', params: { type: 'integer' } },
+      { instancePath: '/limit', message: 'must be <= 100', params: { limit: 100 } },
+      { instancePath: '/questionCount', message: 'must be integer', params: { type: 'integer' } },
+      { instancePath: '/questionToken', message: 'must be string', params: { type: 'string' } },
+      { instancePath: '/selectedOptionId', message: 'must match format', params: { format: 'uuid' } },
+      { instancePath: '/idempotency-key', message: 'must match format', params: { format: 'uuid' } },
+    ])).toEqual([
+      { field: 'password' }, { field: 'email' }, { field: 'deckId' }, { field: 'cardId' },
+      { field: 'sessionId' }, { field: 'mode' }, { field: 'rating' }, { field: 'completedItems' },
+      { field: 'limit' }, { field: 'questionCount' }, { field: 'questionToken' },
+      { field: 'selectedOptionId' }, { field: 'idempotency-key' },
+    ])
   })
 })
 

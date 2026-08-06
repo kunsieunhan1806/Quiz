@@ -1,6 +1,7 @@
 import Fastify, { type FastifyInstance } from 'fastify'
 import { registerAuthentication } from './auth.js'
 import { registerErrorHandler } from './errors.js'
+import { SystemClock, type Clock } from './modules/study/clock.js'
 import { registerSecurity } from './plugins/security.js'
 
 type DatabaseHealthCheck = {
@@ -13,10 +14,12 @@ export async function buildApp(
     database?: DatabaseHealthCheck
     jwtAccessSecret?: string
     nodeEnv?: string
+    clock?: Clock
   } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
     trustProxy: 1,
+    ajv: { customOptions: { removeAdditional: false } },
     logger: options.logger === false ? false : {
       redact: {
         paths: [
@@ -48,14 +51,16 @@ export async function buildApp(
   if (jwtAccessSecret) {
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
-    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }] = await Promise.all([
+    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }] = await Promise.all([
       import('./modules/auth/auth.routes.js'),
       import('./modules/users/user.routes.js'),
       import('./modules/decks/deck.routes.js'),
+      import('./modules/study/study.routes.js'),
     ])
     await registerAuthRoutes(app, { nodeEnv: options.nodeEnv ?? process.env.NODE_ENV ?? 'development' })
     await registerUserRoutes(app)
     await registerDeckRoutes(app)
+    await registerStudyRoutes(app, { clock: options.clock ?? new SystemClock() })
   }
   return app
 }

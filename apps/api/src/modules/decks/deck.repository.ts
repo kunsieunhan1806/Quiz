@@ -9,7 +9,7 @@ export type DeckRecord = Prisma.DeckGetPayload<{ include: typeof deckInclude }>
 export type DeckWrite = Pick<Prisma.DeckUncheckedCreateInput, 'title' | 'description' | 'visibility' | 'hskLevel' | 'tags'>
 export type CardWrite = Pick<Prisma.CardUncheckedCreateInput, 'id' | 'hanzi' | 'pinyin' | 'meaningVi' | 'exampleZh' | 'examplePinyin' | 'exampleVi'> & { id: string }
 type LockedDeck = { id: string; ownerId: string; visibility: 'PRIVATE' | 'PUBLIC'; version: number }
-export type OwnedMutation = DeckRecord | 'missing' | 'forbidden' | 'public_minimum' | 'card_conflict' | 'version_conflict'
+export type OwnedMutation = DeckRecord | 'user_missing' | 'missing' | 'forbidden' | 'public_minimum' | 'card_conflict' | 'version_conflict'
 
 class CardIdentityConflict extends Error {}
 
@@ -34,6 +34,7 @@ export class DeckRepository {
   async createAggregate(ownerId: string, data: DeckWrite, cards: CardWrite[]): Promise<OwnedMutation> {
     try {
       return await this.client.$transaction(async (transaction) => {
+        if (!await lockActingUser(transaction, ownerId)) return 'user_missing'
         if (await hasForeignCardId(transaction, cards.map((card) => card.id))) return 'card_conflict'
         const deck = await transaction.deck.create({ data: { ...data, ownerId } })
         if (!await synchronizeCards(transaction, deck.id, cards)) throw new CardIdentityConflict()
@@ -46,8 +47,10 @@ export class DeckRepository {
   }
 
   async updateAggregateOwned(id: string, ownerId: string, version: number, data: DeckWrite, cards: CardWrite[]): Promise<OwnedMutation> {
+    const userLockHints = await findDestructiveDeckUserLockHints(this.client, id, ownerId)
     try {
       return await this.client.$transaction(async (transaction) => {
+        if (!await lockUsersBeforeDeck(transaction, userLockHints, ownerId)) return 'user_missing'
         const deck = await lockDeck(transaction, id)
         if (!deck) return 'missing'
         if (deck.ownerId !== ownerId) return 'forbidden'
@@ -66,6 +69,7 @@ export class DeckRepository {
 
   async updateOwned(id: string, ownerId: string, data: Prisma.DeckUpdateInput): Promise<OwnedMutation> {
     return this.client.$transaction(async (transaction) => {
+      if (!await lockActingUser(transaction, ownerId)) return 'user_missing'
       const deck = await lockDeck(transaction, id)
       if (!deck) return 'missing'
       if (deck.ownerId !== ownerId) return 'forbidden'
@@ -76,8 +80,10 @@ export class DeckRepository {
     })
   }
 
-  async deleteOwned(id: string, ownerId: string): Promise<'deleted' | 'missing' | 'forbidden'> {
+  async deleteOwned(id: string, ownerId: string): Promise<'deleted' | 'user_missing' | 'missing' | 'forbidden'> {
+    const userLockHints = await findDestructiveDeckUserLockHints(this.client, id, ownerId)
     return this.client.$transaction(async (transaction) => {
+      if (!await lockUsersBeforeDeck(transaction, userLockHints, ownerId)) return 'user_missing'
       const deck = await lockDeck(transaction, id)
       if (!deck) return 'missing'
       if (deck.ownerId !== ownerId) return 'forbidden'
@@ -87,8 +93,10 @@ export class DeckRepository {
   }
 
   async replaceCardsOwned(id: string, ownerId: string, cards: CardWrite[]): Promise<OwnedMutation> {
+    const userLockHints = await findDestructiveDeckUserLockHints(this.client, id, ownerId)
     try {
       return await this.client.$transaction(async (transaction) => {
+        if (!await lockUsersBeforeDeck(transaction, userLockHints, ownerId)) return 'user_missing'
         const deck = await lockDeck(transaction, id)
         if (!deck) return 'missing'
         if (deck.ownerId !== ownerId) return 'forbidden'
@@ -103,8 +111,9 @@ export class DeckRepository {
     }
   }
 
-  async copyPublic(sourceId: string, ownerId: string): Promise<DeckRecord | null> {
+  async copyPublic(sourceId: string, ownerId: string): Promise<DeckRecord | 'user_missing' | null> {
     return this.client.$transaction(async (transaction) => {
+      if (!await lockActingUser(transaction, ownerId)) return 'user_missing'
       const source = await lockDeck(transaction, sourceId, 'PUBLIC')
       if (!source) return null
       const sourceRecord = await transaction.deck.findUniqueOrThrow({ where: { id: source.id }, include: deckInclude })
@@ -160,6 +169,59 @@ async function hasForeignCardId(transaction: Prisma.TransactionClient, ids: stri
 
 function isUniqueConstraint(error: unknown): boolean {
   return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+}
+
+async function lockActingUser(transaction: Prisma.TransactionClient, id: string): Promise<boolean> {
+  const rows = await transaction.$queryRaw<{ id: string }[]>(Prisma.sql`
+    SELECT id FROM "User" WHERE id = ${id}::uuid FOR UPDATE
+  `)
+  return rows.length === 1
+}
+
+async function lockUsersBeforeDeck(
+  transaction: Prisma.TransactionClient,
+  userIds: string[],
+  actingUserId: string,
+): Promise<boolean> {
+  let actingUserExists = false
+  for (const userId of [...new Set(userIds)].sort()) {
+    const exists = await lockActingUser(transaction, userId)
+    if (userId === actingUserId) actingUserExists = exists
+  }
+  return actingUserExists
+}
+
+async function findDestructiveDeckUserLockHints(
+  client: PrismaClient,
+  deckId: string,
+  actingUserId: string,
+): Promise<string[]> {
+  const deckHint = await client.deck.findUnique({ where: { id: deckId }, select: { ownerId: true } })
+  if (!deckHint || deckHint.ownerId !== actingUserId) return [actingUserId]
+  const rows = await client.$queryRaw<{ userId: string }[]>(Prisma.sql`
+    SELECT DISTINCT affected."userId"
+    FROM (
+      SELECT session."userId"
+      FROM "StudySession" session
+      WHERE session."deckId" = ${deckId}::uuid
+      UNION
+      SELECT attempt."userId"
+      FROM "StudyAttempt" attempt
+      WHERE attempt."deckId" = ${deckId}::uuid
+         OR attempt."cardId" IN (SELECT id FROM "Card" WHERE "deckId" = ${deckId}::uuid)
+      UNION
+      SELECT snapshot."userId"
+      FROM "QuizQuestionSnapshot" snapshot
+      WHERE snapshot."deckId" = ${deckId}::uuid
+         OR snapshot."cardId" IN (SELECT id FROM "Card" WHERE "deckId" = ${deckId}::uuid)
+      UNION
+      SELECT copy."ownerId" AS "userId"
+      FROM "Deck" copy
+      WHERE copy."sourceDeckId" = ${deckId}::uuid
+    ) affected
+    ORDER BY affected."userId"
+  `)
+  return [actingUserId, ...rows.map((row) => row.userId)]
 }
 
 async function lockDeck(transaction: Prisma.TransactionClient, id: string, visibility?: 'PUBLIC'): Promise<LockedDeck | null> {

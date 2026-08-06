@@ -33,6 +33,11 @@ export function registerErrorHandler(app: FastifyInstance): void {
     }
 
     if (error.validation || error.code === 'FST_ERR_VALIDATION') {
+      if (hasMissingIdempotencyKey(error.validation)) {
+        return reply.status(400).send(
+          errorEnvelope(request, 'IDEMPOTENCY_KEY_REQUIRED', 'Idempotency-Key header is required'),
+        )
+      }
       return reply.status(400).send(
         errorEnvelope(request, 'VALIDATION_FAILED', 'Request validation failed', safeValidationDetails(error.validation)),
       )
@@ -69,7 +74,22 @@ function safeFrameworkError(error: FastifyError): { statusCode: number; code: st
   return null
 }
 
-const validationFields = new Set<ApiValidationField>(['email', 'password', 'displayName', 'timezone', 'title', 'description', 'visibility', 'hskLevel', 'tags', 'cards', 'id', 'version', 'hanzi', 'pinyin', 'meaningVi', 'exampleZh', 'examplePinyin', 'exampleVi'])
+const validationFields = new Set<ApiValidationField>([
+  'email', 'password', 'displayName', 'timezone', 'title', 'description', 'visibility', 'hskLevel',
+  'tags', 'cards', 'id', 'version', 'hanzi', 'pinyin', 'meaningVi', 'exampleZh', 'examplePinyin',
+  'exampleVi', 'deckId', 'cardId', 'sessionId', 'mode', 'rating', 'completedItems', 'limit',
+  'questionCount', 'questionToken', 'selectedOptionId', 'idempotency-key',
+])
+
+function hasMissingIdempotencyKey(validation: unknown): boolean {
+  if (!Array.isArray(validation)) return false
+  return validation.some((item) => {
+    if (!item || typeof item !== 'object') return false
+    const params = (item as { params?: unknown }).params
+    return Boolean(params && typeof params === 'object'
+      && (params as { missingProperty?: unknown }).missingProperty === 'idempotency-key')
+  })
+}
 
 export function safeValidationDetails(validation: unknown): ApiValidationDetail[] | null {
   if (!Array.isArray(validation)) return null

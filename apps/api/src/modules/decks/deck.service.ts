@@ -45,6 +45,7 @@ export class DeckService {
 
   async deleteDeck(id: string, ownerId: string): Promise<void> {
     const result = await this.repository.deleteOwned(id, ownerId)
+    if (result === 'user_missing') throw authRequired()
     if (result === 'missing') throw notFound()
     if (result === 'forbidden') throw forbidden()
   }
@@ -56,6 +57,7 @@ export class DeckService {
 
   async copyDeck(id: string, ownerId: string): Promise<DeckDetail> {
     const copy = await this.repository.copyPublic(id, ownerId)
+    if (copy === 'user_missing') throw authRequired()
     if (!copy) throw notFound()
     return present(copy, ownerId)
   }
@@ -115,6 +117,7 @@ function optionalText(value: string | undefined, maxLength: number, field: strin
 function validation(field: string): never { throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed', [{ field: field as ApiValidationField }]) }
 function notFound(): AppError { return new AppError(404, 'DECK_NOT_FOUND', 'Deck not found') }
 function forbidden(): AppError { return new AppError(403, 'DECK_FORBIDDEN', 'You do not have permission to modify this deck') }
+function authRequired(): AppError { return new AppError(401, 'AUTH_REQUIRED', 'Authentication is required') }
 function publishRequiresCards(): AppError { return new AppError(400, 'PUBLISH_REQUIRES_CARDS', 'A public deck requires at least two cards') }
 function positiveInteger(value: number | undefined, fallback: number): number { return typeof value === 'number' && Number.isInteger(value) && value > 0 ? value : fallback }
 
@@ -135,6 +138,7 @@ function present(deck: DeckRecord, viewerId?: string): DeckDetail {
 }
 
 function presentOwned(result: OwnedMutation, ownerId: string): DeckDetail {
+  if (result === 'user_missing') throw authRequired()
   if (result === 'missing') throw notFound()
   if (result === 'forbidden') throw forbidden()
   if (result === 'public_minimum') throw publishRequiresCards()

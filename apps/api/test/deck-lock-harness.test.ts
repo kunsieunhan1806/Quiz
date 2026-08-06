@@ -1,6 +1,11 @@
 import type { Client } from 'pg'
 import { describe, expect, it, vi } from 'vitest'
-import { waitForLockWait, withDeckBlocker } from './deck-lock-harness.js'
+import {
+  postgresSqlState,
+  waitForLockWait,
+  withDeckBlocker,
+  withRowBlocker,
+} from './deck-lock-harness.js'
 
 function fakeClient(query: (sql: string) => Promise<{ rows: unknown[] }> = async () => ({ rows: [] })) {
   return {
@@ -11,6 +16,27 @@ function fakeClient(query: (sql: string) => Promise<{ rows: unknown[] }> = async
 }
 
 describe('deck lock harness cleanup', () => {
+  it.each(['User', 'Deck', 'StudySession', 'Card', 'ReviewState', 'QuizQuestionSnapshot'] as const)(
+    'can hold a deterministic %s row blocker using only an allowlisted identifier',
+    async (table) => {
+      const client = fakeClient(async (sql) => sql === 'SELECT pg_backend_pid() AS pid'
+        ? { rows: [{ pid: 41 }] }
+        : { rows: [] })
+
+      await withRowBlocker(table, 'row-id', async (_client, blockerPid) => {
+        expect(blockerPid).toBe(41)
+      }, { createClient: () => client as unknown as Client })
+
+      expect(client.query.mock.calls.map(([sql]) => sql)).toContain(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`)
+    },
+  )
+
+  it('extracts PostgreSQL SQLSTATE through wrapped driver errors', () => {
+    expect(postgresSqlState({ cause: { code: '40P01' } })).toBe('40P01')
+    expect(postgresSqlState({ code: '23503' })).toBe('23503')
+    expect(postgresSqlState(new Error('no state'))).toBeUndefined()
+  })
+
   it('attempts blocker end when connect rejects without attempting rollback', async () => {
     const client = fakeClient()
     client.connect.mockRejectedValueOnce(new Error('blocker connect failed'))
@@ -64,6 +90,35 @@ describe('deck lock harness cleanup', () => {
     expect(observer.end).toHaveBeenCalledOnce()
     expect(requestSettled).toHaveBeenCalledOnce()
     expect(requestSettled.mock.invocationCallOrder[0]).toBeLessThan(blocker.end.mock.invocationCallOrder[0])
+    expect(blocker.end).toHaveBeenCalledOnce()
+  })
+
+  it('observes the complete global study lock chain', async () => {
+    const observer = fakeClient(async (sql) => {
+      expect(sql).toContain('"User"')
+      expect(sql).toContain('"Deck"')
+      expect(sql).toContain('"StudySession"')
+      expect(sql).toContain('"Card"')
+      expect(sql).toContain('"ReviewState"')
+      expect(sql).toContain('"QuizQuestionSnapshot"')
+      return { rows: [{ pid: 91 }, { pid: 92 }] }
+    })
+
+    await expect(waitForLockWait(41, 2, {
+      createClient: () => observer as unknown as Client,
+    })).resolves.toEqual([91, 92])
+  })
+
+  it('surfaces a tracked deadlock SQLSTATE after safely releasing the blocker', async () => {
+    const deadlock = Object.assign(new Error('deadlock detected'), { code: '40P01' })
+    const blocker = fakeClient(async (sql) => sql === 'SELECT pg_backend_pid() AS pid'
+      ? { rows: [{ pid: 41 }] }
+      : { rows: [] })
+
+    await expect(withDeckBlocker('deck-id', async (_client, _pid, track) => {
+      track(Promise.reject(deadlock))
+    }, { createClient: () => blocker as unknown as Client })).rejects.toThrow(/40P01/)
+    expect(blocker.query.mock.calls.map(([sql]) => sql)).toContain('ROLLBACK')
     expect(blocker.end).toHaveBeenCalledOnce()
   })
 })
