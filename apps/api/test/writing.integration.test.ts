@@ -476,13 +476,35 @@ describe('writing attempt API', () => {
       data: { currentStreak: 4, lastStudyDate: new Date('2026-08-04T17:30:00.000Z') },
     })
 
-    const [first, second] = await Promise.all([
-      recordWritingAttempt(instance, learner.accessToken, payload, key),
-      recordWritingAttempt(instance, learner.accessToken, payload, key),
-    ])
+    await withRowBlocker('Deck', deck.id, async (blocker, blockerPid, track) => {
+      const first = track(recordWritingAttempt(instance, learner.accessToken, payload, key))
+      const firstWaiters = await waitForLockWait(blockerPid, 1)
+      expect(firstWaiters).toHaveLength(1)
+      const firstPid = firstWaiters[0]
 
-    expect([first.statusCode, second.statusCode]).toEqual([200, 200])
-    expect(first.json()).toEqual(second.json())
+      const second = track(recordWritingAttempt(instance, learner.accessToken, payload, key))
+      const waiterChain = await waitForLockWait(blockerPid, 2)
+      expect(waiterChain).toHaveLength(2)
+      expect(waiterChain).toContain(firstPid)
+      const secondPid = waiterChain.find((pid) => pid !== firstPid)
+      if (secondPid === undefined) throw new Error('Expected a second API backend in the lock chain')
+      const secondWait = (await blocker.query<{
+        blockingPids: number[]
+        query: string
+      }>(`
+        SELECT query, pg_blocking_pids(pid) AS "blockingPids"
+        FROM pg_stat_activity
+        WHERE pid = $1
+      `, [secondPid])).rows[0]
+      expect(secondWait.blockingPids).toContain(firstPid)
+      expect(secondWait.query).toMatch(/FROM "User"[\s\S]*FOR UPDATE/)
+
+      await blocker.query('COMMIT')
+      const [firstResponse, secondResponse] = await Promise.all([first, second])
+      expect([firstResponse.statusCode, secondResponse.statusCode]).toEqual([200, 200])
+      expect(firstResponse.json()).toEqual(secondResponse.json())
+    })
+
     expect(await prisma.studyAttempt.count()).toBe(1)
     await expect(prisma.user.findUniqueOrThrow({ where: { id: learner.id } })).resolves.toMatchObject({
       currentStreak: 5,
@@ -491,7 +513,7 @@ describe('writing attempt API', () => {
     await expect(prisma.studySession.findUniqueOrThrow({ where: { id: session.json().id } })).resolves.toMatchObject({
       completedItems: 0,
     })
-  })
+  }, 15_000)
 
   it.each([
     ['delete', 'attempt-first'],
