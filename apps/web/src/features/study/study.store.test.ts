@@ -464,16 +464,65 @@ describe('study store session lifecycle and retry ownership', () => {
 
   it('does not publish a previous user result after direct account crossover', async () => {
     const pending = deferred<Response>()
-    vi.mocked(fetch).mockImplementationOnce(() => pending.promise)
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce(json({ ...session(sessionA, deckA, 'FLASHCARD'), endedAt: now, completedItems: 5 }))
     const auth = useAuthStore()
     const store = useStudyStore()
 
     const starting = store.startSession({ mode: 'FLASHCARD', deckId: deckA })
     auth.user = userB
     auth.accessToken = 'token-b'
+    pending.resolve(json({ ...session(sessionA, deckA, 'FLASHCARD'), completedItems: 5 }, 201))
+
+    await expect(starting).rejects.toBeInstanceOf(StudyContextInvalidated)
+    expect(store.activeSession).toBeNull()
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(String(vi.mocked(fetch).mock.calls[1]?.[0])).toContain(sessionA)
+    expect(vi.mocked(fetch).mock.calls[1]?.[1]).toMatchObject({ keepalive: true, credentials: 'omit' })
+    expect(new Headers(vi.mocked(fetch).mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer token-a')
+    expect(bodyAt(1)).toEqual({ completedItems: 5 })
+  })
+
+  it('cleans an accepted start when its page lifecycle is stale without publishing it', async () => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pending.promise)
+      .mockResolvedValueOnce(json({ ...session(sessionA, deckA, 'FLASHCARD'), endedAt: now, completedItems: 0 }))
+    const store = useStudyStore()
+    let pageIsCurrent = true
+
+    const starting = store.startSession(
+      { mode: 'FLASHCARD', deckId: deckA },
+      undefined,
+      () => pageIsCurrent,
+    )
+    pageIsCurrent = false
     pending.resolve(json(session(sessionA, deckA, 'FLASHCARD'), 201))
 
     await expect(starting).rejects.toBeInstanceOf(StudyContextInvalidated)
+    expect(store.activeSession).toBeNull()
+    expect(store.completedItems).toBe(0)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(bodyAt(1)).toEqual({ completedItems: 0 })
+  })
+
+  it('does not attempt cleanup when a stale page start is rejected before acceptance', async () => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockImplementationOnce(() => pending.promise)
+    const store = useStudyStore()
+    let pageIsCurrent = true
+
+    const starting = store.startSession(
+      { mode: 'REVIEW', deckId: null },
+      undefined,
+      () => pageIsCurrent,
+    )
+    pageIsCurrent = false
+    pending.reject(new Error('start rejected'))
+
+    await expect(starting).rejects.toBeInstanceOf(StudyContextInvalidated)
+    expect(fetch).toHaveBeenCalledTimes(1)
     expect(store.activeSession).toBeNull()
   })
 
@@ -483,6 +532,7 @@ describe('study store session lifecycle and retry ownership', () => {
     vi.mocked(fetch)
       .mockImplementationOnce(() => oldStart.promise)
       .mockImplementationOnce(() => newStart.promise)
+      .mockResolvedValueOnce(json({ ...session(sessionA, deckA, 'FLASHCARD'), endedAt: now, completedItems: 0 }))
     const store = useStudyStore()
 
     const oldRequest = store.startSession({ mode: 'FLASHCARD', deckId: deckA })
@@ -493,6 +543,11 @@ describe('study store session lifecycle and retry ownership', () => {
     await expect(oldRequest).rejects.toBeInstanceOf(StudyContextInvalidated)
 
     expect(store.activeSession?.id).toBe(sessionB)
+    expect(store.completedItems).toBe(0)
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(String(vi.mocked(fetch).mock.calls[2]?.[0])).toContain(sessionA)
+    expect(String(vi.mocked(fetch).mock.calls[2]?.[0])).not.toContain(sessionB)
+    expect(bodyAt(2)).toEqual({ completedItems: 0 })
   })
 
   it('sends unload completion once with the last committed count and never publishes over a newer session', async () => {
@@ -553,16 +608,24 @@ describe('study store session lifecycle and retry ownership', () => {
     expect(store.completedItems).toBe(0)
   })
 
-  it('does not send unload completion after logout has synchronously reset the session', async () => {
-    vi.mocked(fetch).mockResolvedValueOnce(json(session(sessionA, deckA, 'FLASHCARD'), 201))
+  it('cleans a published session with captured authority before logout reset and never sends it twice', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'FLASHCARD'), 201))
+      .mockResolvedValueOnce(json({ ...session(sessionA, deckA, 'FLASHCARD'), endedAt: now, completedItems: 4 }))
     const auth = useAuthStore()
     const store = useStudyStore()
     await store.startSession({ mode: 'FLASHCARD', deckId: deckA })
+    store.completedItems = 4
     auth.user = null
     auth.accessToken = null
 
     store.completeSessionOnUnload()
 
-    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetch).mock.calls[1]?.[1]).toMatchObject({ keepalive: true, credentials: 'omit' })
+    expect(new Headers(vi.mocked(fetch).mock.calls[1]?.[1]?.headers).get('authorization')).toBe('Bearer token-a')
+    expect(bodyAt(1)).toEqual({ completedItems: 4 })
+    expect(store.activeSession).toBeNull()
+    expect(store.completedItems).toBe(0)
   })
 })

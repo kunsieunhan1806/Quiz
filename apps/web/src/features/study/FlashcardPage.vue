@@ -61,6 +61,7 @@ let generation = 0
 let controller: AbortController | null = null
 let startingSession: Promise<StudySessionDto> | null = null
 let pendingTask: Promise<void> | null = null
+let teardownRequested = false
 
 const cards = computed(() => deckSnapshot.value?.cards ?? [])
 const currentCard = computed(() => cards.value[cardIndex.value] ?? null)
@@ -79,7 +80,7 @@ const nextDueCopy = computed(() => {
 })
 
 function isGenerationCurrent(expectedGeneration: number, expectedDeckId: string): boolean {
-  return alive && generation === expectedGeneration && deckId.value === expectedDeckId
+  return alive && !teardownRequested && generation === expectedGeneration && deckId.value === expectedDeckId
 }
 
 function isSessionCurrent(expectedGeneration: number, expectedDeckId: string, expectedSessionId: string): boolean {
@@ -127,7 +128,8 @@ async function initialize(): Promise<void> {
 
     const startRequest = study.startSession(
       { mode: 'FLASHCARD', deckId: expectedDeckId },
-      controller.signal,
+      undefined,
+      () => isGenerationCurrent(expectedGeneration, expectedDeckId),
     )
     startingSession = startRequest
     let started: StudySessionDto
@@ -296,6 +298,7 @@ function onShortcut(event: KeyboardEvent): void {
 }
 
 function onBeforeUnload(): void {
+  teardownRequested = true
   study.completeSessionOnUnload()
   speech.cancel()
 }
@@ -328,6 +331,7 @@ onBeforeRouteUpdate(async (to) => {
 watch(deckId, () => { void initialize() }, { immediate: true })
 
 onBeforeUnmount(() => {
+  teardownRequested = true
   alive = false
   generation += 1
   study.completeSessionOnUnload()

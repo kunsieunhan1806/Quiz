@@ -1,6 +1,7 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
+import type { StudySessionDto } from '@hanzi/shared'
 import { StudyApiError, studyApi } from './study.api'
 
 const user = {
@@ -164,5 +165,50 @@ describe('study API', () => {
     expect(String(init.body)).not.toContain('study-token')
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer study-token')
     expect(init.headers).not.toHaveProperty('cookie')
+  })
+
+  it('offers one captured-authority cleanup for an accepted start without refresh or a newer token', async () => {
+    let resolveStart!: (response: Response) => void
+    const pendingStart = new Promise<Response>((resolve) => { resolveStart = resolve })
+    vi.mocked(fetch)
+      .mockImplementationOnce(() => pendingStart)
+      .mockResolvedValueOnce(new Response(null, { status: 401 }))
+    const auth = useAuthStore()
+    let cleanup: ((completedItems: number) => void) | null = null
+    const accepted: StudySessionDto = {
+      id: sessionId,
+      userId: user.id,
+      deckId,
+      mode: 'FLASHCARD',
+      startedAt: '2026-08-05T17:30:00.000Z',
+      endedAt: null,
+      durationSeconds: null,
+      completedItems: 3,
+    }
+
+    const starting = studyApi.startSession(
+      { mode: 'FLASHCARD', deckId },
+      undefined,
+      (_session: StudySessionDto, completeAccepted: (completedItems: number) => void) => {
+        cleanup = completeAccepted
+      },
+    )
+    expect(new Headers(requestAt(0)[1].headers).get('authorization')).toBe('Bearer study-token')
+    auth.accessToken = 'new-user-token'
+    resolveStart(jsonResponse(accepted, 201))
+    await expect(starting).resolves.toEqual(accepted)
+
+    expect(cleanup).not.toBeNull()
+    cleanup!(3)
+    cleanup!(99)
+    await Promise.resolve()
+
+    expect(fetch).toHaveBeenCalledTimes(2)
+    const [url, init] = requestAt(1)
+    expect(url).toBe(`/api/v1/study/sessions/${sessionId}/complete`)
+    expect(init).toMatchObject({ method: 'POST', credentials: 'omit', keepalive: true })
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer study-token')
+    expect(JSON.parse(String(init.body))).toEqual({ completedItems: 3 })
+    expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input) === '/api/v1/auth/refresh')).toBe(false)
   })
 })

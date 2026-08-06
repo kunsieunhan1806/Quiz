@@ -57,6 +57,7 @@ let generation = 0
 let controller: AbortController | null = null
 let startingSession: Promise<StudySessionDto> | null = null
 let pendingTask: Promise<void> | null = null
+let teardownRequested = false
 
 const currentItem = computed(() => study.dueItems[0] ?? null)
 const currentCard = computed(() => currentItem.value?.card ?? null)
@@ -70,7 +71,7 @@ const nextDueCopy = computed(() => {
 })
 
 function isGenerationCurrent(expectedGeneration: number, expectedDeckId: string | null): boolean {
-  return alive && generation === expectedGeneration && requestedDeckId.value === expectedDeckId
+  return alive && !teardownRequested && generation === expectedGeneration && requestedDeckId.value === expectedDeckId
 }
 
 function isSessionCurrent(
@@ -104,10 +105,10 @@ async function finishSession(
 ): Promise<void> {
   if (!isSessionCurrent(expectedGeneration, expectedDeckId, expectedSessionId) || summary.value) return
   finishing.value = true
-  completionError.value = null
   try {
     const result = await study.completeSession(controller?.signal)
     if (!isGenerationCurrent(expectedGeneration, expectedDeckId)) return
+    completionError.value = null
     summary.value = result
   } catch (cause) {
     if (
@@ -138,7 +139,11 @@ async function initialize(): Promise<void> {
   resetDisplay()
 
   try {
-    const startRequest = study.startSession({ mode: 'REVIEW', deckId: expectedDeckId }, controller.signal)
+    const startRequest = study.startSession(
+      { mode: 'REVIEW', deckId: expectedDeckId },
+      undefined,
+      () => isGenerationCurrent(expectedGeneration, expectedDeckId),
+    )
     startingSession = startRequest
     let started: StudySessionDto
     try {
@@ -306,6 +311,7 @@ function onShortcut(event: KeyboardEvent): void {
 }
 
 function onBeforeUnload(): void {
+  teardownRequested = true
   study.completeSessionOnUnload()
   speech.cancel()
 }
@@ -340,6 +346,7 @@ onBeforeRouteUpdate(async (to) => {
 watch(requestedDeckId, () => { void initialize() }, { immediate: true })
 
 onBeforeUnmount(() => {
+  teardownRequested = true
   alive = false
   generation += 1
   study.completeSessionOnUnload()
@@ -388,6 +395,16 @@ onBeforeUnmount(() => {
       <HButton type="button" @click="retryDue">Thử tải lại</HButton>
     </div>
 
+    <div v-else-if="completionError" class="review-page__state" role="alert">
+      <p>{{ completionError }}</p>
+      <HButton
+        type="button"
+        data-testid="retry-completion"
+        :disabled="finishing"
+        @click="retryCompletion"
+      >Thử kết thúc phiên lại</HButton>
+    </div>
+
     <template v-else-if="currentItem && currentCard">
       <header class="review-page__header">
         <p class="review-page__eyebrow">Ôn tập ngắt quãng</p>
@@ -426,17 +443,9 @@ onBeforeUnmount(() => {
           :disabled="pending"
           @click="retryRating"
         >Thử lại: {{ ratingLabel[chosenRating] }}</HButton>
-        <HButton
-          v-if="completionError && displayCommitted"
-          type="button"
-          data-testid="retry-completion"
-          :disabled="finishing"
-          @click="retryCompletion"
-        >Thử kết thúc phiên lại</HButton>
       </div>
 
       <p v-if="interactionError" class="review-page__alert" role="alert">{{ interactionError }}</p>
-      <p v-if="completionError" class="review-page__alert" role="alert">{{ completionError }}</p>
       <p class="review-page__shortcuts">Phím tắt: <kbd>Space</kbd> lật · <kbd>R</kbd> nghe · <kbd>1–4</kbd> đánh giá</p>
     </template>
   </section>

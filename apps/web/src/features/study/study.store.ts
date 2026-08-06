@@ -16,7 +16,7 @@ import type {
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useAuthStore } from '../auth/auth.store'
-import { studyApi } from './study.api'
+import { studyApi, type AcceptedSessionCleanup } from './study.api'
 
 export class StudyContextInvalidated extends Error {
   readonly code = 'STUDY_CONTEXT_INVALIDATED'
@@ -71,6 +71,7 @@ export const useStudyStore = defineStore('study', () => {
   let completionPending: Promise<StudySessionDto> | null = null
   let completionResult: StudySessionDto | null = null
   let unloadCompletionSent = false
+  let activeSessionCleanup: AcceptedSessionCleanup | null = null
   const interactionKeys = new Map<string, string>()
   const interactionPending = new Map<string, { payloadIdentity: string; request: Promise<unknown> }>()
 
@@ -86,6 +87,7 @@ export const useStudyStore = defineStore('study', () => {
     completionPending = null
     completionResult = null
     unloadCompletionSent = false
+    activeSessionCleanup = null
     interactionKeys.clear()
     interactionPending.clear()
     dueRequestGeneration += 1
@@ -93,6 +95,7 @@ export const useStudyStore = defineStore('study', () => {
   }
 
   function reset(): void {
+    cleanupActiveSession()
     contextGeneration += 1
     clearMemoryState()
     ownerId.value = auth.user?.id ?? null
@@ -135,21 +138,53 @@ export const useStudyStore = defineStore('study', () => {
     if (!isCurrentActive(context)) throw new StudyContextInvalidated(cause)
   }
 
-  async function startSession(input: StartStudySessionInput, signal?: AbortSignal): Promise<StudySessionDto> {
+  function cleanupActiveSession(): void {
+    const session = activeSession.value
+    if (!session || session.endedAt || completionResult || unloadCompletionSent || !activeSessionCleanup) return
+    unloadCompletionSent = true
+    activeSessionCleanup(completedItems.value)
+  }
+
+  async function startSession(
+    input: StartStudySessionInput,
+    signal?: AbortSignal,
+    isPageCurrent?: () => boolean,
+  ): Promise<StudySessionDto> {
     const userId = auth.user?.id
     if (!userId || userId !== ownerId.value) throw new StudyContextInvalidated()
     contextGeneration += 1
     clearMemoryState()
     const context: UserContext = { generation: contextGeneration, userId }
+    let acceptedCleanup: AcceptedSessionCleanup | null = null
+    let acceptedCompletedItems: number | null = null
+    let acceptedCleanupSent = false
+    const pageIsCurrent = (): boolean => {
+      try { return isPageCurrent?.() ?? true } catch { return false }
+    }
+    const cleanupAcceptedSession = (): void => {
+      if (acceptedCleanupSent || !acceptedCleanup || acceptedCompletedItems === null) return
+      acceptedCleanupSent = true
+      acceptedCleanup(acceptedCompletedItems)
+    }
     try {
-      const result = await studyApi.startSession(input, signal)
-      assertCurrentUser(context)
+      const result = await studyApi.startSession(input, signal, (accepted, cleanup) => {
+        acceptedCleanup = cleanup
+        acceptedCompletedItems = accepted.completedItems
+      })
+      if (!isCurrentUser(context) || !pageIsCurrent()) {
+        cleanupAcceptedSession()
+        throw new StudyContextInvalidated()
+      }
       activeSession.value = result
+      activeSessionCleanup = acceptedCleanup
       completedItems.value = result.completedItems
       if (result.mode === 'QUIZ') issuanceIdempotencyKey = crypto.randomUUID()
       return result
     } catch (cause) {
-      assertCurrentUser(context, cause)
+      if (!isCurrentUser(context) || !pageIsCurrent()) {
+        cleanupAcceptedSession()
+        throw new StudyContextInvalidated(cause)
+      }
       throw cause
     }
   }
@@ -182,6 +217,10 @@ export const useStudyStore = defineStore('study', () => {
   function completeSessionOnUnload(): void {
     const session = activeSession.value
     if (!session || session.endedAt || completionResult || unloadCompletionSent) return
+    if (activeSessionCleanup) {
+      cleanupActiveSession()
+      return
+    }
     try {
       captureActiveContext(session.id)
     } catch {

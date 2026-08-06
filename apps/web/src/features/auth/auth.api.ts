@@ -49,12 +49,15 @@ export async function authorizedFetch(
   input: RequestInfo | URL,
   init: RequestInit = {},
   session: RefreshingSession,
+  onAuthorization?: (accessToken: string | null) => void,
 ): Promise<Response> {
   const requestEpoch = session.refreshEpoch
   const send = async (): Promise<Response> => {
     throwIfAborted(init.signal)
     const headers = new Headers(init.headers)
-    if (session.accessToken) headers.set('Authorization', `Bearer ${session.accessToken}`)
+    const accessToken = session.accessToken
+    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+    onAuthorization?.(accessToken)
     return fetch(input, { ...init, headers, credentials: 'include' })
   }
 

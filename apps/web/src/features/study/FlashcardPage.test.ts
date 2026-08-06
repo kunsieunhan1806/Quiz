@@ -502,6 +502,53 @@ describe('FlashcardPage', () => {
     expect(JSON.parse(String(completions[0]![1].body))).toEqual({ completedItems: 0 })
   })
 
+  it('cleans an accepted start that returns after direct unmount without publishing stale store state', async () => {
+    let resolveStart!: (response: Response) => void
+    const starting = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const { fetchMock } = installBackend({
+      hook(path) {
+        if (path === '/api/v1/study/sessions') return starting
+        return undefined
+      },
+    })
+    const { wrapper, study } = await mountPage()
+
+    wrapper.unmount()
+    expect(requestCalls(fetchMock, '/api/v1/study/sessions')[0]![1].signal).toBeUndefined()
+    resolveStart(json(session(), 201))
+    await flushPromises()
+
+    const completions = requestCalls(fetchMock, `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(completions).toHaveLength(1)
+    expect(completions[0]![1]).toMatchObject({ keepalive: true, credentials: 'omit' })
+    expect(new Headers(completions[0]![1].headers).get('authorization')).toBe('Bearer study-token')
+    expect(JSON.parse(String(completions[0]![1].body))).toEqual({ completedItems: 0 })
+    expect(study.activeSession).toBeNull()
+    expect(study.completedItems).toBe(0)
+  })
+
+  it('marks a pending start stale on beforeunload and cleans it once if the response arrives', async () => {
+    let resolveStart!: (response: Response) => void
+    const starting = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const { fetchMock } = installBackend({
+      hook(path) {
+        if (path === '/api/v1/study/sessions') return starting
+        return undefined
+      },
+    })
+    const { study } = await mountPage()
+
+    window.dispatchEvent(new Event('beforeunload'))
+    window.dispatchEvent(new Event('beforeunload'))
+    resolveStart(json(session(), 201))
+    await flushPromises()
+
+    const completions = requestCalls(fetchMock, `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(completions).toHaveLength(1)
+    expect(JSON.parse(String(completions[0]![1].body))).toEqual({ completedItems: 0 })
+    expect(study.activeSession).toBeNull()
+  })
+
   it('waits for an accepted pending display before route completion and drops all late page publication after unmount', async () => {
     let resolveAttempt!: (response: Response) => void
     const attempt = new Promise<Response>((resolve) => { resolveAttempt = resolve })

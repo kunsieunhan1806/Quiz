@@ -305,6 +305,73 @@ describe('ReviewPage', () => {
     expect(wrapper.get('[data-testid="review-status"]').attributes('aria-live')).toBe('polite')
   })
 
+  it('retries only completion after the final due card was saved and removed', async () => {
+    let resolveRetry!: (response: Response) => void
+    const retryCompletion = new Promise<Response>((resolve) => { resolveRetry = resolve })
+    const { fetchMock } = installBackend({
+      items: [dueItems[0]!],
+      hook(path, _init, occurrence) {
+        if (path !== `/api/v1/study/sessions/${sessionId}/complete`) return undefined
+        if (occurrence === 1) return Promise.reject(new Error('completion response lost'))
+        return retryCompletion
+      },
+    })
+    const { wrapper, study } = await mountPage()
+    await wrapper.get('[data-testid="study-card-surface"]').trigger('click')
+    await wrapper.findAll('[data-testid="rating-control"]')[2]!.trigger('click')
+    await flushPromises()
+
+    expect(study.completedItems).toBe(1)
+    expect(study.dueItems).toEqual([])
+    expect(wrapper.get('[role="alert"]').text()).toContain('Không thể kết nối')
+    expect(wrapper.find('[data-testid="retry-completion"]').exists()).toBe(true)
+
+    const retry = wrapper.get('[data-testid="retry-completion"]')
+    await retry.trigger('click')
+    await retry.trigger('click')
+    expect(callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)).toHaveLength(2)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="retry-completion"]').element.disabled).toBe(true)
+
+    resolveRetry(json({ ...session(1), endedAt: now, durationSeconds: 45 }))
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="session-summary"]').text()).toContain('1 thẻ')
+    expect(callsMatching(fetchMock, (path) => path.endsWith('/rate'))).toHaveLength(1)
+    expect(callsMatching(fetchMock, (path) => path.startsWith('/api/v1/review/due'))).toHaveLength(1)
+    expect(callsMatching(fetchMock, (path) => path === '/api/v1/study/sessions')).toHaveLength(1)
+  })
+
+  it('retries only completion when the initial due queue is empty', async () => {
+    let resolveRetry!: (response: Response) => void
+    const retryCompletion = new Promise<Response>((resolve) => { resolveRetry = resolve })
+    const { fetchMock } = installBackend({
+      items: [],
+      hook(path, _init, occurrence) {
+        if (path !== `/api/v1/study/sessions/${sessionId}/complete`) return undefined
+        if (occurrence === 1) return Promise.reject(new Error('completion response lost'))
+        return retryCompletion
+      },
+    })
+    const { wrapper, study } = await mountPage()
+
+    expect(study.completedItems).toBe(0)
+    expect(study.dueItems).toEqual([])
+    expect(wrapper.get('[role="alert"]').text()).toContain('Không thể kết nối')
+    const retry = wrapper.get('[data-testid="retry-completion"]')
+
+    await retry.trigger('click')
+    await retry.trigger('click')
+    expect(callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)).toHaveLength(2)
+
+    resolveRetry(json({ ...session(0), endedAt: now, durationSeconds: 12 }))
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="review-empty"]').text()).toContain('Không có thẻ đến hạn')
+    expect(callsMatching(fetchMock, (path) => path.startsWith('/api/v1/review/due'))).toHaveLength(1)
+    expect(callsMatching(fetchMock, (path) => path === '/api/v1/study/sessions')).toHaveLength(1)
+    expect(callsMatching(fetchMock, (path) => path.endsWith('/rate'))).toHaveLength(0)
+  })
+
   it('accepts safe keyboard flip/rating but ignores editable, real-button, modifier, prevented, repeat, and composition events', async () => {
     installBackend()
     const { wrapper } = await mountPage()
@@ -408,6 +475,67 @@ describe('ReviewPage', () => {
     const closes = callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)
     expect(closes).toHaveLength(1)
     expect(JSON.parse(String(closes[0]![1].body))).toEqual({ completedItems: 0 })
+  })
+
+  it('cleans an accepted review start that returns after direct unmount without publishing stale store state', async () => {
+    let resolveStart!: (response: Response) => void
+    const starting = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const { fetchMock } = installBackend({
+      hook(path) {
+        if (path === '/api/v1/study/sessions') return starting
+        return undefined
+      },
+    })
+    const { wrapper, study } = await mountPage()
+
+    wrapper.unmount()
+    expect(callsMatching(fetchMock, (path) => path === '/api/v1/study/sessions')[0]![1].signal).toBeUndefined()
+    resolveStart(json(session(), 201))
+    await flushPromises()
+
+    const completions = callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(completions).toHaveLength(1)
+    expect(completions[0]![1]).toMatchObject({ keepalive: true, credentials: 'omit' })
+    expect(new Headers(completions[0]![1].headers).get('authorization')).toBe('Bearer review-token')
+    expect(JSON.parse(String(completions[0]![1].body))).toEqual({ completedItems: 0 })
+    expect(study.activeSession).toBeNull()
+    expect(study.completedItems).toBe(0)
+  })
+
+  it('marks a pending review start stale on beforeunload and cleans it once if the response arrives', async () => {
+    let resolveStart!: (response: Response) => void
+    const starting = new Promise<Response>((resolve) => { resolveStart = resolve })
+    const { fetchMock } = installBackend({
+      hook(path) {
+        if (path === '/api/v1/study/sessions') return starting
+        return undefined
+      },
+    })
+    const { study } = await mountPage()
+
+    window.dispatchEvent(new Event('beforeunload'))
+    window.dispatchEvent(new Event('beforeunload'))
+    resolveStart(json(session(), 201))
+    await flushPromises()
+
+    const completions = callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(completions).toHaveLength(1)
+    expect(JSON.parse(String(completions[0]![1].body))).toEqual({ completedItems: 0 })
+    expect(study.activeSession).toBeNull()
+  })
+
+  it('completes an already-published review session once on direct unmount', async () => {
+    const { fetchMock } = installBackend()
+    const { wrapper, study } = await mountPage()
+    expect(study.activeSession?.id).toBe(sessionId)
+
+    wrapper.unmount()
+    await flushPromises()
+
+    const completions = callsMatching(fetchMock, (path) => path === `/api/v1/study/sessions/${sessionId}/complete`)
+    expect(completions).toHaveLength(1)
+    expect(completions[0]![1]).toMatchObject({ keepalive: true })
+    expect(JSON.parse(String(completions[0]![1].body))).toEqual({ completedItems: 0 })
   })
 
   it('coalesces pointer/keyboard last-item races, keeps controls disabled/busy, and publishes the first-close summary once', async () => {

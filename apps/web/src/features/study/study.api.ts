@@ -31,7 +31,14 @@ export class StudyApiError extends Error {
 
 type RequestOptions = {
   keepalive?: boolean
+  onAuthorization?: (accessToken: string | null) => void
 }
+
+export type AcceptedSessionCleanup = (completedItems: number) => void
+export type AcceptedSessionHandler = (
+  session: StudySessionDto,
+  cleanup: AcceptedSessionCleanup,
+) => void
 
 async function request<T>(
   path: string,
@@ -46,7 +53,7 @@ async function request<T>(
       ...init,
       keepalive: options.keepalive,
       signal,
-    }, auth)
+    }, auth, options.onAuthorization)
   } catch (cause) {
     if (signal?.aborted) throw signal.reason ?? cause
     if (cause instanceof DOMException && cause.name === 'AbortError') throw cause
@@ -83,9 +90,42 @@ function post(body: object, idempotencyKey?: string): RequestInit {
   }
 }
 
+function createAcceptedSessionCleanup(
+  sessionId: string,
+  accessToken: string | null,
+): AcceptedSessionCleanup {
+  let sent = false
+  return (completedItems) => {
+    if (sent) return
+    sent = true
+    const headers = new Headers({ 'content-type': 'application/json' })
+    if (accessToken) headers.set('Authorization', `Bearer ${accessToken}`)
+    try {
+      void fetch(`/api/v1/study/sessions/${encodeURIComponent(sessionId)}/complete`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({ completedItems }),
+        credentials: 'omit',
+        keepalive: true,
+      }).catch(() => undefined)
+    } catch {
+      // Best-effort cleanup must never publish or interfere with the current session.
+    }
+  }
+}
+
 export const studyApi = {
-  startSession(input: StartStudySessionInput, signal?: AbortSignal): Promise<StudySessionDto> {
-    return request('/api/v1/study/sessions', post(input), signal)
+  async startSession(
+    input: StartStudySessionInput,
+    signal?: AbortSignal,
+    onAccepted?: AcceptedSessionHandler,
+  ): Promise<StudySessionDto> {
+    let acceptedAuthorization: string | null = null
+    const result = await request<StudySessionDto>('/api/v1/study/sessions', post(input), signal, {
+      onAuthorization: (accessToken) => { acceptedAuthorization = accessToken },
+    })
+    onAccepted?.(result, createAcceptedSessionCleanup(result.id, acceptedAuthorization))
+    return result
   },
 
   completeSession(
