@@ -19,6 +19,7 @@ async function logout(): Promise<void> {
         <RouterLink :to="{ name: 'dashboard' }">Tổng quan</RouterLink>
         <RouterLink :to="{ name: 'explore' }">Khám phá</RouterLink>
         <RouterLink :to="{ name: 'decks' }">Bộ thẻ</RouterLink>
+        <RouterLink :to="{ name: 'review' }">Ôn tập</RouterLink>
         <RouterLink :to="{ name: 'profile' }">Hồ sơ</RouterLink>
         <button type="button" class="logout" @click="logout">Đăng xuất</button>
       </nav>

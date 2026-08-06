@@ -15,6 +15,7 @@ describe('AppLayout logout', () => {
       { path: '/app', name: 'dashboard', component: { template: '<div />' } },
       { path: '/app/explore', name: 'explore', component: { template: '<div />' } },
       { path: '/app/decks', name: 'decks', component: { template: '<div />' } },
+      { path: '/review', name: 'review', component: { template: '<div />' } },
       { path: '/app/profile', name: 'profile', component: { template: '<div />' } },
       { path: '/login', name: 'login', component: { template: '<div />' } },
     ] })

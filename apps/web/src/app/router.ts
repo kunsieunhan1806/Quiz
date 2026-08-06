@@ -9,6 +9,8 @@ import DeckListPage from '../features/decks/DeckListPage.vue'
 import DeckDetailPage from '../features/decks/DeckDetailPage.vue'
 import DeckEditorPage from '../features/decks/DeckEditorPage.vue'
 import ExplorePage from '../features/decks/ExplorePage.vue'
+import FlashcardPage from '../features/study/FlashcardPage.vue'
+import ReviewPage from '../features/study/ReviewPage.vue'
 import { useAuthStore } from '../features/auth/auth.store'
 import { pinia } from './pinia'
 
@@ -31,11 +33,11 @@ const routes: RouteRecordRaw[] = [
     { path: ':deckId/edit', name: 'deck-edit', component: DeckEditorPage },
   ] },
   { path: '/study', component: AppLayout, meta: { requiresAuth: true }, children: [
-    { path: ':deckId/flashcards', name: 'study-flashcards', component: PlaceholderPage },
+    { path: ':deckId/flashcards', name: 'study-flashcards', component: FlashcardPage },
     { path: ':deckId/quiz', name: 'study-quiz', component: PlaceholderPage },
   ] },
   { path: '/review', component: AppLayout, meta: { requiresAuth: true }, children: [
-    { path: '', name: 'review', component: PlaceholderPage },
+    { path: '', name: 'review', component: ReviewPage },
   ] },
   { path: '/profile', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'profile', component: PlaceholderPage },
