@@ -4,6 +4,7 @@ import {
   WritingDataUnavailable,
   WritingOperationCancelled,
   createWriterAdapter,
+  type WriterAdapter,
 } from './writer.adapter'
 
 const hanzi = vi.hoisted(() => {
@@ -17,7 +18,10 @@ const hanzi = vi.hoisted(() => {
   }
 
   return {
-    create: vi.fn((_target: HTMLElement, _character: string, _options?: Partial<HanziWriterOptions>) => writer),
+    create: vi.fn((_target: HTMLElement, requestedCharacter: string, _options?: Partial<HanziWriterOptions>) => {
+      void writer.setCharacter(requestedCharacter)
+      return writer
+    }),
     writer,
   }
 })
@@ -74,11 +78,24 @@ function pending<T>() {
   return { promise, reject, resolve }
 }
 
+function invokeReadyOperations(adapter: WriterAdapter): Promise<unknown>[] {
+  return [
+    adapter.startQuiz(),
+    adapter.cancelActiveStroke(),
+    adapter.restartQuiz(),
+    adapter.animate(),
+    adapter.showHint(),
+  ]
+}
+
 describe('writer adapter', () => {
   beforeEach(() => {
     vi.clearAllMocks()
-    hanzi.create.mockReset().mockImplementation(() => hanzi.writer)
     hanzi.writer.setCharacter.mockReset().mockResolvedValue(undefined)
+    hanzi.create.mockReset().mockImplementation((_target, requestedCharacter) => {
+      void hanzi.writer.setCharacter(requestedCharacter)
+      return hanzi.writer
+    })
     hanzi.writer.quiz.mockReset().mockResolvedValue(undefined)
     hanzi.writer.cancelQuiz.mockReset()
     hanzi.writer.animateCharacter.mockReset().mockResolvedValue(undefined)
@@ -95,6 +112,9 @@ describe('writer adapter', () => {
     await expect(adapter.load(character)).resolves.toEqual({ character, strokeCount: 2 })
     expect(fetch).toHaveBeenCalledWith('/hanzi-data/%E4%BD%A0.json')
     expect(hanzi.create).toHaveBeenCalledTimes(1)
+    expect(hanzi.writer.setCharacter).toHaveBeenCalledTimes(2)
+    expect(hanzi.writer.setCharacter).toHaveBeenNthCalledWith(1, character)
+    expect(hanzi.writer.setCharacter).toHaveBeenNthCalledWith(2, character)
 
     const [createdTarget, createdCharacter, options] = hanzi.create.mock.calls[0]!
     if (!options) throw new Error('Expected writer options')
@@ -119,19 +139,29 @@ describe('writer adapter', () => {
     await expect(adapter.load(otherCharacter)).resolves.toEqual({ character: otherCharacter, strokeCount: 1 })
     expect(fetch).toHaveBeenLastCalledWith('/hanzi-data/%E5%A5%BD.json')
     expect(hanzi.create).toHaveBeenCalledTimes(1)
-    expect(hanzi.writer.setCharacter).toHaveBeenCalledWith(otherCharacter)
+    expect(hanzi.writer.setCharacter).toHaveBeenCalledTimes(3)
+    expect(hanzi.writer.setCharacter).toHaveBeenNthCalledWith(3, otherCharacter)
   })
 
   it('waits for documented setCharacter readiness on the initially created writer', async () => {
+    const createSideEffect = pending<void>()
     const ready = pending<void>()
-    hanzi.writer.setCharacter.mockImplementationOnce(() => ready.promise)
+    hanzi.writer.setCharacter
+      .mockImplementationOnce(() => createSideEffect.promise)
+      .mockImplementationOnce(() => ready.promise)
     const adapter = createWriterAdapter(document.createElement('div'), {})
     let loadSettled = false
     const loading = adapter.load(character)
     void loading.then(() => { loadSettled = true })
 
     await vi.waitFor(() => expect(hanzi.create).toHaveBeenCalledTimes(1))
-    expect(hanzi.writer.setCharacter).toHaveBeenCalledWith(character)
+    await vi.waitFor(() => expect(hanzi.writer.setCharacter).toHaveBeenCalledTimes(2))
+    expect(hanzi.writer.setCharacter).toHaveBeenNthCalledWith(1, character)
+    expect(hanzi.writer.setCharacter).toHaveBeenNthCalledWith(2, character)
+    expect(loadSettled).toBe(false)
+
+    createSideEffect.resolve()
+    await Promise.resolve()
     expect(loadSettled).toBe(false)
 
     ready.resolve()
@@ -379,6 +409,61 @@ describe('writer adapter', () => {
     supersededSetCharacter.resolve()
     await expect(staleLoad).rejects.toBeInstanceOf(WritingOperationCancelled)
     expect(outcomeBeforeLibrarySettlement).toBeInstanceOf(WritingOperationCancelled)
+  })
+
+  it('stays explicitly not ready throughout a pending and failed replacement load', async () => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    try {
+      const adapter = createWriterAdapter(document.createElement('div'), {})
+      await adapter.load(character)
+      const originalQuiz = adapter.startQuiz()
+      const replacementFetch = pending<Response>()
+      vi.mocked(fetch).mockImplementationOnce(() => replacementFetch.promise)
+
+      const replacement = adapter.load(otherCharacter)
+      await expect(originalQuiz).rejects.toBeInstanceOf(WritingOperationCancelled)
+      hanzi.writer.setCharacter.mockClear()
+      hanzi.writer.quiz.mockClear()
+      hanzi.writer.cancelQuiz.mockClear()
+      hanzi.writer.animateCharacter.mockClear()
+      hanzi.writer.highlightStroke.mockClear()
+
+      const pendingOperations = invokeReadyOperations(adapter)
+      for (const operation of pendingOperations) {
+        await expect(operation).rejects.toMatchObject({ code: 'WRITING_OPERATION_CANCELLED' })
+      }
+      expect(hanzi.writer.setCharacter).not.toHaveBeenCalled()
+      expect(hanzi.writer.quiz).not.toHaveBeenCalled()
+      expect(hanzi.writer.cancelQuiz).not.toHaveBeenCalled()
+      expect(hanzi.writer.animateCharacter).not.toHaveBeenCalled()
+      expect(hanzi.writer.highlightStroke).not.toHaveBeenCalled()
+
+      replacementFetch.resolve(response({ message: 'missing' }, 404))
+      await expect(replacement).rejects.toBeInstanceOf(WritingDataUnavailable)
+
+      const failedOperations = invokeReadyOperations(adapter)
+      for (const operation of failedOperations) {
+        await expect(operation).rejects.toMatchObject({ code: 'WRITING_OPERATION_CANCELLED' })
+      }
+      expect(hanzi.writer.setCharacter).not.toHaveBeenCalled()
+      expect(hanzi.writer.quiz).not.toHaveBeenCalled()
+      expect(hanzi.writer.cancelQuiz).not.toHaveBeenCalled()
+      expect(hanzi.writer.animateCharacter).not.toHaveBeenCalled()
+      expect(hanzi.writer.highlightStroke).not.toHaveBeenCalled()
+
+      void adapter.startQuiz()
+      void adapter.cancelActiveStroke()
+      void adapter.restartQuiz()
+      void adapter.animate()
+      void adapter.showHint()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+      expect(unhandled).toEqual([])
+      await adapter.dispose()
+    } finally {
+      process.off('unhandledRejection', onUnhandled)
+    }
   })
 
   it('settles a pending load during dispose and prevents post-dispose fetches', async () => {

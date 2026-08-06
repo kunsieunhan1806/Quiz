@@ -201,6 +201,34 @@ describe('WritingCanvas', () => {
     wrapper.unmount()
   })
 
+  it.each([
+    ['setCharacter', () => writing.adapter.load.mockRejectedValueOnce(new Error('writer load exploded'))],
+    ['animation', () => writing.adapter.animate.mockRejectedValueOnce(new Error('animation exploded'))],
+    ['quiz', () => writing.adapter.startQuiz.mockRejectedValueOnce(new Error('quiz exploded'))],
+  ])('announces a safe current-character message and handles a generic %s failure', async (_stage, arrangeFailure) => {
+    const unhandled: unknown[] = []
+    const onUnhandled = (reason: unknown) => { unhandled.push(reason) }
+    process.on('unhandledRejection', onUnhandled)
+    arrangeFailure()
+
+    const wrapper = mount(WritingCanvas, { props: { character } })
+    try {
+      await flushPromises()
+      await new Promise((resolve) => setTimeout(resolve, 0))
+
+      const status = wrapper.get('[role="status"]')
+      expect(status.attributes('aria-live')).toBe('polite')
+      expect(status.text()).toBe(`Không thể tiếp tục luyện viết chữ ${character}. Vui lòng thử lại.`)
+      expect(status.text()).not.toContain('dữ liệu nét')
+      expect(wrapper.emitted('unavailable')).toBeUndefined()
+      expect(wrapper.emitted('complete')).toBeUndefined()
+      expect(unhandled).toEqual([])
+    } finally {
+      wrapper.unmount()
+      process.off('unhandledRejection', onUnhandled)
+    }
+  })
+
   it('suppresses an old-character load completion that arrives after replacement', async () => {
     const oldLoad = pending<{ character: string; strokeCount: number }>()
     writing.adapter.load

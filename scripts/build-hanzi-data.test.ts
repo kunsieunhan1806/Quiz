@@ -1,6 +1,8 @@
+import { readFile, writeFile } from 'node:fs/promises'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { assertPathInside, validateHanziCharacterData } from './build-hanzi-data.js'
+import { assertPathInside, validateHanziCharacterData, verifyHanziData } from './build-hanzi-data.js'
 
 const validCharacterData = {
   strokes: ['M 0 0 L 1024 1024'],
@@ -52,5 +54,23 @@ describe('stroke-data path guard', () => {
     path.resolve('/safe/你.json'),
   ])('rejects a resolved path outside the expected root', (candidate) => {
     expect(() => assertPathInside(root, candidate, 'fixture')).toThrow(/fixture/)
+  })
+})
+
+describe('Hanzi data verification', () => {
+  it('reports malformed output JSON through verification without rewriting it', async () => {
+    const scriptsRoot = path.dirname(fileURLToPath(import.meta.url))
+    const outputPath = path.resolve(scriptsRoot, '../apps/web/public/hanzi-data/你.json')
+    const originalBytes = await readFile(outputPath)
+    const malformedBytes = Buffer.from('{"strokes": [', 'utf8')
+
+    try {
+      await writeFile(outputPath, malformedBytes)
+
+      await expect(verifyHanziData()).rejects.toThrow(/Invalid Hanzi character data .*file is not valid JSON/)
+      await expect(readFile(outputPath)).resolves.toEqual(malformedBytes)
+    } finally {
+      await writeFile(outputPath, originalBytes)
+    }
   })
 })

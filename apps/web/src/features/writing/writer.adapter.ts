@@ -121,7 +121,7 @@ export function createWriterAdapter(
 
   function requireReady(operation: string): { writer: HanziWriter; metadata: WritingCharacterMetadata } {
     if (disposed) throw cancellation(operation)
-    if (!writer || !current) throw new Error('Load a character before starting a writing operation')
+    if (!writer || !current) throw cancellation(operation)
     return { writer, metadata: current }
   }
 
@@ -182,6 +182,7 @@ export function createWriterAdapter(
     cancelLoadPromise('character replaced')
     cancelLocalOperations('character replaced')
     writer?.cancelQuiz()
+    current = null
     const operation = deferred<never>() as ActiveLoad
     operation.generation = loadGeneration
     operation.completion = Promise.resolve()

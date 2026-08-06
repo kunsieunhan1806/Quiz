@@ -62,7 +62,7 @@ async function runCharacter(character: string): Promise<void> {
       emit('unavailable', cause)
       return
     }
-    throw cause
+    liveMessage.value = `Kh\u00F4ng th\u1EC3 ti\u1EBFp t\u1EE5c luy\u1EC7n vi\u1EBFt ch\u1EEF ${character}. Vui l\u00F2ng th\u1EED l\u1EA1i.`
   }
 }
 

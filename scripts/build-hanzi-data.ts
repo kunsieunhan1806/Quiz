@@ -72,7 +72,7 @@ function parseCharacterData(bytes: Buffer, label: string): HanziCharacterData {
   try {
     parsed = JSON.parse(bytes.toString('utf8'))
   } catch {
-    invalidData(label, 'file is not valid JSON')
+    throw new Error(`Invalid Hanzi character data (${label}): file is not valid JSON`)
   }
   return validateHanziCharacterData(parsed, label)
 }
