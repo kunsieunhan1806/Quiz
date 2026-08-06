@@ -185,6 +185,28 @@ describe('deck deletion focus', () => {
 })
 
 describe('deck route and copy cancellation', () => {
+  it('offers only the approved flashcard and quiz entry contracts from deck detail', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json(publicDeck))
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
+      { path: '/study/:deckId/flashcards', name: 'study-flashcards', component: { template: '<div />' } },
+      { path: '/study/:deckId/quiz', name: 'study-quiz', component: { template: '<div />' } },
+    ] })
+    await router.push('/decks/public-1'); await router.isReady()
+    const push = vi.spyOn(router, 'push').mockResolvedValue()
+    const wrapper = mount(DeckDetailPage, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+    const actions = wrapper.findAll('.study-actions button')
+
+    expect(actions.map((button) => button.text())).toEqual(['Học flashcard', 'Làm quiz'])
+    await actions[0]!.trigger('click')
+    await actions[1]!.trigger('click')
+
+    expect(push).toHaveBeenNthCalledWith(1, { name: 'study-flashcards', params: { deckId: publicDeck.id } })
+    expect(push).toHaveBeenNthCalledWith(2, { name: 'study-quiz', params: { deckId: publicDeck.id } })
+    expect(wrapper.find('[data-study-route="writing"]').exists()).toBe(false)
+  })
+
   it('aborts the old detail request and uses a new signal when the route changes', async () => {
     let firstSignal: AbortSignal | null | undefined
     let observedAbort = false

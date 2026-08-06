@@ -24,12 +24,21 @@ const routes: RouteRecordRaw[] = [
   ] },
   { path: '/app', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'dashboard', component: PlaceholderPage },
-    { path: 'profile', name: 'profile', component: PlaceholderPage },
   ] },
   { path: '/decks', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'decks', component: DeckListPage },
     { path: 'new', name: 'deck-new', component: DeckEditorPage },
     { path: ':deckId/edit', name: 'deck-edit', component: DeckEditorPage },
+  ] },
+  { path: '/study', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: ':deckId/flashcards', name: 'study-flashcards', component: PlaceholderPage },
+    { path: ':deckId/quiz', name: 'study-quiz', component: PlaceholderPage },
+  ] },
+  { path: '/review', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: '', name: 'review', component: PlaceholderPage },
+  ] },
+  { path: '/profile', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: '', name: 'profile', component: PlaceholderPage },
   ] },
   { path: '/:pathMatch(.*)*', component: NotFoundPage },
 ]

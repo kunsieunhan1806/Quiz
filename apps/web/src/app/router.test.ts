@@ -25,7 +25,10 @@ describe('application routes', () => {
     expect(router.resolve({ name: 'deck-new' }).path).toBe('/decks/new')
     expect(router.resolve({ name: 'deck-detail', params: { deckId: 'starter' } }).path).toBe('/decks/starter')
     expect(router.resolve({ name: 'deck-edit', params: { deckId: 'starter' } }).path).toBe('/decks/starter/edit')
-    expect(router.resolve({ name: 'profile' }).path).toBe('/app/profile')
+    expect(router.resolve({ name: 'study-flashcards', params: { deckId: 'starter' } }).path).toBe('/study/starter/flashcards')
+    expect(router.resolve({ name: 'study-quiz', params: { deckId: 'starter' } }).path).toBe('/study/starter/quiz')
+    expect(router.resolve({ name: 'review' }).path).toBe('/review')
+    expect(router.resolve({ name: 'profile' }).path).toBe('/profile')
   })
 
   it('scrolls landing hash navigation to its target section', async () => {
@@ -76,6 +79,49 @@ describe('application routes', () => {
     await router.push('/app')
 
     expect(router.currentRoute.value.fullPath).toBe('/login?redirect=/app')
+  })
+
+  it.each([
+    '/study/starter/flashcards?direction=reverse#card-2',
+    '/study/starter/quiz?count=10#question-3',
+    '/review?deckId=starter#due-card',
+    '/app?period=7d#progress',
+    '/profile?section=timezone#settings',
+  ])('redirects unauthenticated study visits to login with the complete target %s', async (target) => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
+    const auth = useAuthStore(pinia)
+    auth.$reset()
+
+    await router.push(target)
+
+    expect(router.currentRoute.value).toMatchObject({ name: 'login', query: { redirect: target } })
+  })
+
+  it.each([
+    '/study/starter/flashcards',
+    '/study/starter/quiz',
+    '/review',
+    '/app',
+    '/profile',
+  ])('allows an authenticated learner to enter %s', async (target) => {
+    const auth = useAuthStore(pinia)
+    auth.$reset()
+    auth.user = { id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a7d', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' }
+    auth.accessToken = 'active-token'
+    auth.isBootstrapped = true
+
+    await router.push(target)
+
+    expect(router.currentRoute.value.path).toBe(target)
+  })
+
+  it('keeps public deck detail outside the authenticated AppLayout tree', () => {
+    const matched = router.resolve('/decks/public-deck').matched
+
+    expect(matched).toHaveLength(2)
+    expect(matched.some((record) => record.meta.requiresAuth)).toBe(false)
+    expect(matched[0]?.path).toBe('/')
+    expect(matched[1]?.name).toBe('deck-detail')
   })
 
   it('keeps public discovery and public deck detail available to guests', async () => {
