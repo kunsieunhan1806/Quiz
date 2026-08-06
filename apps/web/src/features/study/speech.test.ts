@@ -32,6 +32,7 @@ function speechWindow(voices: FakeVoice[]) {
       SpeechSynthesisUtterance: FakeUtterance,
     },
     synthesis,
+    listenerCount: () => listeners.size,
   }
 }
 
@@ -102,6 +103,44 @@ describe('speech adapter', () => {
 
     expect(synthesis.cancel).toHaveBeenCalledTimes(1)
     expect(fetchSpy).not.toHaveBeenCalled()
+  })
+
+  it('releases only its own voiceschanged listener on cancel and reattaches once when reused', () => {
+    const voices: FakeVoice[] = []
+    const exact = { lang: 'zh-CN', name: 'Loaded after reuse' }
+    const { value, synthesis, listenerCount } = speechWindow(voices)
+    const first = createSpeechAdapter(value)
+    const second = createSpeechAdapter(value)
+    expect(listenerCount()).toBe(2)
+
+    first.cancel()
+    first.cancel()
+    expect(listenerCount()).toBe(1)
+
+    first.speak('重新开始')
+    expect(listenerCount()).toBe(2)
+    first.speak('继续')
+    expect(listenerCount()).toBe(2)
+
+    voices.push(exact)
+    synthesis.dispatchVoicesChanged()
+    first.speak('后来')
+    expect(synthesis.speak.mock.calls.at(-1)?.[0]).toMatchObject({ voice: exact })
+
+    second.cancel()
+    expect(listenerCount()).toBe(1)
+    first.cancel()
+    expect(listenerCount()).toBe(0)
+  })
+
+  it('does not detach voiceschanged while internally cancelling prior speech for speak', () => {
+    const { value, listenerCount } = speechWindow([])
+    const adapter = createSpeechAdapter(value)
+
+    adapter.speak('一')
+    adapter.speak('二')
+
+    expect(listenerCount()).toBe(1)
   })
 })
 

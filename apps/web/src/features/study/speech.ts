@@ -9,6 +9,7 @@ type SpeechSynthesisLike<Utterance extends SpeechUtteranceLike> = {
   speak(utterance: Utterance): void
   getVoices(): SpeechSynthesisVoice[]
   addEventListener?(type: 'voiceschanged', listener: EventListener): void
+  removeEventListener?(type: 'voiceschanged', listener: EventListener): void
 }
 
 type SpeechEnvironment<Utterance extends SpeechUtteranceLike> = {
@@ -29,24 +30,47 @@ export function createSpeechAdapter<Utterance extends SpeechUtteranceLike = Spee
   const Utterance = environment.SpeechSynthesisUtterance
   const supported = Boolean(synthesis && Utterance)
   let voices: SpeechSynthesisVoice[] = []
+  let listenerAttached = false
 
   const refreshVoices = (): void => {
     if (!synthesis) return
     try { voices = synthesis.getVoices() } catch { voices = [] }
   }
 
+  const attachVoicesListener = (): void => {
+    if (!synthesis?.addEventListener || !synthesis.removeEventListener || listenerAttached) return
+    try {
+      synthesis.addEventListener('voiceschanged', refreshVoices)
+      listenerAttached = true
+    } catch { /* Progressive enhancement stays optional. */ }
+  }
+
+  const detachVoicesListener = (): void => {
+    if (!synthesis?.removeEventListener || !listenerAttached) return
+    try {
+      synthesis.removeEventListener('voiceschanged', refreshVoices)
+      listenerAttached = false
+    } catch { /* Progressive enhancement stays optional. */ }
+  }
+
   if (supported) {
     refreshVoices()
-    try { synthesis?.addEventListener?.('voiceschanged', refreshVoices) } catch { /* Progressive enhancement stays optional. */ }
+    attachVoicesListener()
+  }
+
+  const cancelSpeech = (): void => {
+    try { synthesis?.cancel() } catch { /* Browser speech failures must not block text study. */ }
   }
 
   const cancel = (): void => {
-    try { synthesis?.cancel() } catch { /* Browser speech failures must not block text study. */ }
+    cancelSpeech()
+    detachVoicesListener()
   }
 
   const speak = (text: string): boolean => {
     if (!synthesis || !Utterance) return false
-    cancel()
+    attachVoicesListener()
+    cancelSpeech()
     if (!text.trim()) return false
     refreshVoices()
     try {

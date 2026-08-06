@@ -23,9 +23,9 @@ export class StudyContextInvalidated extends Error {
   constructor(readonly cause?: unknown) { super('STUDY_CONTEXT_INVALIDATED') }
 }
 
-export class StudyInteractionPending extends Error {
-  readonly code = 'STUDY_INTERACTION_PENDING'
-  constructor() { super('STUDY_INTERACTION_PENDING') }
+export class StudyInteractionConflict extends Error {
+  readonly code = 'STUDY_INTERACTION_CONFLICT'
+  constructor() { super('STUDY_INTERACTION_CONFLICT') }
 }
 
 export class StudyStoreError extends Error {
@@ -72,8 +72,7 @@ export const useStudyStore = defineStore('study', () => {
   let completionResult: StudySessionDto | null = null
   let unloadCompletionSent = false
   const interactionKeys = new Map<string, string>()
-  const interactionPending = new Map<string, Promise<unknown>>()
-  const interactionResults = new Map<string, unknown>()
+  const interactionPending = new Map<string, { payloadIdentity: string; request: Promise<unknown> }>()
 
   function clearMemoryState(): void {
     activeSession.value = null
@@ -89,7 +88,6 @@ export const useStudyStore = defineStore('study', () => {
     unloadCompletionSent = false
     interactionKeys.clear()
     interactionPending.clear()
-    interactionResults.clear()
     dueRequestGeneration += 1
     quizRequestGeneration += 1
   }
@@ -183,7 +181,7 @@ export const useStudyStore = defineStore('study', () => {
 
   function completeSessionOnUnload(): void {
     const session = activeSession.value
-    if (!session || session.endedAt || completionPending || completionResult || unloadCompletionSent) return
+    if (!session || session.endedAt || completionResult || unloadCompletionSent) return
     try {
       captureActiveContext(session.id)
     } catch {
@@ -221,28 +219,32 @@ export const useStudyStore = defineStore('study', () => {
 
   function runInteraction<T>(
     identity: string,
+    payloadIdentity: string,
     expectedSessionId: string,
     operation: (idempotencyKey: string) => Promise<T>,
     publish: (result: T) => void,
   ): Promise<T> {
     const context = captureActiveContext(expectedSessionId)
-    if (interactionPending.has(identity)) return Promise.reject(new StudyInteractionPending())
-    if (interactionResults.has(identity)) return Promise.resolve(interactionResults.get(identity) as T)
+    const pending = interactionPending.get(identity)
+    if (pending) {
+      if (pending.payloadIdentity === payloadIdentity) return pending.request as Promise<T>
+      return Promise.reject(new StudyInteractionConflict())
+    }
     const idempotencyKey = interactionKeys.get(identity) ?? crypto.randomUUID()
     interactionKeys.set(identity, idempotencyKey)
     const request = operation(idempotencyKey).then((result) => {
       assertCurrentActive(context)
-      interactionResults.set(identity, result)
       completedItems.value += 1
       publish(result)
+      interactionKeys.delete(identity)
       return result
     }).catch((cause) => {
       assertCurrentActive(context, cause)
       throw cause
     }).finally(() => {
-      if (interactionPending.get(identity) === request) interactionPending.delete(identity)
+      if (interactionPending.get(identity)?.request === request) interactionPending.delete(identity)
     })
-    interactionPending.set(identity, request)
+    interactionPending.set(identity, { payloadIdentity, request })
     return request
   }
 
@@ -253,6 +255,7 @@ export const useStudyStore = defineStore('study', () => {
     const identity = interactionIdentity('flashcard', input.sessionId, input.cardId)
     return runInteraction(
       identity,
+      JSON.stringify({ sessionId: input.sessionId, deckId: input.deckId, cardId: input.cardId }),
       input.sessionId,
       (idempotencyKey) => studyApi.recordFlashcardAttempt(input, idempotencyKey, signal),
       () => undefined,
@@ -267,6 +270,7 @@ export const useStudyStore = defineStore('study', () => {
     const identity = interactionIdentity('rate', input.sessionId, cardId)
     return runInteraction(
       identity,
+      JSON.stringify({ sessionId: input.sessionId, rating: input.rating }),
       input.sessionId,
       (idempotencyKey) => studyApi.rateCard(cardId, input, idempotencyKey, signal),
       () => undefined,
@@ -300,6 +304,11 @@ export const useStudyStore = defineStore('study', () => {
     const identity = interactionIdentity('quiz-answer', input.sessionId, input.questionToken)
     return runInteraction(
       identity,
+      JSON.stringify({
+        sessionId: input.sessionId,
+        questionToken: input.questionToken,
+        selectedOptionId: input.selectedOptionId,
+      }),
       input.sessionId,
       (idempotencyKey) => studyApi.answerQuiz(input, idempotencyKey, signal),
       (result) => { lastQuizAnswer.value = result },
@@ -312,7 +321,6 @@ export const useStudyStore = defineStore('study', () => {
     const identity = interactionIdentity(kind, sessionId, itemId)
     if (interactionPending.has(identity)) return
     interactionKeys.delete(identity)
-    interactionResults.delete(identity)
   }
 
   return {

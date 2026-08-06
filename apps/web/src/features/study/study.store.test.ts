@@ -9,7 +9,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
-import { StudyContextInvalidated, StudyInteractionPending, useStudyStore } from './study.store'
+import { StudyContextInvalidated, useStudyStore } from './study.store'
 
 const userA = {
   id: '10000000-0000-4000-8000-000000000001',
@@ -166,7 +166,7 @@ describe('study store session lifecycle and retry ownership', () => {
     expect(keyAt(4)).not.toBe(skippedKey)
   })
 
-  it('locks a duplicate pending rating and increments completed items once', async () => {
+  it('coalesces an identical pending rating and increments completed items once', async () => {
     const pending = deferred<Response>()
     vi.mocked(fetch)
       .mockResolvedValueOnce(json(session(sessionA, deckA, 'FLASHCARD'), 201))
@@ -176,12 +176,76 @@ describe('study store session lifecycle and retry ownership', () => {
 
     const first = store.rateCard(cardA, { sessionId: sessionA, rating: 'GOOD' })
     const duplicate = store.rateCard(cardA, { sessionId: sessionA, rating: 'GOOD' })
-    await expect(duplicate).rejects.toBeInstanceOf(StudyInteractionPending)
     expect(fetch).toHaveBeenCalledTimes(2)
     pending.resolve(json(rateResult('70000000-0000-4000-8000-000000000003', cardA)))
-    await expect(first).resolves.toMatchObject({ cardId: cardA })
+    const settled = await Promise.allSettled([first, duplicate])
 
+    expect(settled).toEqual([
+      { status: 'fulfilled', value: rateResult('70000000-0000-4000-8000-000000000003', cardA) },
+      { status: 'fulfilled', value: rateResult('70000000-0000-4000-8000-000000000003', cardA) },
+    ])
     expect(store.completedItems).toBe(1)
+  })
+
+  it('rejects a changed rating while the current display mutation is pending', async () => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'REVIEW'), 201))
+      .mockImplementationOnce(() => pending.promise)
+    const store = useStudyStore()
+    await store.startSession({ mode: 'REVIEW', deckId: deckA })
+
+    const first = store.rateCard(cardA, { sessionId: sessionA, rating: 'GOOD' })
+    await expect(store.rateCard(cardA, { sessionId: sessionA, rating: 'HARD' })).rejects.toMatchObject({
+      code: 'STUDY_INTERACTION_CONFLICT',
+    })
+    expect(fetch).toHaveBeenCalledTimes(2)
+    pending.resolve(json(rateResult('70000000-0000-4000-8000-000000000008', cardA)))
+    await first
+  })
+
+  it('sends a later rating invocation with its changed payload and a fresh key after success', async () => {
+    const easy = {
+      ...rateResult('70000000-0000-4000-8000-000000000009', cardA),
+      rating: 'EASY' as const,
+      dueAt: '2026-08-08T17:30:00.000Z',
+      intervalDays: 3,
+      easeFactor: 2.65,
+    }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'REVIEW'), 201))
+      .mockResolvedValueOnce(json(rateResult('70000000-0000-4000-8000-000000000010', cardA)))
+      .mockResolvedValueOnce(json(easy))
+    const store = useStudyStore()
+    await store.startSession({ mode: 'REVIEW', deckId: deckA })
+
+    await store.rateCard(cardA, { sessionId: sessionA, rating: 'GOOD' })
+    const firstKey = keyAt(1)
+    await expect(store.rateCard(cardA, { sessionId: sessionA, rating: 'EASY' })).resolves.toEqual(easy)
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(bodyAt(1)).toEqual({ sessionId: sessionA, rating: 'GOOD' })
+    expect(bodyAt(2)).toEqual({ sessionId: sessionA, rating: 'EASY' })
+    expect(keyAt(2)).not.toBe(firstKey)
+    expect(store.completedItems).toBe(2)
+  })
+
+  it('records a later flashcard invocation with a fresh key instead of replaying a successful local result', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'FLASHCARD'), 201))
+      .mockResolvedValueOnce(json(attempt('70000000-0000-4000-8000-000000000011')))
+      .mockResolvedValueOnce(json(attempt('70000000-0000-4000-8000-000000000012')))
+    const store = useStudyStore()
+    await store.startSession({ mode: 'FLASHCARD', deckId: deckA })
+    const input = { sessionId: sessionA, deckId: deckA, cardId: cardA }
+
+    await store.recordFlashcardAttempt(input)
+    const firstKey = keyAt(1)
+    await expect(store.recordFlashcardAttempt(input)).resolves.toEqual(attempt('70000000-0000-4000-8000-000000000012'))
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(keyAt(2)).not.toBe(firstKey)
+    expect(store.completedItems).toBe(2)
   })
 
   it('reuses the rating key after failure but changes it for a different displayed card', async () => {
@@ -285,7 +349,7 @@ describe('study store session lifecycle and retry ownership', () => {
     expect(store.quizQuestions).toEqual([])
   })
 
-  it('reuses an answer key after failure, locks duplicate pending answers, and changes key for the next question', async () => {
+  it('reuses an answer key after failure, coalesces duplicate pending answers, and changes key for the next question', async () => {
     const pending = deferred<Response>()
     vi.mocked(fetch)
       .mockResolvedValueOnce(json(session(sessionA, deckA, 'QUIZ'), 201))
@@ -297,14 +361,63 @@ describe('study store session lifecycle and retry ownership', () => {
     const input = { sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionA }
     await store.answerQuiz(input).catch(() => undefined)
     const retry = store.answerQuiz(input)
-    await expect(store.answerQuiz(input)).rejects.toBeInstanceOf(StudyInteractionPending)
+    const duplicate = store.answerQuiz(input)
     pending.resolve(json(answerResult))
-    await retry
+    await expect(Promise.all([retry, duplicate])).resolves.toEqual([answerResult, answerResult])
     await store.answerQuiz({ sessionId: sessionA, questionToken: tokenB, selectedOptionId: optionB })
 
     expect(keyAt(2)).toBe(keyAt(1))
     expect(keyAt(3)).not.toBe(keyAt(2))
     expect(store.completedItems).toBe(2)
+  })
+
+  it('sends a later answer selection with a fresh key instead of returning the prior local result', async () => {
+    const changedAnswer = {
+      ...answerResult,
+      attemptId: '70000000-0000-4000-8000-000000000013',
+      isCorrect: false,
+    }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'QUIZ'), 201))
+      .mockResolvedValueOnce(json(answerResult))
+      .mockResolvedValueOnce(json(changedAnswer))
+    const store = useStudyStore()
+    await store.startSession({ mode: 'QUIZ', deckId: deckA })
+
+    await store.answerQuiz({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionA })
+    const firstKey = keyAt(1)
+    await expect(store.answerQuiz({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionB })).resolves.toEqual(changedAnswer)
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(bodyAt(2)).toEqual({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionB })
+    expect(keyAt(2)).not.toBe(firstKey)
+    expect(store.lastQuizAnswer).toEqual(changedAnswer)
+    expect(store.completedItems).toBe(2)
+  })
+
+  it('reuses the same answer key after a lost response so a changed retry reaches server conflict', async () => {
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'QUIZ'), 201))
+      .mockRejectedValueOnce(new Error('lost response'))
+      .mockResolvedValueOnce(json({
+        error: {
+          code: 'IDEMPOTENCY_CONFLICT',
+          message: 'Khóa idempotency đã được dùng cho một yêu cầu khác.',
+          details: null,
+          requestId: '70000000-0000-4000-8000-000000000014',
+        },
+      }, 409))
+    const store = useStudyStore()
+    await store.startSession({ mode: 'QUIZ', deckId: deckA })
+
+    await store.answerQuiz({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionA }).catch(() => undefined)
+    await expect(store.answerQuiz({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionB })).rejects.toMatchObject({
+      status: 409,
+      code: 'IDEMPOTENCY_CONFLICT',
+    })
+
+    expect(keyAt(2)).toBe(keyAt(1))
+    expect(bodyAt(2)).toEqual({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionB })
   })
 
   it('drops late session, due, attempt, and quiz results after logout and clears all memory state', async () => {
@@ -404,6 +517,40 @@ describe('study store session lifecycle and retry ownership', () => {
     store.completeSessionOnUnload()
     expect(fetch).toHaveBeenCalledTimes(4)
     expect(String(vi.mocked(fetch).mock.calls[3]?.[0])).toContain(sessionB)
+  })
+
+  it('dispatches keepalive completion while ordinary completion is pending without publishing across a newer session', async () => {
+    const normalCompletion = deferred<Response>()
+    const unloadCompletion = deferred<Response>()
+    const closed = { ...session(sessionA, deckA, 'FLASHCARD'), endedAt: now, durationSeconds: 9, completedItems: 5 }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(session(sessionA, deckA, 'FLASHCARD'), 201))
+      .mockImplementationOnce(() => normalCompletion.promise)
+      .mockImplementationOnce(() => unloadCompletion.promise)
+      .mockResolvedValueOnce(json(session(sessionB, deckB, 'QUIZ'), 201))
+    const store = useStudyStore()
+    await store.startSession({ mode: 'FLASHCARD', deckId: deckA })
+    store.completedItems = 5
+
+    const normal = store.completeSession()
+    store.completeSessionOnUnload()
+
+    expect(fetch).toHaveBeenCalledTimes(3)
+    expect(vi.mocked(fetch).mock.calls[1]?.[1]?.keepalive).toBeUndefined()
+    expect(vi.mocked(fetch).mock.calls[2]?.[1]?.keepalive).toBe(true)
+    expect(String(vi.mocked(fetch).mock.calls[1]?.[0])).toContain(sessionA)
+    expect(String(vi.mocked(fetch).mock.calls[2]?.[0])).toContain(sessionA)
+    expect(bodyAt(1)).toEqual({ completedItems: 5 })
+    expect(bodyAt(2)).toEqual({ completedItems: 5 })
+
+    await store.startSession({ mode: 'QUIZ', deckId: deckB })
+    unloadCompletion.resolve(json(closed))
+    normalCompletion.resolve(json(closed))
+
+    await expect(normal).rejects.toBeInstanceOf(StudyContextInvalidated)
+    await Promise.resolve()
+    expect(store.activeSession?.id).toBe(sessionB)
+    expect(store.completedItems).toBe(0)
   })
 
   it('does not send unload completion after logout has synchronously reset the session', async () => {
