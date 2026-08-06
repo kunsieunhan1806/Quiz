@@ -2,6 +2,6 @@ import { configDefaults, defineConfig } from 'vitest/config'
 
 export default defineConfig({
   test: {
-    exclude: [...configDefaults.exclude, 'test/**/*.integration.test.ts', 'test/authorization.test.ts'],
+    exclude: [...configDefaults.exclude, '**/dist/**', 'test/**/*.integration.test.ts', 'test/authorization.test.ts'],
   },
 })
