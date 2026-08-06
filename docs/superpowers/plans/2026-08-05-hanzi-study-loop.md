@@ -20,6 +20,7 @@
 - Web Speech is progressive enhancement for study; absence of a `zh-CN` voice never blocks text study.
 - Preserve phase-1 visual tokens, keyboard accessibility, stable saved-card UUIDs, and the official seed card identities.
 - GET routes are read-only. They must not create `ReviewState`, `StudyAttempt`, or `StudySession` records.
+- Every deck/study transaction follows one global order: resolve required IDs without locks, then lock `User` → `Deck` when present → `StudySession` when present → `Card` plus `ReviewState`, or `QuizQuestionSnapshot`; make no authorization or mutation decision from the nonlocking reads, and revalidate all identities, ownership, visibility, relationships, modes, and open state after the locks are held.
 - Commit one independently tested deliverable per task. Do not combine task commits.
 
 ## Locked File Additions
@@ -63,8 +64,8 @@ prisma/migrations/20260806090000_add_study_loop/migration.sql
 
 **Interfaces:**
 - Produces enums `StudyMode`, `ReviewRating`, and `QuizQuestionType`.
-- Produces models `ReviewState`, `StudyAttempt`, `StudySession`, and `QuizQuestionSnapshot`.
-- Produces unique keys `(userId, cardId)`, `(userId, idempotencyKey)`, `(userId, quizQuestionJti)`, and quiz snapshot `jti`/`tokenHash`.
+- Produces models `ReviewState`, `StudyAttempt`, `StudySession`, `QuizIssuance`, and `QuizQuestionSnapshot`.
+- Produces unique keys `(userId, cardId)`, attempt `(userId, idempotencyKey)`, issuance `(userId, idempotencyKey)`, `(userId, quizQuestionJti)`, issuance `sessionId`, and quiz snapshot `jti`/`tokenHash`.
 - Preserves every pre-existing `User`, `Deck`, and `Card` UUID and never creates review state during migration or reseeding.
 
 - [ ] **Step 1: Write the failing relational and migration tests**
@@ -72,13 +73,18 @@ prisma/migrations/20260806090000_add_study_loop/migration.sql
 Add explicit tests with these fixtures and assertions:
 
 ```ts
-it('allows the same retry UUID for different users but not twice for one user', async () => {
+it('scopes attempt and quiz-issuance retry UUIDs to a user', async () => {
   const key = randomUUID()
   const first = await createAttemptFixture({ userId: userA.id, idempotencyKey: key })
   await expect(createAttemptFixture({ userId: userB.id, idempotencyKey: key })).resolves.toBeDefined()
   await expect(createAttemptFixture({ userId: userA.id, idempotencyKey: key }))
     .rejects.toMatchObject({ code: 'P2002' })
   expect(first.idempotencyKey).toBe(key)
+  await createQuizIssuanceFixture({ userId: userA.id, sessionId: sessionA.id, idempotencyKey: key })
+  await expect(createQuizIssuanceFixture({ userId: userB.id, sessionId: sessionB.id, idempotencyKey: key }))
+    .resolves.toBeDefined()
+  await expect(createQuizIssuanceFixture({ userId: userA.id, sessionId: sessionC.id, idempotencyKey: key }))
+    .rejects.toMatchObject({ code: 'P2002' })
 })
 
 it('applies the complete migration chain to an empty public schema', async () => {
@@ -158,6 +164,7 @@ model StudySession {
   user            User           @relation(fields: [userId], references: [id], onDelete: Cascade)
   deck            Deck?          @relation(fields: [deckId], references: [id], onDelete: SetNull)
   attempts        StudyAttempt[]
+  quizIssuance    QuizIssuance?
   quizQuestions   QuizQuestionSnapshot[]
   @@index([userId, startedAt])
 }
@@ -187,10 +194,28 @@ model StudyAttempt {
   @@index([cardId])
 }
 
+model QuizIssuance {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  userId             String                 @db.Uuid
+  sessionId          String                 @unique @db.Uuid
+  idempotencyKey     String                 @db.Uuid
+  requestHash        String                 @db.Char(64)
+  responseCiphertext Bytes                  @db.ByteA
+  responseNonce      Bytes                  @db.ByteA
+  responseTag        Bytes                  @db.ByteA
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session            StudySession           @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questions          QuizQuestionSnapshot[]
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+  @@unique([userId, idempotencyKey])
+}
+
 model QuizQuestionSnapshot {
   id              String           @id @default(uuid()) @db.Uuid
   jti             String           @unique @db.Uuid
   tokenHash       String           @unique @db.Char(64)
+  issuanceId      String           @db.Uuid
   userId          String           @db.Uuid
   deckId          String?          @db.Uuid
   cardId          String?          @db.Uuid
@@ -202,17 +227,18 @@ model QuizQuestionSnapshot {
   correctOptionId String
   explanation     String
   expiresAt       DateTime
+  issuance        QuizIssuance     @relation(fields: [issuanceId], references: [id], onDelete: Cascade)
   user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   deck            Deck?            @relation(fields: [deckId], references: [id], onDelete: SetNull)
   card            Card?            @relation(fields: [cardId], references: [id], onDelete: SetNull)
   session         StudySession?     @relation(fields: [sessionId], references: [id], onDelete: SetNull)
   createdAt       DateTime          @default(now())
-  @@unique([sessionId, position])
+  @@unique([issuanceId, position])
   @@index([userId, expiresAt])
 }
 ```
 
-`startedAt` and `answeredAt` deliberately have no database `now()` default: the API writes the injected `Clock` instant so tests and production use the same path. `resultSnapshot` stores the exact successful response DTO for byte-equivalent semantic replay; it never contains secrets.
+Add inverse `quizIssuances`/`quizQuestions` relations to `User`. `startedAt` and `answeredAt` deliberately have no database `now()` default: the API writes the injected `Clock` instant so tests and production use the same path. `StudyAttempt.resultSnapshot` stores the exact successful answer/rating DTO for byte-equivalent semantic replay; it never contains secrets. `QuizIssuance` stores request identity plus only AES-GCM ciphertext/nonce/tag for the recoverable response—never plaintext question tokens or plaintext response JSON.
 
 - [ ] **Step 4: Write the migration SQL and verify fresh plus upgrade paths**
 
@@ -310,13 +336,16 @@ git commit -m "feat: add spaced repetition scheduler"
 - Create: `apps/api/src/modules/study/study.repository.ts`
 - Create: `apps/api/src/modules/study/study.service.ts`
 - Create: `apps/api/src/modules/study/study.routes.ts`
+- Modify: `apps/api/src/modules/decks/deck.repository.ts`
 - Modify: `packages/shared/src/index.ts`, `packages/shared/src/errors.ts`
 - Modify: `apps/api/src/errors.ts`, `apps/api/src/app.ts`, `apps/api/test/database.ts`
+- Modify: `apps/api/test/deck-lock-harness.ts`
 - Test: `apps/api/src/modules/study/clock.test.ts`
 - Test: `apps/api/test/review.integration.test.ts`
 - Test: `apps/api/test/study-attempts.integration.test.ts`
 - Test: `apps/api/test/study-sessions.integration.test.ts`
 - Test: `apps/api/test/study-concurrency.integration.test.ts`
+- Test: `apps/api/test/study-deck-concurrency.integration.test.ts`
 - Test: `apps/api/test/study-stats.integration.test.ts`
 
 **Interfaces:**
@@ -394,7 +423,7 @@ type DashboardStats = {
 }
 ```
 
-For every response DTO above, export a same-named TypeBox schema (`StudySessionDto`, `StudyAttemptResult`, `RateCardResult`, `DueReviewItem`, `DueReviewResponse`, `SevenDayPoint`, and `DashboardStats`) and derive the TypeScript type with `Static<typeof Schema>`; do not maintain handwritten response types beside schemas. Register request and response schemas on every Fastify study route so runtime serialization and the web import use the same contract.
+For every response DTO above, export a same-named TypeBox schema (`StudySessionDto`, `StudyAttemptResult`, `RateCardResult`, `DueReviewItem`, `DueReviewResponse`, `SevenDayPoint`, and `DashboardStats`) and derive the TypeScript type with `Static<typeof Schema>`; do not maintain handwritten response types beside schemas. `SevenDayPoint.studiedMinutes`/`attempts` and both seven-day totals are non-negative integers, while `accuracyPercent` is null or an integer 0–100. Register request and response schemas on every Fastify study route so runtime serialization and the web import use the same contract.
 
 `sevenDaySeries` always contains exactly seven ascending local `YYYY-MM-DD` dates ending today. Add `deckId`, `cardId`, `sessionId`, `mode`, `rating`, `completedItems`, `limit`, `questionCount`, `questionToken`, `selectedOptionId`, and `idempotency-key` to `ApiValidationField` and the API safe-validation allowlist.
 
@@ -411,13 +440,14 @@ Use a fixed clock `2026-08-05T17:30:00.000Z` and assert:
 - `/study/attempts` records one `FLASHCARD` attempt with `rating = null`, `isCorrect = null`, and metadata `{ revealed: true }`. Same user/key/body replays the exact stored `StudyAttemptResult`; same user/key/different card is `IDEMPOTENCY_CONFLICT`; another user may use the same key.
 - Rating locks and upserts review state, records one attempt, and updates streak atomically. Same key/body returns the original `dueAt` and attempt ID without a second schedule or streak update.
 - Using separate database connections, two simultaneous ratings on different cards for one user both persist and produce one correct streak transition. Two simultaneous retries with one key create one attempt. Simultaneous completion calls close once.
-- Stats have seven local-day buckets, accuracy only from `isCorrect !== null`, duration only from closed sessions, no abandoned-session minutes, and recent decks limited to five accessible decks ordered by `lastStudiedAt DESC, id ASC`. A formerly public foreign deck made private after study is omitted; no GET performs writes.
+- Extend the landed lock harness to observe waits on `User`, `Deck`, `StudySession`, `Card`, `ReviewState`, and `QuizQuestionSnapshot`, capture PostgreSQL SQLSTATE, and fail immediately on `40P01`. Run rating against deck delete, rating against aggregate update/card replacement, and quiz answer against deck delete with each competitor deliberately released first in separate cases. Rating wins → its attempt/schedule commits before delete/update; deck mutation wins → rating returns the post-lock `DECK_NOT_FOUND`/`CARD_NOT_FOUND` outcome and creates no attempt. An issued quiz snapshot remains scoreable after delete, so quiz answer returns the same snapshot-scored result in either release order. Every case must finish below the harness timeout, contain no `40P01`, and leave foreign keys/state consistent.
+- Stats derive seven IANA-local dates ending on the injected-clock date and exact adjacent UTC interval boundaries. Attempts use `answeredAt`; closed-session duration uses `endedAt`; every event belongs to the one `[boundary[i], boundary[i+1])` bucket containing its authoritative instant. Accuracy uses only in-window attempts with `isCorrect !== null`, with `true / non-null` population and nearest-integer rounding. Duration seconds aggregate inside each bucket before minute rounding. Include sub-minute, cross-midnight, exact-boundary, and DST tests, and require series sums to equal returned totals. Abandoned sessions contribute zero. Recent decks remain limited to five accessible decks ordered by `lastStudiedAt DESC, id ASC`; a formerly public foreign deck made private after study is omitted; no GET performs writes.
 
 Run:
 
 ```powershell
 npm run test -w apps/api -- clock.test.ts
-npm run test:integration -w apps/api -- review.integration.test.ts study-attempts.integration.test.ts study-sessions.integration.test.ts study-concurrency.integration.test.ts study-stats.integration.test.ts
+npm run test:integration -w apps/api -- review.integration.test.ts study-attempts.integration.test.ts study-sessions.integration.test.ts study-concurrency.integration.test.ts study-deck-concurrency.integration.test.ts study-stats.integration.test.ts
 ```
 
 Expected: FAIL because the contracts, routes, and services are missing.
@@ -437,13 +467,18 @@ Unit-test Bangkok midnight, `America/New_York` spring-forward and fall-back inst
 
 - [ ] **Step 4: Implement deterministic locks and the shared attempt path**
 
-Every transaction that can update a streak must lock rows in this order:
+Before opening the write transaction, use ordinary `SELECT` calls only to resolve the UUIDs needed to request locks: authenticated user, deck, session, card/review state, or quiz snapshot. These reads are hints only; do not authorize, return, or mutate from them. Inside the transaction, use this global order across both the landed deck repository and study repository:
 
-1. `SELECT ... FROM "User" WHERE id = $userId FOR UPDATE`.
-2. The owned `StudySession` row, when present, `FOR UPDATE`.
-3. The operation row: `ReviewState`/`Card` for rating or `QuizQuestionSnapshot` for quiz.
+1. Lock the authenticated/acting `User` row with `FOR UPDATE`.
+2. Lock the existing `Deck` row when the operation has a deck, with `FOR UPDATE`.
+3. Lock the owned `StudySession` row when present, with `FOR UPDATE`.
+4. Lock the leaf rows: `Card` then its `ReviewState`, or `QuizQuestionSnapshot`, with `FOR UPDATE`.
 
-Never acquire these locks in the reverse order. Under the user lock, compute a SHA-256 request fingerprint over canonical JSON prefixed by an operation domain such as `hanzi-study-attempt:v1\0flashcard\0`, `...\0rate\0`, or `...\0quiz-answer\0`. The fingerprint excludes the idempotency key itself.
+After acquiring locks, re-read and revalidate user existence, deck owner/current visibility, session owner/open/mode/deck, card's current deck, review-state identity, and snapshot owner/session/jti/expiry. If a hinted row disappeared or changed, return the same safe domain error as a fresh request. Never acquire these locks in reverse order and never lock another `User` after locking a `Deck`.
+
+Refactor landed `updateAggregateOwned`, `updateOwned`, `deleteOwned`, `replaceCardsOwned`, `copyPublic`, and aggregate creation as applicable to lock the acting user before any existing deck; their nonlocking deck lookup may discover `ownerId`/visibility but must be revalidated under the deck lock. Card synchronization runs only after `User` and `Deck` locks. Study rating, plain attempts, completion, quiz issuance, and quiz answers use the same order; a deleted snapshot's nullable deck skips step 2 but still revalidates the issued snapshot under its leaf lock.
+
+Under the user lock, compute a SHA-256 request fingerprint over canonical JSON prefixed by an operation domain such as `hanzi-study-attempt:v1\0flashcard\0`, `...\0rate\0`, or `...\0quiz-answer\0`. The fingerprint excludes the idempotency key itself.
 
 Implement one internal path:
 
@@ -465,13 +500,19 @@ Normalize the accepted UUID header to lowercase before lookup. Canonical JSON re
 
 Start sessions at `clock.now()`. Validate visible deck access with the landed rule `ownerId = userId OR visibility = PUBLIC`; then apply the mode/deck matrix before insert.
 
-Complete sessions with a user-owned `FOR UPDATE` lookup. If already closed, return its persisted DTO. Otherwise set `endedAt = clock.now()`, `durationSeconds = min(7200, max(0, floor((endedAt-startedAt)/1000)))`, and the first request's `completedItems`. This is server-clock, first-close-wins behavior.
+Complete sessions by resolving the session's current `deckId` without a lock, then locking `User` → that `Deck` when non-null → the user-owned `StudySession` and revalidating all three. If already closed, return its persisted DTO. Otherwise set `endedAt = clock.now()`, `durationSeconds = min(7200, max(0, floor((endedAt-startedAt)/1000)))`, and the first request's `completedItems`. This is server-clock, first-close-wins behavior.
 
 Due queries must join existing `ReviewState`; never `upsert` during GET. Rating may create the first state from `{ intervalDays: 0, easeFactor: 2.5, repetitions: 0, lapses: 0 }`, calls Task 2 with the single captured `now`, and persists review state, attempt, result snapshot, and streak atomically.
 
 - [ ] **Step 6: Implement seven-day stats and recent-deck visibility**
 
-Calculate the seven calendar labels in user timezone and query UTC boundaries derived from those labels. Sum closed `StudySession.durationSeconds`; group attempts by the local `answeredAt` date; calculate accuracy from attempts whose `isCorrect` is non-null. `dueCount` uses the same global membership predicate as `/review/due`.
+Capture one `asOf = clock.now()` instant. In `User.timezone`, derive local dates `D-6, D-5, …, D` where `D` contains `asOf`, plus sentinel `D+1`. Convert the start of each of those eight local dates to UTC boundary instants with the IANA zone; never add `86_400_000` milliseconds to obtain the next boundary. Each returned date `D-i` represents `[boundary[i], boundary[i+1])`, start inclusive and end exclusive. Query only the overall `[boundary[0], boundary[7])` window, then assign by authoritative instant so an event exactly at the final boundary is excluded.
+
+For attempts, bucket every `StudyAttempt.answeredAt` in the window. `SevenDayPoint.attempts` is that bucket count and `attemptsLastSevenDays = sum(sevenDaySeries[*].attempts)`. Accuracy's denominator is the count of those same in-window attempts where `isCorrect` is non-null; its numerator is the count where `isCorrect === true`; return null for denominator 0, otherwise `Math.round(100 * numerator / denominator)` (therefore 1/3 = 33 and 2/3 = 67). Ratings and plain flips remain in attempt totals but are excluded from accuracy because correctness is null.
+
+For time, include only sessions with non-null `endedAt` and `durationSeconds`. Assign the whole capped `durationSeconds` value to the bucket containing `endedAt`, even when `startedAt` was on the prior local date; do not split a session at midnight. Sum integer seconds per bucket first, then compute that bucket's integer `studiedMinutes = Math.floor((bucketSeconds + 30) / 60)`. Finally define `studiedMinutesLastSevenDays = sum(sevenDaySeries[*].studiedMinutes)`, not a separately rounded grand-total seconds value, guaranteeing the displayed series equals the total.
+
+Test 29 seconds → 0 minutes, 30 seconds → 1, two 20-second sessions in one bucket → 1 after pre-round aggregation, and two 29-second sessions on different dates → 0 total. A session crossing local midnight is assigned wholly to its `endedAt` date. For `America/New_York`, assert spring-forward and fall-back boundary arrays have the correct 23/25-hour adjacent interval, and attempts/sessions one millisecond before, exactly at, and one millisecond after boundaries land in the specified bucket or outside the window. `dueCount` uses `asOf` and the same global membership predicate as `/review/due`.
 
 Recent decks come from attempts with non-null deck IDs, then re-check current visibility (`ownerId = userId OR visibility = PUBLIC`) at read time. Omit deleted/inaccessible decks, require non-null `lastStudiedAt`, limit to five, and calculate each deck's due count only from that user's existing review states.
 
@@ -479,11 +520,11 @@ Recent decks come from attempts with non-null deck IDs, then re-check current vi
 
 ```powershell
 npm run test -w apps/api -- clock.test.ts
-npm run test:integration -w apps/api -- review.integration.test.ts study-attempts.integration.test.ts study-sessions.integration.test.ts study-concurrency.integration.test.ts study-stats.integration.test.ts
+npm run test:integration -w apps/api -- review.integration.test.ts study-attempts.integration.test.ts study-sessions.integration.test.ts study-concurrency.integration.test.ts study-deck-concurrency.integration.test.ts study-stats.integration.test.ts
 npm run typecheck
 ```
 
-Expected: PASS, including exact replay, payload conflict, user-first concurrency, no-write GETs, DST, first-close-wins, and recent visibility.
+Expected: PASS, including exact replay, payload conflict, global lock ordering, deterministic rating/deck and quiz/deck race outcomes without SQLSTATE `40P01`, no-write GETs, DST, first-close-wins, and recent visibility.
 
 - [ ] **Step 8: Commit**
 
@@ -499,7 +540,10 @@ git commit -m "feat: add review sessions streaks and stats"
 **Files:**
 - Create: `apps/api/src/modules/study/quiz-generator.ts`
 - Create: `apps/api/src/modules/study/quiz-generator.test.ts`
+- Create: `apps/api/src/modules/study/quiz-issuance-crypto.ts`
+- Create: `apps/api/src/modules/study/quiz-issuance-crypto.test.ts`
 - Modify: `packages/shared/src/study.ts`
+- Modify: `apps/api/src/app.ts`
 - Modify: `apps/api/src/modules/study/study.repository.ts`
 - Modify: `apps/api/src/modules/study/study.service.ts`
 - Modify: `apps/api/src/modules/study/study.routes.ts`
@@ -507,8 +551,9 @@ git commit -m "feat: add review sessions streaks and stats"
 
 **Interfaces:**
 - Produces `generateDeckQuiz(cards, options): GeneratedQuizQuestion[]`.
+- Produces authenticated `encryptQuizIssuanceResponse`/`decryptQuizIssuanceResponse` helpers using only Node `crypto`.
 - Produces `POST /api/v1/study/quiz` and `POST /api/v1/study/quiz/answer`.
-- Uses server `QuizQuestionSnapshot` rows and an opaque 256-bit random `questionToken`; correct answers never appear in pre-answer DTOs or token contents.
+- Requires `Idempotency-Key` for quiz issuance, persists tenant-scoped `QuizIssuance`, and encrypts the recoverable issuance response so concurrent/lost-response retries return the exact same opaque 256-bit `questionToken` values; correct answers never appear in pre-answer DTOs or token contents.
 - Reuses Task 3 `executeIdempotentAttempt`; quiz answering does not implement a second attempt-write path.
 
 - [ ] **Step 1: Define the exact quiz DTOs and write failing pure tests**
@@ -530,29 +575,39 @@ type QuizAnswerResult = StudyAttemptResult & {
 }
 ```
 
-Add TypeBox schemas with UUIDs, `questionCount` integer 1–50, `questionToken` base64url length 43, `selectedOptionId` UUID, and `additionalProperties: false`.
+Add TypeBox schemas with UUIDs, `questionCount` integer 1–50, `questionToken` base64url length 43, `selectedOptionId` UUID, and `additionalProperties: false`. Register `IdempotencyHeaders` on both `POST /study/quiz` and `POST /study/quiz/answer`.
 
 Pure tests assert deterministic question/type/card ordering from domain-separated seed `hanzi-study-quiz-seed:v1\0${userId}\0${deckId}\0${sessionId}`, four options when four distinct display values exist, all distinct values for two or three, and omission of a question type when fewer than two distinct display values exist. Include cards with duplicate `meaningVi`, duplicate `pinyin`, and duplicate `hanzi`; no question may display duplicate labels even when their source card IDs differ. Assert the public mapper has no correct ID or explanation.
 
+Crypto-helper tests round-trip an exact `CreateDeckQuizResult`, prove two encryptions use different nonces/ciphertexts, prove neither ciphertext nor persisted fields contain the known token string, and reject one-bit ciphertext/tag changes, wrong AAD, wrong JWT secret, and a key derived with any other HKDF info string.
+
 - [ ] **Step 2: Verify generator failure**
 
-Run: `npm run test -w apps/api -- quiz-generator.test.ts`
+Run: `npm run test -w apps/api -- quiz-generator.test.ts quiz-issuance-crypto.test.ts`
 
-Expected: FAIL because the generator is absent.
+Expected: FAIL because the generator and issuance crypto helper are absent.
 
-- [ ] **Step 3: Implement deterministic generation and snapshot issuance**
+- [ ] **Step 3: Implement deterministic generation and encrypted retry-safe issuance**
 
-Derive the local PRNG state from SHA-256 of the exact seed domain above. Generate internal questions with a random UUID `jti`, random UUID option IDs, correct option ID, and Vietnamese explanation. The service validates an authenticated, user-owned, open `QUIZ` session whose `deckId` equals the requested visible deck.
+Derive the local PRNG state from SHA-256 of the exact seed domain above. Generate internal questions with a random UUID `jti`, random UUID option IDs, correct option ID, and Vietnamese explanation. The service validates an authenticated, user-owned, open `QUIZ` session whose `deckId` equals the requested visible deck. Hash canonical issuance body fields with domain `hanzi-study-quiz-issuance:v1\0` and normalize the required key to lowercase.
 
-For each question, generate `questionToken = base64url(randomBytes(32))`, store only `SHA-256("hanzi-study-quiz-token:v1\0" + questionToken)` plus the entire prompt/options/correct ID/explanation snapshot and a 15-minute server-clock expiry. Return the plaintext token once. The token is opaque random material, not a JWT and not a base64-encoded answer.
+For first issuance, follow the global lock order, create one `QuizIssuance`, then generate `questionToken = base64url(randomBytes(32))` per question and store only `SHA-256("hanzi-study-quiz-token:v1\0" + questionToken)` plus the entire prompt/options/correct ID/explanation snapshot and a 15-minute server-clock expiry. Tokens are opaque random material, not JWTs and not base64-encoded answers.
+
+Serialize the exact `CreateDeckQuizResult` as UTF-8 JSON and encrypt it with Node `aes-256-gcm`, a fresh 12-byte nonce, and AAD `hanzi-study-quiz-issuance-aad:v1\0${userId}\0${sessionId}\0${idempotencyKey}\0${requestHash}`. Derive the 32-byte encryption key with HKDF-SHA-256 from the already-required `JWT_ACCESS_SECRET`, salt `hanzi-study-quiz-issuance-salt:v1`, and info `hanzi-study-quiz-issuance-response:v1`; never use the raw JWT secret directly as an AES key. Persist ciphertext, nonce, and 16-byte tag in the same transaction as snapshots, never log the plaintext JSON/key/tokens, and return the in-memory response.
+
+For a retry with the same `(userId, Idempotency-Key)` and request hash, follow `User` → `Deck` → `StudySession` → snapshot lock order, revalidate the open issuance, decrypt/authenticate the ciphertext with the same AAD, validate the decrypted DTO against `CreateDeckQuizResult`, and return it exactly—question IDs, order, content, and opaque tokens included. `QuizIssuance` itself does not need a separate row lock because every issuance/replay for the user/session first holds the serializing `User` and `StudySession` locks. A changed body returns 409 `IDEMPOTENCY_CONFLICT`; a different key for the same session returns 409 `QUIZ_ALREADY_ISSUED`; an expired issuance returns 409 `QUIZ_ISSUANCE_EXPIRED`. Authentication/decryption/schema failure is a sanitized 500 `INTERNAL_ERROR`, never partial JSON or cryptographic detail.
 
 - [ ] **Step 4: Write failing API integration tests for hardened scoring**
 
-Assert authentication and visible-deck access; strict open `QUIZ` session/deck matching; malformed, unknown, or tampered token = 400 `QUIZ_QUESTION_INVALID`; expired snapshot = 409 `QUIZ_QUESTION_EXPIRED`; option not present in the snapshot = 400 `VALIDATION_FAILED`.
+Assert authentication and visible-deck access; required/malformed issuance key behavior; strict open `QUIZ` session/deck matching; malformed, unknown, or tampered token = 400 `QUIZ_QUESTION_INVALID`; expired snapshot = 409 `QUIZ_QUESTION_EXPIRED`; option not present in the snapshot = 400 `VALIDATION_FAILED`.
 
 Then assert:
 
 - Pre-answer JSON contains no `correctOptionId`, `explanation`, source card ID, or answer-bearing token payload.
+- If the first issuance response is lost, retrying the same key/body returns a deep-equal response including the exact same opaque tokens, and those tokens resolve their original snapshots.
+- Same issuance key with changed deck/session/count is `IDEMPOTENCY_CONFLICT`; a new key for the same session is `QUIZ_ALREADY_ISSUED`; an expired issuance is `QUIZ_ISSUANCE_EXPIRED`.
+- Two concurrent same-key issuance requests create exactly one `QuizIssuance` and one question set and return deep-equal responses. The later transaction waits on the global locks and enters decrypt/replay after the first commits; database uniqueness remains defense in depth and no Prisma error escapes.
+- Inspect raw `QuizIssuance`/`QuizQuestionSnapshot` columns and captured logs/error envelopes: no plaintext token or plaintext response may occur. Ciphertext must differ from plaintext, tampering with ciphertext/tag or deriving with a different HKDF info string must fail authentication and return only sanitized `INTERNAL_ERROR`.
 - Answering uses the snapshot even if the source card is edited, moved, the deck becomes private, or the source card/deck is deleted after issuance. Snapshot foreign keys become null, but the authenticated learner to whom it was issued can still score it until expiry.
 - Same `Idempotency-Key`, token, and selection returns the exact original `QuizAnswerResult` and one `StudyAttempt`; same key with a different token/selection is `IDEMPOTENCY_CONFLICT`.
 - Snapshot `jti` is copied to `StudyAttempt.quizQuestionJti`. A second key cannot create a second answer for that `jti`: the same selection replays the stored result, while a different selection returns 409 `QUIZ_ANSWER_CONFLICT`.
@@ -560,17 +615,18 @@ Then assert:
 
 - [ ] **Step 5: Implement answer resolution and verify**
 
-Hash the supplied token with the quiz-token domain, lock user → session → snapshot, validate ownership/open mode/expiry, and score only against stored option/correct fields. Never reload card text for scoring or explanation. Resolve the `(userId, quizQuestionJti)` unique race using the stable-jti replay/conflict behavior above.
+Hash the supplied token with the quiz-token domain, follow the global `User` → optional `Deck` → `StudySession` → snapshot lock order, validate ownership/open mode/expiry after locking, and score only against stored option/correct fields. Never reload card text for scoring or explanation. Resolve the `(userId, quizQuestionJti)` unique race using the stable-jti replay/conflict behavior above.
 
 Run:
 
 ```powershell
 npm run test -w apps/api -- quiz-generator.test.ts
+npm run test -w apps/api -- quiz-issuance-crypto.test.ts
 npm run test:integration -w apps/api -- quiz.integration.test.ts
 npm run typecheck
 ```
 
-Expected: PASS for duplicate display values, opaque tokens, edits/deletes, stable jti, exact idempotent answer replay, and strict session checks.
+Expected: PASS for duplicate display values, exact lost-response recovery, issuance conflicts/concurrency and authenticated encrypted replay, opaque-token secrecy, edits/deletes, stable jti, exact idempotent answer replay, and strict session checks.
 
 - [ ] **Step 6: Commit**
 
@@ -600,7 +656,7 @@ git commit -m "feat: add deck quiz generation and scoring"
 
 - [ ] **Step 1: Write failing API/store/speech/router tests**
 
-Assert every study call uses `authorizedFetch`, bearer refresh semantics, JSON error envelopes, and abort signals. `recordFlashcardAttempt`, `rateCard`, and `answerQuiz` accept a caller-created UUID and send it only as `Idempotency-Key`; a retry reuses it. Session completion sends only `{ completedItems }`, caches the first response, and suppresses sequential double submit.
+Assert every study call uses `authorizedFetch`, bearer refresh semantics, JSON error envelopes, and abort signals. `recordFlashcardAttempt`, `rateCard`, `startQuiz`, and `answerQuiz` accept a caller-created UUID and send it only as `Idempotency-Key`; a retry reuses it. A simulated lost issuance response followed by same-key/body retry returns and installs the exact same questions/tokens; changed input with that key exposes `IDEMPOTENCY_CONFLICT`. Session completion sends only `{ completedItems }`, caches the first response, and suppresses sequential double submit.
 
 Router tests assert unauthenticated visits to `/study/:deckId/flashcards`, `/study/:deckId/quiz`, `/review`, `/app`, and `/profile` redirect to login with the full redirect query; authenticated users enter them. The existing `/decks/:deckId` public route remains outside `AppLayout`.
 
@@ -616,9 +672,9 @@ Expected: FAIL because study client modules and protected routes are missing.
 
 - [ ] **Step 3: Implement authenticated API and retry-safe store**
 
-Use `crypto.randomUUID()` once when a displayed card/question interaction begins and retain that UUID until success, explicit skip, or session reset. Do not generate keys inside a retrying API function. Keep active sessions and opaque quiz tokens in memory only.
+Use `crypto.randomUUID()` once when a displayed card/question interaction begins and retain that UUID until success, explicit skip, or session reset. Generate a separate issuance UUID once when an open `QUIZ` session is created and retain it with the exact `{ deckId, sessionId, questionCount }` body until issuance succeeds or the session is discarded. Do not generate keys inside a retrying API function. Keep active sessions, issuance keys, and opaque quiz tokens in memory only.
 
-Expose `recordFlashcardAttempt({ sessionId, deckId, cardId }, idempotencyKey)`, `rateCard(cardId, { sessionId, rating }, idempotencyKey)`, and `answerQuiz(input, idempotencyKey)`. Invalidation on logout/user change clears session, due items, pending keys, tokens, and late results. Completion is best-effort on page unload using `fetch(..., { keepalive: true })` with Authorization and `{ completedItems }`; normal navigation awaits the standard authenticated API response.
+Expose `recordFlashcardAttempt({ sessionId, deckId, cardId }, idempotencyKey)`, `rateCard(cardId, { sessionId, rating }, idempotencyKey)`, `startQuiz(input, issuanceIdempotencyKey)`, and `answerQuiz(input, idempotencyKey)`. Serialize issuance calls: after a timeout/abort, increment a local request generation and retry only the same body/key; install a response only when its generation is latest and its session/user context is still active. Because the server encrypted-replays one exact response, a late older response is harmless but still ignored. Add a client test where the first promise resolves after the retry and prove both responses are deep-equal, only the latest generation mutates the store, and one returned token answers successfully. Invalidation on logout/user change clears session, due items, issuance/answer keys, tokens, and late results. Completion is best-effort on page unload using `fetch(..., { keepalive: true })` with Authorization and `{ completedItems }`; normal navigation awaits the standard authenticated API response.
 
 - [ ] **Step 4: Implement safe shortcut dispatch and speech**
 
@@ -728,7 +784,7 @@ git commit -m "feat: add flashcard and review experiences"
 
 - [ ] **Step 1: Write failing quiz, dashboard, profile, and auth update tests**
 
-Quiz tests cover opaque-token answer requests, stable idempotency key on retry, immediate correct/incorrect state, explanation only after answer, next question, one attempt per question, and first-close session summary.
+Quiz tests cover a stable issuance key/body across lost-response retry, ignoring a late stale-generation callback, exact recovered opaque tokens, stable answer idempotency key on retry, immediate correct/incorrect state, explanation only after answer, next question, one attempt per question, and first-close session summary.
 
 Dashboard tests cover due CTA, null accuracy copy, exactly seven ordered bars from `sevenDaySeries`, server totals, streak, loading skeleton, retryable error, zero state, and recent deck links. Include a response with no inaccessible deck and assert the UI does not restore or infer one.
 
@@ -757,7 +813,7 @@ Keep the existing server-side trim and `Intl.DateTimeFormat(..., { timeZone })` 
 
 - [ ] **Step 4: Implement quiz and dashboard**
 
-Start a `QUIZ` session, request 10 questions or fewer when the server returns fewer eligible questions, keep question tokens only in memory, lock options after answer, announce feedback with `aria-live="polite"`, reuse the stable key on retry, and complete after the final response.
+Start a `QUIZ` session, create one issuance key, request 10 questions or fewer when the server returns fewer eligible questions, and retry a lost response with the identical key/body until the encrypted replay is recovered or the user explicitly abandons the session. Keep question tokens only in memory, lock options after answer, announce feedback with `aria-live="polite"`, reuse a separate stable answer key on answer retry, and complete after the final response.
 
 Dashboard renders exact Task 3 values. Seven bars use the returned dates/values, due CTA routes to `/review`, and recent deck links use only returned items.
 
@@ -794,7 +850,11 @@ git commit -m "feat: add quiz and learning dashboard"
 - Create: `apps/api/src/plugins/test-clock.test.ts`
 - Modify: `apps/api/src/config/env.ts`, `apps/api/src/app.ts`
 - Modify: `compose.test.yaml`
+- Modify: `package.json`
 - Create: `tests/e2e/test-clock.ts`
+- Create: `tests/e2e/stack-health.ts`
+- Create: `tests/e2e/stack-health.node-test.ts`
+- Modify: `tests/e2e/global-teardown.ts`
 - Create: `tests/e2e/study-loop.spec.ts`
 - Modify: `README.md`
 
@@ -823,15 +883,27 @@ Expected: PASS for request isolation, secret isolation, malformed time, and prod
 
 - [ ] **Step 3: Write the failing E2E journey including duplicate mutations**
 
-Register a learner; open the official seed deck; complete a flashcard item; run a quiz; open review and rate one card `GOOD` with a captured `Idempotency-Key`. Replay the identical rating request and assert deep equality with the original JSON, one attempt row through observable stats, and one schedule transition. Replay with changed payload and assert 409 `IDEMPOTENCY_CONFLICT`.
+Set `T0 = 2026-08-05T10:00:00.000Z` through the secret request-clock helper. Register a learner, open the official seed deck, and start an open `FLASHCARD` session whose `deckId` is that official deck. At `T0`, rate one official card `AGAIN` through that flashcard session and assert the server result is due at exactly `T0 + 10 minutes`. This rating is the one authoritative attempt for the item; do not also call the plain flashcard-attempt endpoint.
 
-Complete the study session twice with different `completedItems` bodies and assert both responses equal the first close, duration is server-derived, and dashboard minutes are not doubled. Reload/login and assert persistence. Use the secret E2E header to advance exactly 24 hours and assert the `GOOD` card becomes due again.
+Advance the request clock to exactly `T0 + 10 minutes`, start a distinct open global `REVIEW` session with `deckId: null`, load `/review/due`, and assert that official card is present through the official-global membership rule. Rate it `GOOD` through the review session with a new captured `Idempotency-Key`. Assert its returned `dueAt` is exactly `GOOD answeredAt + 24 hours` (`2026-08-06T10:10:00.000Z`). Replay the identical `GOOD` request at the same clock and assert deep equality, one `GOOD` attempt, and one schedule transition; changed payload with that key is 409 `IDEMPOTENCY_CONFLICT`.
+
+At one millisecond before the returned `dueAt`, assert the card is absent from global due; at exactly `dueAt`, assert it is present. This sequence deliberately uses `FLASHCARD` mode for `AGAIN` and `REVIEW` mode for `GOOD`, with both sessions open and the card/deck relationship revalidated. Start a separate open `QUIZ` session before quiz issuance/answer so no quiz request borrows either rating session.
+
+Complete one study session twice with different `completedItems` bodies and assert both responses equal the first close, duration is server-derived, and dashboard minutes are not doubled. Exercise the encrypted quiz-issuance lost-response retry and answer once. Reload/login and assert persistence.
 
 - [ ] **Step 4: Add unsupported-speech and route-auth E2E cases**
 
 Stub `window.speechSynthesis` as undefined and verify text study plus attempt recording remain usable with the Vietnamese fallback message. Visit each study/profile route signed out and assert login redirect; confirm public deck detail remains readable signed out but its study CTA requires login.
 
 - [ ] **Step 5: Run the complete verification gate**
+
+Create `tests/e2e/stack-health.ts` to run exactly:
+
+```text
+docker compose --project-name hanzi-e2e --file compose.test.yaml ps --all --format json
+```
+
+Parse both Compose JSON-array and JSON-lines output. Before teardown, require services `db`, `api`, and `web` to be `running` with health `healthy`, and `migrate` to be `exited` with exit code 0; `db-test` is not part of the Playwright dependency graph and is not required. Error messages include service/state/health but no environment values. `global-teardown.ts` calls this inspection first, always executes the existing exact-project `down --volumes --remove-orphans` in `finally`, then reports inspection/cleanup failures without losing the first failure. `stack-health.node-test.ts` supplies fixture JSON for healthy, unhealthy, missing, nonzero-migrate, JSON-lines, and parser-error cases and proves cleanup still runs after inspection failure. Add that node test to `test:e2e-lifecycle` in `package.json`.
 
 ```powershell
 npm run lint
@@ -840,18 +912,17 @@ npm run test
 npm run test:integration
 npm run test:e2e-lifecycle
 npm run test:e2e
-docker compose ps
 git status --short
 ```
 
-Expected: all commands pass, services are healthy, migration fresh/upgrade/reseed tests pass, duplicate rating/completion do not double-count, and only intended Task 8 files are dirty before its commit.
+Expected: all commands pass; `npm run test:e2e` logs a successful pre-teardown inspection of project `hanzi-e2e`/`compose.test.yaml`, then removes that project's containers and volumes; migration fresh/upgrade/reseed tests pass; duplicate rating/completion do not double-count; and only intended Task 8 files are dirty before its commit. Do not run unqualified `docker compose ps` after Playwright teardown because it targets the wrong default project and cannot prove E2E health.
 
 - [ ] **Step 6: Document and commit**
 
 Document Space/R/1–4 shortcut safety and the browser-speech fallback. Document only that deterministic time is an isolated E2E facility; do not publish the secret value.
 
 ```powershell
-git add apps/api/src/plugins/test-clock.ts apps/api/src/plugins/test-clock.test.ts apps/api/src/config/env.ts apps/api/src/app.ts compose.test.yaml tests/e2e/test-clock.ts tests/e2e/study-loop.spec.ts README.md
+git add apps/api/src/plugins/test-clock.ts apps/api/src/plugins/test-clock.test.ts apps/api/src/config/env.ts apps/api/src/app.ts compose.test.yaml package.json tests/e2e/test-clock.ts tests/e2e/stack-health.ts tests/e2e/stack-health.node-test.ts tests/e2e/global-teardown.ts tests/e2e/study-loop.spec.ts README.md
 git commit -m "test: cover Hanzi study loop"
 ```
 
@@ -867,4 +938,4 @@ npm run test:e2e-lifecycle
 npm run test:e2e
 ```
 
-Expected: clean worktree; all checks pass; scheduling and exact idempotent results remain stable across retry, logout, and restart; no GET creates study state; test-clock headers fail closed outside the isolated E2E environment.
+Expected: clean worktree; all checks pass; scheduling and exact idempotent results remain stable across retry, logout, and restart; no GET creates study state; test-clock headers fail closed outside the isolated E2E environment; and the intended `hanzi-e2e` Compose services are inspected before deterministic teardown/cleanup.
