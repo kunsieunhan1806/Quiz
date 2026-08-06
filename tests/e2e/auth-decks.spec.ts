@@ -65,18 +65,35 @@ test('private decks stay hidden until published and copies belong only to their 
     await expect(alice.getByRole('link', { name: deckTitle, exact: true })).toBeVisible()
 
     await register(bob, `Bob ${runId}`, `bob-${runId}@example.test`)
-    const refresh = await bobContext.request.post('/api/v1/auth/refresh')
-    expect(refresh.status()).toBe(200)
-    const bobAccessToken = (await refresh.json() as { accessToken: string }).accessToken
-    expect(bobAccessToken).toEqual(expect.any(String))
     const aliceDeckId = new URL(aliceOriginalUrl).pathname.split('/').at(-1)
     expect(aliceDeckId).toMatch(/^[0-9a-f-]{36}$/)
-    const rejectedUpdate = await bobContext.request.patch(`/api/v1/decks/${aliceDeckId}`, {
-      headers: { authorization: `Bearer ${bobAccessToken}` },
-      data: { title: `${deckTitle} — overwritten by Bob` },
-    })
-    expect(rejectedUpdate.status()).toBe(403)
-    expect(await rejectedUpdate.json()).toEqual({
+    const rejectedUpdate = await bob.evaluate(async ({ deckId, attemptedTitle }) => {
+      const refreshResponse = await fetch('/api/v1/auth/refresh', {
+        method: 'POST',
+        credentials: 'include',
+      })
+      const refreshBody = await refreshResponse.json() as { accessToken?: unknown }
+      if (!refreshResponse.ok || typeof refreshBody.accessToken !== 'string') {
+        return { refreshStatus: refreshResponse.status, updateStatus: null, body: null }
+      }
+
+      const updateResponse = await fetch(`/api/v1/decks/${deckId}`, {
+        method: 'PATCH',
+        headers: {
+          authorization: `Bearer ${refreshBody.accessToken}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ title: attemptedTitle }),
+      })
+      return {
+        refreshStatus: refreshResponse.status,
+        updateStatus: updateResponse.status,
+        body: await updateResponse.json(),
+      }
+    }, { deckId: aliceDeckId, attemptedTitle: `${deckTitle} — overwritten by Bob` })
+    expect(rejectedUpdate.refreshStatus).toBe(200)
+    expect(rejectedUpdate.updateStatus).toBe(403)
+    expect(rejectedUpdate.body).toEqual({
       error: {
         code: 'DECK_FORBIDDEN',
         message: 'You do not have permission to modify this deck',

@@ -12,7 +12,7 @@ export default defineConfig({
   globalTeardown: './tests/e2e/global-teardown.ts',
   use: {
     baseURL: 'http://127.0.0.1:8080',
-    trace: 'on-first-retry',
+    trace: 'off',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
   },

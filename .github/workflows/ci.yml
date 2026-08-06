@@ -63,8 +63,8 @@ jobs:
         with:
           name: playwright-diagnostics
           path: |
-            playwright-report/
-            test-results/
+            test-results/**/*.png
+            test-results/**/*.webm
           if-no-files-found: ignore
           retention-days: 7
 
