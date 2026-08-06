@@ -1,9 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { readFile } from 'node:fs/promises'
+import { readdir, readFile } from 'node:fs/promises'
 import { Client } from 'pg'
 import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../src/db/prisma.js'
+import { assertSafeTestDatabaseUrl } from './database.js'
 
+const migrationsRoot = new URL('../../../prisma/migrations/', import.meta.url)
 const initialMigration = new URL(
   '../../../prisma/migrations/20260805170904_init_core/migration.sql',
   import.meta.url,
@@ -16,11 +18,6 @@ const stableCardsMigration = new URL(
   '../../../prisma/migrations/20260806080000_stable_cards_and_deck_versions/migration.sql',
   import.meta.url,
 )
-const studyLoopMigration = new URL(
-  '../../../prisma/migrations/20260806090000_add_study_loop/migration.sql',
-  import.meta.url,
-)
-
 describe('refresh session family migration', () => {
   afterAll(() => prisma.$disconnect())
   afterEach(ensureLatestSchema)
@@ -115,6 +112,43 @@ describe('refresh session family migration', () => {
     expect(familyIndex).toEqual([{ indexname: 'RefreshSession_familyId_revokedAt_idx' }])
   })
 
+  it('restores the complete latest schema after an init-only migration failure', async () => {
+    const earlyMigration = async () => {
+      await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
+      await prisma.$executeRawUnsafe(await readFile(initialMigration, 'utf8'))
+      throw new Error('simulated failure after the initial migration')
+    }
+
+    await expect(earlyMigration()).rejects.toThrow('simulated failure after the initial migration')
+    await ensureLatestSchema()
+
+    const familyColumn = await prisma.$queryRaw<Array<{ is_nullable: string }>>`
+      SELECT is_nullable FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'RefreshSession' AND column_name = 'familyId'
+    `
+    const familyIndex = await prisma.$queryRaw<Array<{ indexname: string }>>`
+      SELECT indexname FROM pg_indexes
+      WHERE schemaname = 'public' AND tablename = 'RefreshSession'
+        AND indexname = 'RefreshSession_familyId_revokedAt_idx'
+    `
+    const latestTables = await prisma.$queryRaw<Array<{ table_name: string }>>`
+      SELECT table_name FROM information_schema.tables
+      WHERE table_schema = 'public'
+        AND table_name IN ('ReviewState', 'StudyAttempt', 'StudySession', 'QuizIssuance', 'QuizQuestionSnapshot')
+      ORDER BY table_name
+    `
+
+    expect(familyColumn).toEqual([{ is_nullable: 'NO' }])
+    expect(familyIndex).toEqual([{ indexname: 'RefreshSession_familyId_revokedAt_idx' }])
+    expect(latestTables.map(({ table_name }) => table_name)).toEqual([
+      'QuizIssuance',
+      'QuizQuestionSnapshot',
+      'ReviewState',
+      'StudyAttempt',
+      'StudySession',
+    ])
+  })
+
   it('atomically blocks an old-schema writer until family constraints are committed', async () => {
     await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
     await prisma.$executeRawUnsafe(await readFile(initialMigration, 'utf8'))
@@ -207,24 +241,26 @@ async function applyMigration(sql: string): Promise<void> {
 }
 
 async function ensureLatestSchema(): Promise<void> {
-  const columns = await prisma.$queryRaw<Array<{ exists: boolean }>>`
-    SELECT EXISTS (
-      SELECT 1 FROM information_schema.columns
-      WHERE table_schema = 'public' AND table_name = 'Deck' AND column_name = 'version'
-    ) AS exists
-  `
-  if (!columns[0].exists) {
-    await applyMigration(await readFile(stableCardsMigration, 'utf8'))
+  assertSafeTestDatabaseUrl(process.env.TEST_DATABASE_URL, process.env.DATABASE_URL)
+  const client = new Client({ connectionString: testDatabaseUrl() })
+  await client.connect()
+  try {
+    await client.query('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
+    for (const migration of await migrationDirectories()) {
+      const sql = await readFile(new URL(`${migration}/migration.sql`, migrationsRoot), 'utf8')
+      await client.query(sql)
+    }
+  } finally {
+    await client.end()
   }
-  const studyTables = await prisma.$queryRaw<Array<{ exists: boolean }>>`
-    SELECT EXISTS (
-      SELECT 1 FROM information_schema.tables
-      WHERE table_schema = 'public' AND table_name = 'ReviewState'
-    ) AS exists
-  `
-  if (!studyTables[0].exists) {
-    await applyMigration(await readFile(studyLoopMigration, 'utf8'))
-  }
+}
+
+async function migrationDirectories(): Promise<string[]> {
+  const entries = await readdir(migrationsRoot, { withFileTypes: true })
+  return entries
+    .filter((entry) => entry.isDirectory() && /^\d+_/.test(entry.name))
+    .map((entry) => entry.name)
+    .sort((left, right) => left.localeCompare(right))
 }
 
 function testDatabaseUrl(): string {
