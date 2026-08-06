@@ -12,11 +12,15 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "e2e:stack": "tsx tests/e2e/stack.ts",
     "prisma:generate": "prisma generate",
     "test": "npm run test --workspaces --if-present",
+    "test:e2e": "playwright test",
+    "test:integration": "npm run test:integration -w @hanzi/api",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
+    "@playwright/test": "^1.62.1",
     "@types/node": "^26.1.2",
     "prisma": "^7.9.1",
     "tsx": "^4.23.8",
