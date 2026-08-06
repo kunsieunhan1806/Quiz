@@ -49,6 +49,7 @@ services:
       DATABASE_URL: postgresql://unused:unused@db:5432/hanzi_application
       TEST_DATABASE_URL: postgresql://hanzi_e2e:hanzi-e2e-local-only@db:5432/hanzi_e2e_test
       JWT_ACCESS_SECRET: e2e-only-secret-not-for-any-real-environment
+      STUDY_TEST_CLOCK_SECRET: hanzi-e2e-clock-gate-2026-isolated-only-8f4d2c
       PORT: '3000'
       WEB_PORT: '8080'
       NODE_ENV: test

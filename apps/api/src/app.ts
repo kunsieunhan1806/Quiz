@@ -3,6 +3,7 @@ import { registerAuthentication } from './auth.js'
 import { registerErrorHandler } from './errors.js'
 import { SystemClock, type Clock } from './modules/study/clock.js'
 import { registerSecurity } from './plugins/security.js'
+import { registerTestClock } from './plugins/test-clock.js'
 
 type DatabaseHealthCheck = {
   $queryRaw(query: TemplateStringsArray): Promise<unknown>
@@ -17,6 +18,7 @@ export async function buildApp(
     logger?: boolean | AppLoggerOptions
     database?: DatabaseHealthCheck
     jwtAccessSecret?: string
+    studyTestClockSecret?: string
     nodeEnv?: string
     clock?: Clock
   } = {},
@@ -30,11 +32,17 @@ export async function buildApp(
         paths: [
           'req.headers.authorization',
           'req.headers.cookie',
+          'req.headers.x-hanzi-test-clock-secret',
           'req.body.password',
           'req.body.token',
           'req.body.questionToken',
           '*.authorization',
           '*.cookie',
+          '*.x-hanzi-test-clock-secret',
+          'studyTestClockSecret',
+          '*.studyTestClockSecret',
+          'STUDY_TEST_CLOCK_SECRET',
+          '*.STUDY_TEST_CLOCK_SECRET',
           '*.password',
           '*.token',
           '*.questionToken',
@@ -45,6 +53,18 @@ export async function buildApp(
     genReqId: () => crypto.randomUUID(),
   })
   registerErrorHandler(app)
+  const nodeEnv = options.nodeEnv ?? process.env.NODE_ENV ?? 'development'
+  const studyTestClockSecret = options.studyTestClockSecret ?? process.env.STUDY_TEST_CLOCK_SECRET
+  const jwtAccessSecret = options.jwtAccessSecret ?? process.env.JWT_ACCESS_SECRET
+  if (nodeEnv === 'test' && studyTestClockSecret && jwtAccessSecret === studyTestClockSecret) {
+    throw new Error('STUDY_TEST_CLOCK_SECRET must differ from JWT_ACCESS_SECRET')
+  }
+  const clock = registerTestClock(app, {
+    nodeEnv,
+    secret: studyTestClockSecret,
+    enabled: nodeEnv === 'test' && studyTestClockSecret !== undefined,
+    fallback: options.clock ?? new SystemClock(),
+  })
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('x-request-id', request.id)
     return payload
@@ -54,7 +74,6 @@ export async function buildApp(
     await database.$queryRaw`SELECT 1`
     return { status: 'ok' as const, database: 'ok' as const }
   })
-  const jwtAccessSecret = options.jwtAccessSecret ?? process.env.JWT_ACCESS_SECRET
   if (jwtAccessSecret) {
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
@@ -64,11 +83,11 @@ export async function buildApp(
       import('./modules/decks/deck.routes.js'),
       import('./modules/study/study.routes.js'),
     ])
-    await registerAuthRoutes(app, { nodeEnv: options.nodeEnv ?? process.env.NODE_ENV ?? 'development' })
+    await registerAuthRoutes(app, { nodeEnv })
     await registerUserRoutes(app)
     await registerDeckRoutes(app)
     await registerStudyRoutes(app, {
-      clock: options.clock ?? new SystemClock(),
+      clock,
       jwtAccessSecret,
     })
   }

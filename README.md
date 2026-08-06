@@ -1,6 +1,6 @@
 # Hanzi
 
-Hanzi is a phase-one vocabulary deck platform with registration, private and public decks, copying, and an official 30-card starter deck.
+Hanzi is a vocabulary study platform with registration, private and public decks, copying, an official 30-card starter deck, flashcards, quizzes, spaced review, and learning dashboards.
 
 > The HSK labels and starter content in this repository are learning aids. This project is not affiliated with, endorsed by, or an official source of Chinese proficiency testing materials.
 
@@ -94,6 +94,20 @@ The journey is serialized, uses unique users and deck titles, starts the full E2
 ```powershell
 docker compose --project-name hanzi-e2e --file compose.test.yaml down -v --remove-orphans
 ```
+
+Deterministic study time is available only inside this isolated E2E stack through a request-scoped test facility. It is not a production route or user-facing setting; its environment gate remains private to the test configuration.
+
+## Study controls and speech fallback
+
+Flashcard and due-review pages support these shortcuts:
+
+- <kbd>Space</kbd> flips the current card.
+- <kbd>R</kbd> plays Chinese pronunciation when browser speech synthesis is available.
+- <kbd>1</kbd>–<kbd>4</kbd> select Quên, Khó, Tốt, or Dễ only after the answer is revealed and while no save is pending.
+
+Shortcuts are intentionally ignored while typing or activating an input, textarea, select, button, link, or editable region. They are also ignored for key repeats, text composition, already-handled events, and Alt/Ctrl/Meta combinations, so ordinary browser and assistive-technology controls keep their meaning.
+
+Browser speech is progressive enhancement. When speech synthesis or a Chinese voice is unavailable, Hanzi shows a Vietnamese fallback message and keeps the card text, reveal controls, ratings, and attempt recording fully usable; it does not send card text to an external speech service.
 
 ## Architecture and ports
 

@@ -20,7 +20,7 @@
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test",
     "posttest:e2e": "tsx tests/e2e/assert-output-safe.ts",
-    "test:e2e-lifecycle": "tsx --test tests/e2e/stack-lifecycle.node-test.ts tests/e2e/output-safety.node-test.ts",
+    "test:e2e-lifecycle": "tsx --test tests/e2e/stack-lifecycle.node-test.ts tests/e2e/output-safety.node-test.ts tests/e2e/stack-health.node-test.ts",
     "test:integration": "npm run test:integration -w @hanzi/api",
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
