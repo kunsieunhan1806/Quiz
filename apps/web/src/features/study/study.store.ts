@@ -9,6 +9,7 @@ import type {
   RateCardInput,
   RateCardResult,
   RecordFlashcardAttemptInput,
+  RecordWritingAttemptInput,
   StartStudySessionInput,
   StudyAttemptResult,
   StudySessionDto,
@@ -16,6 +17,7 @@ import type {
 import { defineStore } from 'pinia'
 import { ref, watch } from 'vue'
 import { useAuthStore } from '../auth/auth.store'
+import { writingApi } from '../writing/writing.api'
 import { studyApi, type AcceptedSessionCleanup } from './study.api'
 
 export class StudyContextInvalidated extends Error {
@@ -43,7 +45,7 @@ type UserContext = {
   userId: string
 }
 
-type InteractionKind = 'flashcard' | 'rate' | 'quiz-answer'
+type InteractionKind = 'flashcard' | 'rate' | 'quiz-answer' | 'writing'
 
 function quizRequestIdentity(input: CreateDeckQuizInput): string {
   return JSON.stringify({
@@ -271,6 +273,7 @@ export const useStudyStore = defineStore('study', () => {
     payloadIdentity: string,
     expectedSessionId: string,
     operation: (idempotencyKey: string) => Promise<T>,
+    countsCompleted: (result: T) => boolean,
     publish: (result: T) => void,
   ): Promise<T> {
     const context = captureActiveContext(expectedSessionId)
@@ -283,7 +286,7 @@ export const useStudyStore = defineStore('study', () => {
     interactionKeys.set(identity, idempotencyKey)
     const request = operation(idempotencyKey).then((result) => {
       assertCurrentActive(context)
-      completedItems.value += 1
+      if (countsCompleted(result)) completedItems.value += 1
       publish(result)
       interactionKeys.delete(identity)
       return result
@@ -307,6 +310,7 @@ export const useStudyStore = defineStore('study', () => {
       JSON.stringify({ sessionId: input.sessionId, deckId: input.deckId, cardId: input.cardId }),
       input.sessionId,
       (idempotencyKey) => studyApi.recordFlashcardAttempt(input, idempotencyKey, signal),
+      () => true,
       () => undefined,
     )
   }
@@ -322,6 +326,7 @@ export const useStudyStore = defineStore('study', () => {
       JSON.stringify({ sessionId: input.sessionId, rating: input.rating }),
       input.sessionId,
       (idempotencyKey) => studyApi.rateCard(cardId, input, idempotencyKey, signal),
+      () => true,
       () => undefined,
     )
   }
@@ -360,7 +365,37 @@ export const useStudyStore = defineStore('study', () => {
       }),
       input.sessionId,
       (idempotencyKey) => studyApi.answerQuiz(input, idempotencyKey, signal),
+      () => true,
       (result) => { lastQuizAnswer.value = result },
+    )
+  }
+
+  function recordWritingAttempt(
+    input: RecordWritingAttemptInput,
+    signal?: AbortSignal,
+  ): Promise<StudyAttemptResult> {
+    const payload: RecordWritingAttemptInput = {
+      sessionId: input.sessionId,
+      deckId: input.deckId,
+      cardId: input.cardId,
+      character: input.character,
+      strokeCount: input.strokeCount,
+      mistakes: input.mistakes,
+      hints: input.hints,
+      completed: input.completed,
+    }
+    const identity = interactionIdentity(
+      'writing',
+      payload.sessionId,
+      `${payload.cardId}:${payload.character}`,
+    )
+    return runInteraction(
+      identity,
+      JSON.stringify(payload),
+      payload.sessionId,
+      (idempotencyKey) => writingApi.recordAttempt(payload, idempotencyKey, signal),
+      () => payload.completed,
+      () => undefined,
     )
   }
 
@@ -384,6 +419,7 @@ export const useStudyStore = defineStore('study', () => {
     completeSessionOnUnload,
     loadDue,
     recordFlashcardAttempt,
+    recordWritingAttempt,
     rateCard,
     startQuiz,
     answerQuiz,

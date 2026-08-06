@@ -2,6 +2,7 @@ import type {
   CreateDeckQuizResult,
   QuizAnswerResult,
   RateCardResult,
+  RecordWritingAttemptInput,
   StudyAttemptResult,
   StudySessionDto,
 } from '@hanzi/shared'
@@ -9,6 +10,7 @@ import { createPinia, setActivePinia } from 'pinia'
 import { watch } from 'vue'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
+import { writingApi } from '../writing/writing.api'
 import { studyApi, type AcceptedSessionCleanup } from './study.api'
 import { StudyContextInvalidated, useStudyStore } from './study.store'
 
@@ -37,6 +39,16 @@ const optionB = '60000000-0000-4000-8000-000000000002'
 const tokenA = 'A'.repeat(43)
 const tokenB = 'B'.repeat(43)
 const now = '2026-08-05T17:30:00.000Z'
+const writingLifecycleRepetitions = Array.from(
+  { length: Math.max(1, Number.parseInt(process.env.WRITING_LIFECYCLE_REPETITIONS ?? '1', 10) || 1) },
+  (_value, index) => index + 1,
+)
+const writingInvalidationCases = writingLifecycleRepetitions.flatMap((repetition) =>
+  (['logout', 'reset', 'crossover'] as const).map((invalidation) => [invalidation, repetition] as const),
+)
+const writingCompletionOrderCases = writingLifecycleRepetitions.flatMap((repetition) =>
+  (['completed-first', 'skip-first'] as const).map((order) => [order, repetition] as const),
+)
 
 function session(id: string, deckId: string | null, mode: StudySessionDto['mode']): StudySessionDto {
   return {
@@ -52,6 +64,17 @@ function session(id: string, deckId: string | null, mode: StudySessionDto['mode'
 }
 
 const attempt = (id: string): StudyAttemptResult => ({ attemptId: id, answeredAt: now })
+const writingAttempt = (overrides: Partial<RecordWritingAttemptInput> = {}): RecordWritingAttemptInput => ({
+  sessionId: sessionA,
+  deckId: deckA,
+  cardId: cardA,
+  character: '\u4F60',
+  strokeCount: 7,
+  mistakes: 1,
+  hints: 0,
+  completed: true,
+  ...overrides,
+} as RecordWritingAttemptInput)
 const rateResult = (attemptId: string, cardId: string): RateCardResult => ({
   attemptId,
   answeredAt: now,
@@ -112,6 +135,14 @@ function inspectableCleanup() {
     isReleased() { return released },
   }
   return { cleanup, completedItems }
+}
+
+type WritingStudyStore = ReturnType<typeof useStudyStore> & {
+  recordWritingAttempt(input: RecordWritingAttemptInput, signal?: AbortSignal): Promise<StudyAttemptResult>
+}
+
+function writingStore(): WritingStudyStore {
+  return useStudyStore() as WritingStudyStore
 }
 
 describe('study store session lifecycle and retry ownership', () => {
@@ -184,6 +215,98 @@ describe('study store session lifecycle and retry ownership', () => {
     expect(skippedKey).not.toBe(firstKey)
     expect(keyAt(4)).not.toBe(skippedKey)
   })
+
+  it('coalesces an exact pending writing body and conflicts on every changed non-identity field', async () => {
+    const pending = deferred<StudyAttemptResult>()
+    vi.mocked(fetch).mockResolvedValueOnce(json(session(sessionA, deckA, 'WRITING'), 201))
+    const record = vi.spyOn(writingApi, 'recordAttempt').mockReturnValueOnce(pending.promise)
+    const store = writingStore()
+    await store.startSession({ mode: 'WRITING', deckId: deckA })
+    const input = writingAttempt()
+
+    const first = store.recordWritingAttempt(input)
+    const duplicate = store.recordWritingAttempt({ ...input })
+    for (const changed of [
+      { ...input, deckId: deckB },
+      { ...input, strokeCount: input.strokeCount + 1 },
+      { ...input, mistakes: input.mistakes + 1 },
+      { ...input, hints: input.hints + 1 },
+      { ...input, completed: false },
+    ] as RecordWritingAttemptInput[]) {
+      await expect(store.recordWritingAttempt(changed)).rejects.toMatchObject({
+        code: 'STUDY_INTERACTION_CONFLICT',
+      })
+    }
+
+    expect(record).toHaveBeenCalledTimes(1)
+    expect(record).toHaveBeenCalledWith(input, expect.stringMatching(/^[0-9a-f-]{36}$/), undefined)
+    pending.resolve(attempt('70000000-0000-4000-8000-000000000020'))
+    await expect(Promise.all([first, duplicate])).resolves.toEqual([
+      attempt('70000000-0000-4000-8000-000000000020'),
+      attempt('70000000-0000-4000-8000-000000000020'),
+    ])
+    expect(store.completedItems).toBe(1)
+  })
+
+  it('treats card and character as independent writing identities while enforcing the active session', async () => {
+    const first = deferred<StudyAttemptResult>()
+    const second = deferred<StudyAttemptResult>()
+    const third = deferred<StudyAttemptResult>()
+    vi.mocked(fetch).mockResolvedValueOnce(json(session(sessionA, deckA, 'WRITING'), 201))
+    const record = vi.spyOn(writingApi, 'recordAttempt')
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+      .mockReturnValueOnce(third.promise)
+    const store = writingStore()
+    await store.startSession({ mode: 'WRITING', deckId: deckA })
+
+    const requests = [
+      store.recordWritingAttempt(writingAttempt({ completed: false, strokeCount: 0 })),
+      store.recordWritingAttempt(writingAttempt({ cardId: cardB, completed: false, strokeCount: 0 })),
+      store.recordWritingAttempt(writingAttempt({ character: '\u597D', completed: false, strokeCount: 0 })),
+    ]
+    expect(() => store.recordWritingAttempt(writingAttempt({
+      sessionId: sessionB,
+      completed: false,
+      strokeCount: 0,
+    }))).toThrow(StudyContextInvalidated)
+    expect(record).toHaveBeenCalledTimes(3)
+
+    first.resolve(attempt('70000000-0000-4000-8000-000000000021'))
+    second.resolve(attempt('70000000-0000-4000-8000-000000000022'))
+    third.resolve(attempt('70000000-0000-4000-8000-000000000023'))
+    await Promise.all(requests)
+    expect(store.completedItems).toBe(0)
+  })
+
+  it.each(writingLifecycleRepetitions)(
+    'writing lifecycle retains one failed key/body, counts a successful replay once, then releases the key (repetition %i)',
+    async () => {
+      vi.mocked(fetch).mockResolvedValueOnce(json(session(sessionA, deckA, 'WRITING'), 201))
+      const calls: Array<{ input: RecordWritingAttemptInput; key: string }> = []
+      vi.spyOn(writingApi, 'recordAttempt').mockImplementation(async (request, key) => {
+        calls.push({ input: request, key })
+        if (calls.length === 1) throw new Error('NETWORK_ERROR')
+        return attempt(`70000000-0000-4000-8000-${String(30 + calls.length).padStart(12, '0')}`)
+      })
+      const store = writingStore()
+      await store.startSession({ mode: 'WRITING', deckId: deckA })
+      const input = writingAttempt({ mistakes: 2, hints: 1 })
+
+      await expect(store.recordWritingAttempt(input)).rejects.toThrow('NETWORK_ERROR')
+      await expect(store.recordWritingAttempt({ ...input })).resolves.toEqual(
+        attempt('70000000-0000-4000-8000-000000000032'),
+      )
+      expect(calls[1]?.key).toBe(calls[0]?.key)
+      expect(calls[1]?.input).toEqual(calls[0]?.input)
+      expect(store.completedItems).toBe(1)
+
+      await store.recordWritingAttempt({ ...input })
+      expect(calls[2]?.key).not.toBe(calls[1]?.key)
+      expect(store.completedItems).toBe(2)
+      expect(JSON.stringify(store.$state)).not.toContain('token-a')
+    },
+  )
 
   it('coalesces an identical pending rating and increments completed items once', async () => {
     const pending = deferred<Response>()
@@ -481,6 +604,122 @@ describe('study store session lifecycle and retry ownership', () => {
     expect(keyAt(2)).toBe(keyAt(1))
     expect(bodyAt(2)).toEqual({ sessionId: sessionA, questionToken: tokenA, selectedOptionId: optionB })
   })
+
+  it.each(writingInvalidationCases)(
+    'writing lifecycle releases retry ownership and suppresses a late result after %s (repetition %i)',
+    async (invalidation) => {
+      const oldCleanup = inspectableCleanup()
+      const newCleanup = inspectableCleanup()
+      const oldResult = deferred<StudyAttemptResult>()
+      const acceptedA = session(sessionA, deckA, 'WRITING')
+      const nextUser = invalidation === 'crossover' ? userB : userA
+      const acceptedNext = { ...acceptedA, userId: nextUser.id }
+      vi.spyOn(studyApi, 'startSession')
+        .mockImplementationOnce(async (_input, _signal, onAccepted) => {
+          onAccepted?.(acceptedA, oldCleanup.cleanup)
+          return acceptedA
+        })
+        .mockImplementationOnce(async (_input, _signal, onAccepted) => {
+          onAccepted?.(acceptedNext, newCleanup.cleanup)
+          return acceptedNext
+        })
+      const calls: Array<{ input: RecordWritingAttemptInput; key: string }> = []
+      vi.spyOn(writingApi, 'recordAttempt').mockImplementation((request, key) => {
+        calls.push({ input: request, key })
+        return calls.length === 1
+          ? oldResult.promise
+          : Promise.resolve(attempt('70000000-0000-4000-8000-000000000040'))
+      })
+      const auth = useAuthStore()
+      const store = writingStore()
+      const input = writingAttempt()
+      await store.startSession({ mode: 'WRITING', deckId: deckA })
+      store.completedItems = 2
+      const staleError = store.recordWritingAttempt(input).catch((cause) => cause)
+
+      if (invalidation === 'logout') {
+        vi.mocked(fetch).mockResolvedValueOnce(new Response(null, { status: 204 }))
+        await auth.logout()
+        auth.user = userA
+        auth.accessToken = 'token-a-next'
+      } else if (invalidation === 'reset') {
+        store.reset()
+      } else {
+        auth.user = userB
+        auth.accessToken = 'token-b'
+      }
+
+      expect(oldCleanup.cleanup.isReleased()).toBe(true)
+      expect(oldCleanup.completedItems).toEqual([2])
+      expect(store.activeSession).toBeNull()
+      expect(store.completedItems).toBe(0)
+
+      await store.startSession({ mode: 'WRITING', deckId: deckA })
+      await expect(store.recordWritingAttempt({ ...input })).resolves.toEqual(
+        attempt('70000000-0000-4000-8000-000000000040'),
+      )
+      oldResult.resolve(attempt('70000000-0000-4000-8000-000000000041'))
+      const invalidated = await staleError
+
+      expect(invalidated).toBeInstanceOf(StudyContextInvalidated)
+      expect(String(invalidated)).not.toContain('token-a')
+      expect(JSON.stringify(invalidated)).not.toContain('token-a')
+      expect(calls[1]?.input).toEqual(calls[0]?.input)
+      expect(calls[1]?.key).not.toBe(calls[0]?.key)
+      expect(store.completedItems).toBe(1)
+      expect(JSON.stringify(store.$state)).not.toContain('token-a')
+      expect(newCleanup.cleanup.isReleased()).toBe(false)
+    },
+  )
+
+  it.each(writingCompletionOrderCases)(
+    'writing lifecycle counts completed once and zero-stroke skip never, with %s settlement (repetition %i)',
+    async (order) => {
+      const acceptedCleanup = inspectableCleanup()
+      const accepted = session(sessionA, deckA, 'WRITING')
+      const completed = deferred<StudyAttemptResult>()
+      const skipped = deferred<StudyAttemptResult>()
+      vi.spyOn(studyApi, 'startSession').mockImplementationOnce(async (_input, _signal, onAccepted) => {
+        onAccepted?.(accepted, acceptedCleanup.cleanup)
+        return accepted
+      })
+      vi.spyOn(writingApi, 'recordAttempt').mockImplementation((request) => (
+        request.completed ? completed.promise : skipped.promise
+      ))
+      const closed = { ...accepted, endedAt: now, durationSeconds: 15, completedItems: 1 }
+      const complete = vi.spyOn(studyApi, 'completeSession').mockResolvedValueOnce(closed)
+      const store = writingStore()
+      await store.startSession({ mode: 'WRITING', deckId: deckA })
+
+      const completedRequest = store.recordWritingAttempt(writingAttempt())
+      const skippedRequest = store.recordWritingAttempt(writingAttempt({
+        cardId: cardB,
+        character: '\u597D',
+        strokeCount: 0,
+        mistakes: 0,
+        hints: 0,
+        completed: false,
+      }))
+      if (order === 'completed-first') {
+        completed.resolve(attempt('70000000-0000-4000-8000-000000000050'))
+        await completedRequest
+        expect(store.completedItems).toBe(1)
+        skipped.resolve(attempt('70000000-0000-4000-8000-000000000051'))
+        await skippedRequest
+      } else {
+        skipped.resolve(attempt('70000000-0000-4000-8000-000000000051'))
+        await skippedRequest
+        expect(store.completedItems).toBe(0)
+        completed.resolve(attempt('70000000-0000-4000-8000-000000000050'))
+        await completedRequest
+      }
+
+      expect(store.completedItems).toBe(1)
+      await expect(store.completeSession()).resolves.toEqual(closed)
+      expect(complete).toHaveBeenCalledWith(sessionA, { completedItems: 1 }, undefined)
+      expect(acceptedCleanup.cleanup.isReleased()).toBe(true)
+    },
+  )
 
   it('drops late session, due, attempt, and quiz results after logout and clears all memory state', async () => {
     const due = deferred<Response>()
