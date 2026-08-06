@@ -7,9 +7,9 @@ const deckInclude = {
 
 export type DeckRecord = Prisma.DeckGetPayload<{ include: typeof deckInclude }>
 export type DeckWrite = Pick<Prisma.DeckUncheckedCreateInput, 'title' | 'description' | 'visibility' | 'hskLevel' | 'tags'>
-export type CardWrite = Omit<Prisma.CardUncheckedCreateInput, 'deckId' | 'position'>
-type LockedDeck = { id: string; ownerId: string; visibility: 'PRIVATE' | 'PUBLIC' }
-export type OwnedMutation = DeckRecord | 'missing' | 'forbidden' | 'public_minimum'
+export type CardWrite = Pick<Prisma.CardUncheckedCreateInput, 'id' | 'hanzi' | 'pinyin' | 'meaningVi' | 'exampleZh' | 'examplePinyin' | 'exampleVi'> & { id: string }
+type LockedDeck = { id: string; ownerId: string; visibility: 'PRIVATE' | 'PUBLIC'; version: number }
+export type OwnedMutation = DeckRecord | 'missing' | 'forbidden' | 'public_minimum' | 'card_conflict' | 'version_conflict'
 
 export class DeckRepository {
   constructor(private readonly client: PrismaClient) {}
@@ -29,6 +29,39 @@ export class DeckRepository {
     return this.client.deck.create({ data: { ...data, ownerId }, include: deckInclude })
   }
 
+  async createAggregate(ownerId: string, data: DeckWrite, cards: CardWrite[]): Promise<OwnedMutation> {
+    try {
+      return await this.client.$transaction(async (transaction) => {
+        if (await hasForeignCardId(transaction, cards.map((card) => card.id))) return 'card_conflict'
+        const deck = await transaction.deck.create({ data: { ...data, ownerId } })
+        if (!await synchronizeCards(transaction, deck.id, cards)) return 'card_conflict'
+        return transaction.deck.findUniqueOrThrow({ where: { id: deck.id }, include: deckInclude })
+      })
+    } catch (error) {
+      if (isUniqueConstraint(error)) return 'card_conflict'
+      throw error
+    }
+  }
+
+  async updateAggregateOwned(id: string, ownerId: string, version: number, data: DeckWrite, cards: CardWrite[]): Promise<OwnedMutation> {
+    try {
+      return await this.client.$transaction(async (transaction) => {
+        const deck = await lockDeck(transaction, id)
+        if (!deck) return 'missing'
+        if (deck.ownerId !== ownerId) return 'forbidden'
+        if (deck.version !== version) return 'version_conflict'
+        const visibility = data.visibility ?? deck.visibility
+        if (visibility === 'PUBLIC' && cards.length < 2) return 'public_minimum'
+        if (!await synchronizeCards(transaction, id, cards)) return 'card_conflict'
+        await transaction.deck.update({ where: { id }, data: { ...data, version: { increment: 1 } } })
+        return transaction.deck.findUniqueOrThrow({ where: { id }, include: deckInclude })
+      })
+    } catch (error) {
+      if (isUniqueConstraint(error)) return 'card_conflict'
+      throw error
+    }
+  }
+
   async updateOwned(id: string, ownerId: string, data: Prisma.DeckUpdateInput): Promise<OwnedMutation> {
     return this.client.$transaction(async (transaction) => {
       const deck = await lockDeck(transaction, id)
@@ -37,7 +70,7 @@ export class DeckRepository {
       const cardCount = await transaction.card.count({ where: { deckId: id } })
       const visibility = data.visibility === 'PUBLIC' ? 'PUBLIC' : data.visibility === 'PRIVATE' ? 'PRIVATE' : deck.visibility
       if (visibility === 'PUBLIC' && cardCount < 2) return 'public_minimum'
-      return transaction.deck.update({ where: { id }, data, include: deckInclude })
+      return transaction.deck.update({ where: { id }, data: { ...data, version: { increment: 1 } }, include: deckInclude })
     })
   }
 
@@ -52,15 +85,20 @@ export class DeckRepository {
   }
 
   async replaceCardsOwned(id: string, ownerId: string, cards: CardWrite[]): Promise<OwnedMutation> {
-    return this.client.$transaction(async (transaction) => {
-      const deck = await lockDeck(transaction, id)
-      if (!deck) return 'missing'
-      if (deck.ownerId !== ownerId) return 'forbidden'
-      if (deck.visibility === 'PUBLIC' && cards.length < 2) return 'public_minimum'
-      await transaction.card.deleteMany({ where: { deckId: id } })
-      if (cards.length) await transaction.card.createMany({ data: cards.map((card, index) => ({ ...card, deckId: id, position: index + 1 })) })
-      return transaction.deck.findUniqueOrThrow({ where: { id }, include: deckInclude })
-    })
+    try {
+      return await this.client.$transaction(async (transaction) => {
+        const deck = await lockDeck(transaction, id)
+        if (!deck) return 'missing'
+        if (deck.ownerId !== ownerId) return 'forbidden'
+        if (deck.visibility === 'PUBLIC' && cards.length < 2) return 'public_minimum'
+        if (!await synchronizeCards(transaction, id, cards)) return 'card_conflict'
+        await transaction.deck.update({ where: { id }, data: { version: { increment: 1 } } })
+        return transaction.deck.findUniqueOrThrow({ where: { id }, include: deckInclude })
+      })
+    } catch (error) {
+      if (isUniqueConstraint(error)) return 'card_conflict'
+      throw error
+    }
   }
 
   async copyPublic(sourceId: string, ownerId: string): Promise<DeckRecord | null> {
@@ -96,7 +134,33 @@ export class DeckRepository {
   }
 }
 
+async function synchronizeCards(transaction: Prisma.TransactionClient, deckId: string, cards: CardWrite[]): Promise<boolean> {
+  const ids = cards.map((card) => card.id)
+  if (await hasForeignCardId(transaction, ids, deckId)) return false
+  const existing = new Set((await transaction.card.findMany({ where: { deckId }, select: { id: true } })).map((card) => card.id))
+  await transaction.card.updateMany({ where: { deckId }, data: { position: { increment: 1000 } } })
+  for (const [index, card] of cards.entries()) {
+    const data = { ...card, deckId, position: index + 1 }
+    if (existing.has(card.id)) await transaction.card.update({ where: { id: card.id }, data })
+    else await transaction.card.create({ data })
+  }
+  await transaction.card.deleteMany({ where: { deckId, ...(ids.length ? { id: { notIn: ids } } : {}) } })
+  return true
+}
+
+async function hasForeignCardId(transaction: Prisma.TransactionClient, ids: string[], deckId?: string): Promise<boolean> {
+  if (!ids.length) return false
+  return Boolean(await transaction.card.findFirst({
+    where: { id: { in: ids }, ...(deckId ? { deckId: { not: deckId } } : {}) },
+    select: { id: true },
+  }))
+}
+
+function isUniqueConstraint(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002'
+}
+
 async function lockDeck(transaction: Prisma.TransactionClient, id: string, visibility?: 'PUBLIC'): Promise<LockedDeck | null> {
-  const rows = await transaction.$queryRaw<LockedDeck[]>(Prisma.sql`SELECT id, "ownerId", visibility FROM "Deck" WHERE id = ${id}${visibility ? Prisma.sql` AND visibility = ${visibility}::"DeckVisibility"` : Prisma.empty} FOR UPDATE`)
+  const rows = await transaction.$queryRaw<LockedDeck[]>(Prisma.sql`SELECT id, "ownerId", visibility, version FROM "Deck" WHERE id = ${id}${visibility ? Prisma.sql` AND visibility = ${visibility}::"DeckVisibility"` : Prisma.empty} FOR UPDATE`)
   return rows[0] ?? null
 }

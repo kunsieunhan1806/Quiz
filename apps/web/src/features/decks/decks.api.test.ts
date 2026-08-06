@@ -32,6 +32,33 @@ describe('deck API cancellation', () => {
     expect(vi.mocked(fetch).mock.calls[0]?.[1]?.signal).toBe(controller.signal)
   })
 
+  it('sends one aggregate create request containing metadata and stable card IDs', async () => {
+    const input = {
+      ...form,
+      cards: [{ id: '50000000-0000-4000-8000-000000000001', hanzi: '字', pinyin: 'zì', meaningVi: 'chữ' }],
+    }
+
+    await decksApi.createAggregate(input)
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/decks/aggregate')
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: 'POST', body: JSON.stringify(input) })
+  })
+
+  it('sends one versioned aggregate update request containing metadata and stable card IDs', async () => {
+    const input = {
+      ...form,
+      version: 7,
+      cards: [{ id: '50000000-0000-4000-8000-000000000002', hanzi: '词', pinyin: 'cí', meaningVi: 'từ' }],
+    }
+
+    await decksApi.updateAggregate('deck-1', input)
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/decks/deck-1/aggregate')
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: 'PUT', body: JSON.stringify(input) })
+  })
+
   it('preserves the caller abort reason instead of converting it to a network error', async () => {
     const controller = new AbortController()
     const reason = new DOMException('Route changed', 'AbortError')

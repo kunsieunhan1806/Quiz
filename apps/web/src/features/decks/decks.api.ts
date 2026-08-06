@@ -1,4 +1,4 @@
-import type { ApiErrorEnvelope, CardInput, DeckDetail, DeckInput, HskLevel } from '@hanzi/shared'
+import type { ApiErrorEnvelope, CardInput, CreateDeckAggregateInput, DeckDetail, DeckInput, HskLevel, UpdateDeckAggregateInput } from '@hanzi/shared'
 import { authorizedFetch } from '../auth/auth.api'
 import { useAuthStore } from '../auth/auth.store'
 
@@ -16,6 +16,8 @@ export function deckErrorMessage(code: string): string {
     case 'DECK_NOT_FOUND': return 'Không tìm thấy bộ thẻ hoặc bạn không có quyền xem.'
     case 'DECK_FORBIDDEN': return 'Bạn không có quyền thực hiện thao tác này.'
     case 'AUTH_REQUIRED': return 'Vui lòng đăng nhập để tiếp tục.'
+    case 'DECK_VERSION_CONFLICT': return 'Bộ thẻ đã được thay đổi ở nơi khác. Hãy tải lại trước khi lưu.'
+    case 'CARD_ID_CONFLICT': return 'Một thẻ không còn thuộc bộ thẻ này. Hãy tải lại trước khi lưu.'
     case 'NETWORK_ERROR': return 'Không thể kết nối đến máy chủ. Vui lòng thử lại.'
     default: return 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.'
   }
@@ -45,8 +47,10 @@ export const decksApi = {
   listOwned: (signal?: AbortSignal): Promise<DeckDetail[]> => request('/api/v1/decks', {}, signal),
   get: (id: string, signal?: AbortSignal): Promise<DeckDetail> => request(`/api/v1/decks/${encodeURIComponent(id)}`, {}, signal),
   create: (input: DeckInput, signal?: AbortSignal): Promise<DeckDetail> => request('/api/v1/decks', body(input), signal),
+  createAggregate: (input: CreateDeckAggregateInput, signal?: AbortSignal): Promise<DeckDetail> => request('/api/v1/decks/aggregate', body(input), signal),
   update: (id: string, input: Partial<DeckInput>, signal?: AbortSignal): Promise<DeckDetail> => request(`/api/v1/decks/${encodeURIComponent(id)}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }, signal),
   replaceCards: (id: string, cards: CardInput[], signal?: AbortSignal): Promise<DeckDetail> => request(`/api/v1/decks/${encodeURIComponent(id)}/cards`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ cards }) }, signal),
+  updateAggregate: (id: string, input: UpdateDeckAggregateInput, signal?: AbortSignal): Promise<DeckDetail> => request(`/api/v1/decks/${encodeURIComponent(id)}/aggregate`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(input) }, signal),
   remove: (id: string, signal?: AbortSignal): Promise<void> => request(`/api/v1/decks/${encodeURIComponent(id)}`, { method: 'DELETE' }, signal),
   copy: (id: string, signal?: AbortSignal): Promise<DeckDetail> => request(`/api/v1/decks/${encodeURIComponent(id)}/copy`, { method: 'POST' }, signal),
   explore: (filters: ExploreFilters, signal?: AbortSignal): Promise<ExploreResult> => {

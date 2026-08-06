@@ -1,4 +1,5 @@
 export type StarterCard = {
+  id: string
   hanzi: string
   pinyin: string
   meaningVi: string
@@ -7,7 +8,7 @@ export type StarterCard = {
   exampleVi: string
 }
 
-export const hsk1Starter: readonly StarterCard[] = [
+const starterContent: readonly Omit<StarterCard, 'id'>[] = [
   { hanzi: '你好', pinyin: 'nǐ hǎo', meaningVi: 'xin chào', exampleZh: '你好，我叫安。', examplePinyin: 'Nǐ hǎo, wǒ jiào Ān.', exampleVi: 'Xin chào, tôi tên là An.' },
   { hanzi: '谢谢', pinyin: 'xièxie', meaningVi: 'cảm ơn', exampleZh: '谢谢老师。', examplePinyin: 'Xièxie lǎoshī.', exampleVi: 'Cảm ơn thầy cô.' },
   { hanzi: '再见', pinyin: 'zàijiàn', meaningVi: 'tạm biệt', exampleZh: '明天再见。', examplePinyin: 'Míngtiān zàijiàn.', exampleVi: 'Ngày mai gặp lại.' },
@@ -39,3 +40,12 @@ export const hsk1Starter: readonly StarterCard[] = [
   { hanzi: '喜欢', pinyin: 'xǐhuan', meaningVi: 'thích', exampleZh: '我喜欢汉语。', examplePinyin: 'Wǒ xǐhuan Hànyǔ.', exampleVi: 'Tôi thích tiếng Trung.' },
   { hanzi: '朋友', pinyin: 'péngyou', meaningVi: 'bạn bè', exampleZh: '你是我朋友。', examplePinyin: 'Nǐ shì wǒ péngyou.', exampleVi: 'Bạn là bạn của tôi.' },
 ]
+
+export function officialStarterCardId(index: number): string {
+  return `00000000-0000-4000-8100-${String(index + 1).padStart(12, '0')}`
+}
+
+export const hsk1Starter: readonly StarterCard[] = starterContent.map((card, index) => ({
+  id: officialStarterCardId(index),
+  ...card,
+}))

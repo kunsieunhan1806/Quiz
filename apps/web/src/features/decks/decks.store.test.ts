@@ -1,16 +1,49 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
-import { DeckContextInvalidated, DeckSaveError, emptyForm, useDeckStore } from './decks.store'
+import { DeckContextInvalidated, emptyForm, newCard, toForm, useDeckStore } from './decks.store'
 
 const userA = { id: 'user-a', email: 'a@example.com', displayName: 'A', timezone: 'Asia/Ho_Chi_Minh' }
 const userB = { id: 'user-b', email: 'b@example.com', displayName: 'B', timezone: 'Asia/Ho_Chi_Minh' }
-const deck = { id: 'deck-a', title: 'A', description: '', visibility: 'PRIVATE' as const, hskLevel: null, tags: [], sourceDeckId: null, owner: { id: userA.id, displayName: 'A' }, cards: [], createdAt: '', updatedAt: '', canEdit: true, canCopy: false }
+const deck = { id: 'deck-a', title: 'A', description: '', visibility: 'PRIVATE' as const, hskLevel: null, tags: [], sourceDeckId: null, owner: { id: userA.id, displayName: 'A' }, cards: [], version: 1, createdAt: '', updatedAt: '', canEdit: true, canCopy: false }
 function deferred<T>() { let resolve!: (value: T) => void; let reject!: (reason: unknown) => void; return { promise: new Promise<T>((done, fail) => { resolve = done; reject = fail }), resolve, reject } }
 function json(value: unknown) { return new Response(JSON.stringify(value), { status: 200, headers: { 'content-type': 'application/json' } }) }
 
 describe('deck store async ownership', () => {
   beforeEach(() => { setActivePinia(createPinia()) })
+
+  it('uses UUIDs for new rows and preserves API card IDs in editor forms', () => {
+    const fresh = newCard()
+    expect(fresh.id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/)
+    const savedId = '60000000-0000-4000-8000-000000000001'
+    expect(toForm({ ...deck, cards: [{ id: savedId, position: 1, hanzi: '字', pinyin: 'zì', meaningVi: 'chữ' }] }).cards[0]?.id).toBe(savedId)
+  })
+
+  it('saves an existing deck with one versioned aggregate request', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...deck, title: 'Atomic', version: 2 })))
+    const auth = useAuthStore(); auth.user = userA; auth.accessToken = 'a'
+    const store = useDeckStore()
+    const card = { ...newCard(), id: '60000000-0000-4000-8000-000000000002', hanzi: '原', pinyin: 'yuán', meaningVi: 'gốc' }
+
+    await store.save(deck.id, { ...emptyForm(), title: 'Atomic', version: 1, cards: [card] })
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/decks/deck-a/aggregate')
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: 'PUT' })
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[0]?.[1]?.body))).toMatchObject({ title: 'Atomic', version: 1, cards: [{ id: card.id, hanzi: '原' }] })
+  })
+
+  it('creates a deck with one aggregate request', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ ...deck, id: 'created', title: 'Atomic create' })))
+    const auth = useAuthStore(); auth.user = userA; auth.accessToken = 'a'
+    const store = useDeckStore()
+
+    await store.save(undefined, { ...emptyForm(), title: 'Atomic create' })
+
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect(vi.mocked(fetch).mock.calls[0]?.[0]).toBe('/api/v1/decks/aggregate')
+    expect(vi.mocked(fetch).mock.calls[0]?.[1]).toMatchObject({ method: 'POST' })
+  })
 
   it('does not publish an owned list that settles after account A is reset to B', async () => {
     const pending = deferred<Response>()
@@ -192,21 +225,6 @@ describe('deck store async ownership', () => {
     pendingUpdate.resolve(json({ ...deck, title: 'Updated' }))
 
     await expect(request).rejects.toBeInstanceOf(DeckContextInvalidated)
-    expect(fetch).toHaveBeenCalledTimes(1)
-    expect(store.current).toBeNull()
-  })
-
-  it('persists a created ID before replacing cards and stops when persistence fails', async () => {
-    vi.stubGlobal('fetch', vi.fn()
-      .mockResolvedValueOnce(json({ ...deck, id: 'created' }))
-      .mockResolvedValueOnce(json({ ...deck, id: 'created' })))
-    const auth = useAuthStore(); auth.user = userA; auth.accessToken = 'a'
-    const store = useDeckStore()
-    const onCreated = vi.fn().mockRejectedValue(new Error('draft persistence failed'))
-
-    await expect(store.save(undefined, { ...emptyForm(), title: 'Created' }, undefined, undefined, onCreated)).rejects.toBeInstanceOf(DeckSaveError)
-
-    expect(onCreated).toHaveBeenCalledWith('created')
     expect(fetch).toHaveBeenCalledTimes(1)
     expect(store.current).toBeNull()
   })

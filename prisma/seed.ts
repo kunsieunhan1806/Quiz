@@ -44,7 +44,7 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
         description: '30 từ vựng HSK 1 đầu tiên',
         visibility: 'PUBLIC',
         hskLevel: 'HSK1',
-        tags: ['HSK 1', 'starter'],
+        tags: ['hsk 1', 'starter'],
         isOfficialSeed: true,
       },
       create: {
@@ -54,18 +54,24 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
         description: '30 từ vựng HSK 1 đầu tiên',
         visibility: 'PUBLIC',
         hskLevel: 'HSK1',
-        tags: ['HSK 1', 'starter'],
+        tags: ['hsk 1', 'starter'],
         isOfficialSeed: true,
       },
     })
 
-    await transaction.card.deleteMany({ where: { deckId: OFFICIAL_DECK_ID } })
-    await transaction.card.createMany({
-      data: hsk1Starter.map((card, index) => ({
-        ...card,
-        deckId: OFFICIAL_DECK_ID,
-        position: index + 1,
-      })),
+    await transaction.card.updateMany({
+      where: { deckId: OFFICIAL_DECK_ID },
+      data: { position: { increment: 1000 } },
+    })
+    for (const [index, card] of hsk1Starter.entries()) {
+      await transaction.card.upsert({
+        where: { id: card.id },
+        update: { ...card, deckId: OFFICIAL_DECK_ID, position: index + 1 },
+        create: { ...card, deckId: OFFICIAL_DECK_ID, position: index + 1 },
+      })
+    }
+    await transaction.card.deleteMany({
+      where: { deckId: OFFICIAL_DECK_ID, id: { notIn: hsk1Starter.map((card) => card.id) } },
     })
   })
 }

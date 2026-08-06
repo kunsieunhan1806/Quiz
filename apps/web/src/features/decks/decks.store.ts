@@ -1,26 +1,21 @@
-import type { CardInput, DeckDetail, DeckInput, DeckVisibility, HskLevel } from '@hanzi/shared'
+import type { CardWriteInput, DeckDetail, DeckInput, DeckVisibility, HskLevel } from '@hanzi/shared'
 import { computed, ref, watch, type Ref } from 'vue'
 import { defineStore } from 'pinia'
 import { decksApi, type ExploreFilters, type ExploreResult } from './decks.api'
 import { useAuthStore } from '../auth/auth.store'
 
-export type EditableCard = CardInput & { clientId: string }
-export type DeckForm = { title: string; description: string; visibility: DeckVisibility; hskLevel: HskLevel | null; tags: string[]; cards: EditableCard[] }
-
-export class DeckSaveError extends Error {
-  constructor(readonly cause: unknown, readonly createdId: string) { super('DECK_SAVE_PARTIAL') }
-}
+export type EditableCard = CardWriteInput & { clientId: string }
+export type DeckForm = { title: string; description: string; visibility: DeckVisibility; hskLevel: HskLevel | null; tags: string[]; cards: EditableCard[]; version: number }
 
 export class DeckContextInvalidated extends Error {
-  constructor(readonly cause?: unknown, readonly recoveryId?: string) { super('DECK_CONTEXT_INVALIDATED') }
+  constructor(readonly cause?: unknown) { super('DECK_CONTEXT_INVALIDATED') }
 }
 
-let clientSequence = 0
-export function newCard(): EditableCard { return { clientId: `card-${++clientSequence}`, hanzi: '', pinyin: '', meaningVi: '', exampleZh: '', examplePinyin: '', exampleVi: '' } }
-export function emptyForm(): DeckForm { return { title: '', description: '', visibility: 'PRIVATE', hskLevel: null, tags: [], cards: [] } }
-export function toForm(deck: DeckDetail): DeckForm { return { title: deck.title, description: deck.description, visibility: deck.visibility, hskLevel: deck.hskLevel, tags: [...deck.tags], cards: deck.cards.map((card) => ({ clientId: `saved-${card.id}`, hanzi: card.hanzi, pinyin: card.pinyin, meaningVi: card.meaningVi, exampleZh: card.exampleZh ?? '', examplePinyin: card.examplePinyin ?? '', exampleVi: card.exampleVi ?? '' })) } }
+export function newCard(): EditableCard { const id = crypto.randomUUID(); return { id, clientId: id, hanzi: '', pinyin: '', meaningVi: '', exampleZh: '', examplePinyin: '', exampleVi: '' } }
+export function emptyForm(): DeckForm { return { title: '', description: '', visibility: 'PRIVATE', hskLevel: null, tags: [], cards: [], version: 0 } }
+export function toForm(deck: DeckDetail): DeckForm { return { title: deck.title, description: deck.description, visibility: deck.visibility, hskLevel: deck.hskLevel, tags: [...deck.tags], version: deck.version, cards: deck.cards.map((card) => ({ id: card.id, clientId: card.id, hanzi: card.hanzi, pinyin: card.pinyin, meaningVi: card.meaningVi, exampleZh: card.exampleZh ?? '', examplePinyin: card.examplePinyin ?? '', exampleVi: card.exampleVi ?? '' })) } }
 export function toInput(form: DeckForm): DeckInput { return { title: form.title.trim(), description: form.description.trim(), visibility: form.visibility, hskLevel: form.hskLevel, tags: [...new Set(form.tags.map((tag) => tag.trim().toLowerCase()).filter(Boolean))] } }
-export function toCards(cards: EditableCard[]): CardInput[] { return cards.map(({ clientId: _clientId, ...card }) => ({ ...card, hanzi: card.hanzi.trim(), pinyin: card.pinyin.trim(), meaningVi: card.meaningVi.trim(), exampleZh: card.exampleZh?.trim() || undefined, examplePinyin: card.examplePinyin?.trim() || undefined, exampleVi: card.exampleVi?.trim() || undefined })) }
+export function toCards(cards: EditableCard[]): CardWriteInput[] { return cards.map(({ clientId: _clientId, ...card }) => ({ ...card, hanzi: card.hanzi.trim(), pinyin: card.pinyin.trim(), meaningVi: card.meaningVi.trim(), exampleZh: card.exampleZh?.trim() || undefined, examplePinyin: card.examplePinyin?.trim() || undefined, exampleVi: card.exampleVi?.trim() || undefined })) }
 export function validCard(card: EditableCard): boolean { return Boolean(card.hanzi.trim() && card.pinyin.trim() && card.meaningVi.trim()) }
 
 type OperationChannel = 'owned' | 'detail' | 'explore' | 'editor' | 'copy' | 'delete'
@@ -47,7 +42,6 @@ export const useDeckStore = defineStore('decks', () => {
   const auth = useAuthStore()
   const ownerId = ref(auth.user?.id ?? null)
   let userGeneration = 0
-  const editorMutationTails = new Map<string, Promise<void>>()
   const activeEditorTokens = new Map<string, number>()
   const channelTokens: Record<OperationChannel, number> = { owned: 0, detail: 0, explore: 0, editor: 0, copy: 0, delete: 0 }
   const activeTokens: Record<OperationChannel, Set<number>> = { owned: new Set(), detail: new Set(), explore: new Set(), editor: new Set(), copy: new Set(), delete: new Set() }
@@ -152,64 +146,20 @@ export const useDeckStore = defineStore('decks', () => {
     }, (result) => { explore.value = result })
   }
 
-  async function serializeEditorMutation<T>(id: string, operation: () => Promise<T>): Promise<T> {
-    const previous = editorMutationTails.get(id)
-    let release!: () => void
-    const turn = new Promise<void>((resolve) => { release = resolve })
-    const tail = (previous?.catch(() => undefined) ?? Promise.resolve()).then(() => turn)
-    editorMutationTails.set(id, tail)
-    if (previous) await previous.catch(() => undefined)
-    try { return await operation() }
-    finally { release(); if (editorMutationTails.get(id) === tail) editorMutationTails.delete(id) }
-  }
-
-  async function save(id: string | undefined, form: DeckForm, recoveryId?: string, signal?: AbortSignal, onCreated?: (id: string) => void | Promise<void>, editorContextKey?: string): Promise<DeckDetail> {
+  async function save(id: string | undefined, form: DeckForm, signal?: AbortSignal, editorContextKey?: string): Promise<DeckDetail> {
     const input = toInput(form)
     const cards = toCards(form.cards)
     const userKey = auth.user?.id ?? 'anonymous'
     const deckOperationKey = (deckId: string): string => `${userKey}:deck:${deckId}`
     const initialOperationKey = id ? deckOperationKey(id) : `${userKey}:new:${editorContextKey ?? 'default'}`
     return runOperation('editor', signal, async (assertCurrent, rekey) => {
-      let createdId: string | undefined
-      try {
-        let saved: DeckDetail
-        if (id) {
-          return await serializeEditorMutation(id, async () => {
-            assertCurrent()
-            let updated = await decksApi.update(id, { ...input, visibility: 'PRIVATE' }, signal)
-            assertCurrent()
-            updated = await decksApi.replaceCards(id, cards, signal)
-            assertCurrent()
-            if (input.visibility === 'PUBLIC') {
-              updated = await decksApi.update(id, { visibility: 'PUBLIC' }, signal)
-              assertCurrent()
-            }
-            return updated
-          })
-        }
-        saved = await decksApi.create({ ...input, visibility: 'PRIVATE' }, signal)
-        createdId = saved.id
-        rekey(deckOperationKey(saved.id))
-        saved = await serializeEditorMutation(saved.id, async () => {
-          await onCreated?.(saved.id)
-          assertCurrent()
-          let updated = await decksApi.replaceCards(saved.id, cards, signal)
-          assertCurrent()
-          if (input.visibility === 'PUBLIC') {
-            updated = await decksApi.update(saved.id, { visibility: 'PUBLIC' }, signal)
-            assertCurrent()
-          }
-          return updated
-        })
-        return saved
-      } catch (cause) {
-        const pendingId = createdId ?? recoveryId
-        if (cause instanceof DeckContextInvalidated || signal?.aborted || isAbortError(cause)) {
-          throw new DeckContextInvalidated(cause instanceof DeckContextInvalidated ? cause.cause : signal?.reason ?? cause, pendingId)
-        }
-        if (pendingId) throw new DeckSaveError(cause, pendingId)
-        throw cause
-      }
+      assertCurrent()
+      const saved = id
+        ? await decksApi.updateAggregate(id, { ...input, visibility: form.visibility, version: form.version, cards }, signal)
+        : await decksApi.createAggregate({ ...input, cards }, signal)
+      assertCurrent()
+      if (!id) rekey(deckOperationKey(saved.id))
+      return saved
     }, (saved) => {
       current.value = saved
       const index = owned.value.findIndex((deck) => deck.id === saved.id)

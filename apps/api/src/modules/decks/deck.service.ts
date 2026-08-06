@@ -1,4 +1,5 @@
-import type { ApiValidationField, CardInput, DeckDetail, DeckInput, HskLevel } from '@hanzi/shared'
+import type { ApiValidationField, CardInput, CardWriteInput, CreateDeckAggregateInput, DeckDetail, DeckInput, HskLevel, UpdateDeckAggregateInput } from '@hanzi/shared'
+import { randomUUID } from 'node:crypto'
 import { AppError } from '../../errors.js'
 import type { HskLevel as DatabaseHskLevel } from '../../generated/prisma/client.js'
 import { DeckRepository, type DeckRecord, type DeckWrite, type OwnedMutation } from './deck.repository.js'
@@ -25,9 +26,22 @@ export class DeckService {
     return present(await this.repository.create(ownerId, data as DeckWrite), ownerId)
   }
 
+  async createDeckAggregate(ownerId: string, input: CreateDeckAggregateInput): Promise<DeckDetail> {
+    const data = normalizeDeck(input, true) as DeckWrite
+    const cards = normalizeCards(input.cards)
+    if (data.visibility === 'PUBLIC' && cards.length < 2) throw publishRequiresCards()
+    return presentOwned(await this.repository.createAggregate(ownerId, data, cards), ownerId)
+  }
+
   async updateDeck(id: string, ownerId: string, input: DeckPatch): Promise<DeckDetail> {
     const data = normalizeDeck(input, false)
     return presentOwned(await this.repository.updateOwned(id, ownerId, data), ownerId)
+  }
+
+  async updateDeckAggregate(id: string, ownerId: string, input: UpdateDeckAggregateInput): Promise<DeckDetail> {
+    const data = normalizeDeck(input, true) as DeckWrite
+    const cards = normalizeCards(input.cards)
+    return presentOwned(await this.repository.updateAggregateOwned(id, ownerId, input.version, data, cards), ownerId)
   }
 
   async deleteDeck(id: string, ownerId: string): Promise<void> {
@@ -36,8 +50,8 @@ export class DeckService {
     if (result === 'forbidden') throw forbidden()
   }
 
-  async replaceCards(id: string, ownerId: string, cards: CardInput[]): Promise<DeckDetail> {
-    const normalized = cards.map(normalizeCard)
+  async replaceCards(id: string, ownerId: string, cards: Array<CardInput | CardWriteInput>): Promise<DeckDetail> {
+    const normalized = normalizeCards(cards)
     return presentOwned(await this.repository.replaceCardsOwned(id, ownerId, normalized), ownerId)
   }
 
@@ -72,8 +86,15 @@ function normalizeDeck(input: DeckInput | DeckPatch, creating: boolean) {
   return output as { title?: string; description?: string; visibility?: 'PRIVATE' | 'PUBLIC'; hskLevel?: DatabaseHskLevel | null; tags?: string[] }
 }
 
-function normalizeCard(input: CardInput) {
+function normalizeCards(inputs: Array<CardInput | CardWriteInput>) {
+  const cards = inputs.map(normalizeCard)
+  if (new Set(cards.map((card) => card.id)).size !== cards.length) validation('cards')
+  return cards
+}
+
+function normalizeCard(input: CardInput | CardWriteInput) {
   return {
+    id: 'id' in input ? input.id : randomUUID(),
     hanzi: requiredText(input.hanzi, 30, 'hanzi'), pinyin: requiredText(input.pinyin, 100, 'pinyin'), meaningVi: requiredText(input.meaningVi, 200, 'meaningVi'),
     exampleZh: optionalText(input.exampleZh, 300, 'exampleZh'), examplePinyin: optionalText(input.examplePinyin, 300, 'examplePinyin'), exampleVi: optionalText(input.exampleVi, 300, 'exampleVi'),
   }
@@ -102,7 +123,7 @@ function present(deck: DeckRecord, viewerId?: string): DeckDetail {
   return {
     id: deck.id, title: deck.title, description: deck.description, visibility: deck.visibility,
     hskLevel: deck.hskLevel, tags: deck.tags, sourceDeckId: deck.sourceDeckId,
-    owner: deck.owner, createdAt: deck.createdAt.toISOString(), updatedAt: deck.updatedAt.toISOString(),
+    owner: deck.owner, version: deck.version, createdAt: deck.createdAt.toISOString(), updatedAt: deck.updatedAt.toISOString(),
     cards: deck.cards.map((card) => ({
       id: card.id, position: card.position, hanzi: card.hanzi, pinyin: card.pinyin, meaningVi: card.meaningVi,
       ...(card.exampleZh === null ? {} : { exampleZh: card.exampleZh }),
@@ -118,5 +139,7 @@ function presentOwned(result: OwnedMutation, ownerId: string): DeckDetail {
   if (result === 'missing') throw notFound()
   if (result === 'forbidden') throw forbidden()
   if (result === 'public_minimum') throw publishRequiresCards()
+  if (result === 'card_conflict') throw new AppError(409, 'CARD_ID_CONFLICT', 'A card ID is already in use')
+  if (result === 'version_conflict') throw new AppError(409, 'DECK_VERSION_CONFLICT', 'The deck was changed in another session')
   return present(result, ownerId)
 }

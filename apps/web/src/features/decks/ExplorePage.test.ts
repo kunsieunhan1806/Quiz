@@ -9,7 +9,7 @@ import DeckDetailPage from './DeckDetailPage.vue'
 import { useDeckStore } from './decks.store'
 import { useAuthStore } from '../auth/auth.store'
 
-const deck: DeckDetail = { id: 'public-1', title: 'Chào hỏi', description: 'HSK một', visibility: 'PUBLIC', hskLevel: 'HSK1', tags: ['hsk'], sourceDeckId: null, owner: { id: 'other', displayName: 'Lan' }, cards: [], createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z', canEdit: false, canCopy: true }
+const deck: DeckDetail = { id: 'public-1', title: 'Chào hỏi', description: 'HSK một', visibility: 'PUBLIC', hskLevel: 'HSK1', tags: ['hsk'], sourceDeckId: null, owner: { id: 'other', displayName: 'Lan' }, cards: [], version: 1, createdAt: '2026-08-01T00:00:00.000Z', updatedAt: '2026-08-01T00:00:00.000Z', canEdit: false, canCopy: true }
 function response(body: unknown, status = 200): Response { return new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json' } }) }
 function deferred<T>() { let resolve!: (value: T) => void; return { promise: new Promise<T>((done) => { resolve = done }), resolve } }
 

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { Client } from 'pg'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, describe, expect, it } from 'vitest'
 import { prisma } from '../src/db/prisma.js'
 
 const initialMigration = new URL(
@@ -12,9 +12,14 @@ const familyMigration = new URL(
   '../../../prisma/migrations/20260806010000_add_refresh_session_families/migration.sql',
   import.meta.url,
 )
+const stableCardsMigration = new URL(
+  '../../../prisma/migrations/20260806080000_stable_cards_and_deck_versions/migration.sql',
+  import.meta.url,
+)
 
 describe('refresh session family migration', () => {
   afterAll(() => prisma.$disconnect())
+  afterEach(async () => { await applyMigration(await readFile(stableCardsMigration, 'utf8')) })
 
   it('revokes active legacy sessions while preserving the family constraint and index', async () => {
     await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')

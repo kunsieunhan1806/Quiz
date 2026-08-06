@@ -122,4 +122,152 @@ describe('deck and card API', () => {
     expect(rejected.statusCode).toBe(400)
     expect(await prisma.card.count({ where: { deckId: id } })).toBe(500)
   })
+
+  it('creates metadata, stable card identities, ordering, and visibility in one aggregate commit', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const firstId = '10000000-0000-4000-8000-000000000001'
+    const secondId = '10000000-0000-4000-8000-000000000002'
+
+    const response = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/decks/aggregate',
+      headers: auth(accessToken),
+      payload: {
+        title: ' Aggregate deck ',
+        description: ' One transaction ',
+        visibility: 'PUBLIC',
+        hskLevel: 'HSK1',
+        tags: [' HSK 1 '],
+        cards: [
+          { id: firstId, hanzi: '一', pinyin: ' yī ', meaningVi: ' một ' },
+          { id: secondId, hanzi: '二', pinyin: 'èr', meaningVi: 'hai' },
+        ],
+      },
+    })
+
+    expect(response.statusCode).toBe(201)
+    expect(response.json()).toMatchObject({
+      title: 'Aggregate deck', description: 'One transaction', visibility: 'PUBLIC',
+      tags: ['hsk 1'], version: 1,
+      cards: [{ id: firstId, position: 1 }, { id: secondId, position: 2 }],
+    })
+    const persisted = await prisma.deck.findUniqueOrThrow({
+      where: { id: response.json().id as string }, include: { cards: { orderBy: { position: 'asc' } } },
+    })
+    expect(persisted.cards.map(({ id, position }) => ({ id, position }))).toEqual([
+      { id: firstId, position: 1 }, { id: secondId, position: 2 },
+    ])
+  })
+
+  it('rolls back an aggregate create when a card identity already belongs to another deck', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const sharedId = '20000000-0000-4000-8000-000000000001'
+    const original = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Original', cards: [{ id: sharedId, hanzi: '原', pinyin: 'yuán', meaningVi: 'gốc' }] },
+    })
+    expect(original.statusCode).toBe(201)
+    const before = await prisma.deck.count()
+
+    const rejected = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Must roll back', visibility: 'PUBLIC', cards: [
+        { id: sharedId, hanzi: '偷', pinyin: 'tōu', meaningVi: 'trộm' },
+        { id: '20000000-0000-4000-8000-000000000002', hanzi: '取', pinyin: 'qǔ', meaningVi: 'lấy' },
+      ] },
+    })
+
+    expect(rejected.statusCode).toBe(409)
+    expect(rejected.json().error).toMatchObject({ code: 'CARD_ID_CONFLICT' })
+    expect(await prisma.deck.count()).toBe(before)
+    await expect(prisma.card.findUniqueOrThrow({ where: { id: sharedId } })).resolves.toMatchObject({
+      deckId: original.json().id, hanzi: '原',
+    })
+  })
+
+  it('preserves retained card IDs through aggregate edits and rejects stale cross-tab versions atomically', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const firstId = '30000000-0000-4000-8000-000000000001'
+    const secondId = '30000000-0000-4000-8000-000000000002'
+    const thirdId = '30000000-0000-4000-8000-000000000003'
+    const created = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Version one', cards: [
+        { id: firstId, hanzi: '一', pinyin: 'yī', meaningVi: 'một' },
+        { id: secondId, hanzi: '二', pinyin: 'èr', meaningVi: 'hai' },
+      ] },
+    })
+    const deckId = created.json().id as string
+    const update = await instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${deckId}/aggregate`, headers: auth(accessToken),
+      payload: { version: 1, title: 'Version two', visibility: 'PUBLIC', cards: [
+        { id: secondId, hanzi: '二', pinyin: 'èr', meaningVi: 'hai — retained' },
+        { id: thirdId, hanzi: '三', pinyin: 'sān', meaningVi: 'ba' },
+      ] },
+    })
+    expect(update.statusCode).toBe(200)
+    expect(update.json()).toMatchObject({
+      title: 'Version two', visibility: 'PUBLIC', version: 2,
+      cards: [{ id: secondId, position: 1 }, { id: thirdId, position: 2 }],
+    })
+    expect(await prisma.card.findUnique({ where: { id: firstId } })).toBeNull()
+
+    const stale = await instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${deckId}/aggregate`, headers: auth(accessToken),
+      payload: { version: 1, title: 'Stale overwrite', visibility: 'PRIVATE', cards: [
+        { id: thirdId, hanzi: '坏', pinyin: 'huài', meaningVi: 'hỏng' },
+      ] },
+    })
+    expect(stale.statusCode).toBe(409)
+    expect(stale.json().error).toMatchObject({ code: 'DECK_VERSION_CONFLICT' })
+    await expect(prisma.deck.findUniqueOrThrow({ where: { id: deckId }, include: { cards: { orderBy: { position: 'asc' } } } })).resolves.toMatchObject({
+      title: 'Version two', visibility: 'PUBLIC', version: 2,
+      cards: [{ id: secondId, meaningVi: 'hai — retained', position: 1 }, { id: thirdId, position: 2 }],
+    })
+  })
+
+  it('allows only one of two same-version aggregate updates to commit', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const cardA = '40000000-0000-4000-8000-000000000001'
+    const created = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Race base', cards: [{ id: cardA, hanzi: '初', pinyin: 'chū', meaningVi: 'đầu' }] },
+    })
+    const id = created.json().id as string
+    const replacement = (title: string, cardId: string) => instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${id}/aggregate`, headers: auth(accessToken),
+      payload: { version: 1, title, visibility: 'PRIVATE', cards: [{ id: cardId, hanzi: title, pinyin: 'pīn', meaningVi: title }] },
+    })
+
+    const results = await Promise.all([
+      replacement('Winner A', cardA),
+      replacement('Winner B', '40000000-0000-4000-8000-000000000002'),
+    ])
+    expect(results.map((result) => result.statusCode).sort()).toEqual([200, 409])
+    const winner = results.find((result) => result.statusCode === 200)!.json()
+    await expect(prisma.deck.findUniqueOrThrow({ where: { id }, include: { cards: true } })).resolves.toMatchObject({
+      title: winner.title, version: 2, cards: [{ id: winner.cards[0].id }],
+    })
+  })
+
+  it('does not let an omitted aggregate visibility weaken the public-card minimum', async () => {
+    const instance = await app(); const accessToken = await token(instance)
+    const ids = ['41000000-0000-4000-8000-000000000001', '41000000-0000-4000-8000-000000000002']
+    const created = await instance.inject({
+      method: 'POST', url: '/api/v1/decks/aggregate', headers: auth(accessToken),
+      payload: { title: 'Public invariant', visibility: 'PUBLIC', cards: ids.map((id, index) => ({ id, hanzi: `字${index}`, pinyin: 'zì', meaningVi: 'chữ' })) },
+    })
+    expect(created.statusCode, created.body).toBe(201)
+    const id = created.json().id as string
+
+    const rejected = await instance.inject({
+      method: 'PUT', url: `/api/v1/decks/${id}/aggregate`, headers: auth(accessToken),
+      payload: { version: 1, title: 'Missing visibility', cards: [{ id: ids[0], hanzi: '字', pinyin: 'zì', meaningVi: 'chữ' }] },
+    })
+
+    expect(rejected.statusCode).toBe(400)
+    await expect(prisma.deck.findUniqueOrThrow({ where: { id }, include: { cards: true } })).resolves.toMatchObject({
+      title: 'Public invariant', visibility: 'PUBLIC', version: 1, cards: [{}, {}],
+    })
+  })
 })

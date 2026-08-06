@@ -146,7 +146,7 @@ Thiết kế bám theo `Hanzi App.dc.html` do người dùng cung cấp.
 
 1. Chủ sở hữu tạo bộ từ và ít nhất hai thẻ trước khi xuất bản.
 2. Mỗi thẻ có Hán tự, pinyin và nghĩa tiếng Việt bắt buộc; các trường ví dụ là tùy chọn.
-3. Bộ `PRIVATE` chỉ chủ sở hữu được đọc. Bộ `PUBLIC` được mọi người dùng đã đăng nhập đọc và sao chép.
+3. Bộ `PRIVATE` chỉ chủ sở hữu được đọc. Bộ `PUBLIC` cho phép cả khách chưa đăng nhập đọc trang chi tiết và nội dung thẻ; mọi thao tác thay đổi hoặc sao chép vẫn bắt buộc đăng nhập, và chỉ chủ sở hữu được thay đổi bộ gốc.
 4. Sao chép tạo `Deck` và `Card` mới thuộc người sao chép, lưu `sourceDeckId` để truy nguồn nhưng không đồng bộ thay đổi về sau.
 5. Xóa bộ từ dùng transaction để xóa thẻ và trạng thái liên quan theo quy tắc cascade đã định nghĩa.
 
@@ -215,9 +215,11 @@ Tất cả bảng dùng UUID, `createdAt` và `updatedAt` khi phù hợp.
 - `tags`: mảng chuỗi chuẩn hóa.
 - `sourceDeckId`: nullable self-reference.
 - `isOfficialSeed`: boolean để nhận diện dữ liệu mẫu của ứng dụng.
+- `version`: số nguyên tăng sau mỗi lần ghi, dùng để từ chối bản lưu tổng hợp dựa trên dữ liệu cũ.
 
 ### `Card`
 
+- `id` là UUID ổn định; editor giữ nguyên ID của thẻ đã lưu và cấp UUID mới cho thẻ mới.
 - `deckId`, `hanzi`, `pinyin`, `meaningVi`.
 - `exampleZh`, `examplePinyin`, `exampleVi`: nullable.
 - `position` để giữ thứ tự ổn định.

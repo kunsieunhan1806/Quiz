@@ -13,7 +13,7 @@ const user = { id: 'user-1', email: 'mai@example.com', displayName: 'Mai', timez
 const otherUser = { ...user, id: 'user-2', email: 'lan@example.com', displayName: 'Lan' }
 const ownedDeck = (id: string): DeckDetail => ({
   id, title: `Deck ${id}`, description: '', visibility: 'PRIVATE', hskLevel: null, tags: [], sourceDeckId: null,
-  owner: { id: user.id, displayName: user.displayName }, cards: [], createdAt: '', updatedAt: '', canEdit: true, canCopy: false,
+  owner: { id: user.id, displayName: user.displayName }, cards: [], version: 1, createdAt: '', updatedAt: '', canEdit: true, canCopy: false,
 })
 const publicDeck: DeckDetail = { ...ownedDeck('public-1'), visibility: 'PUBLIC', owner: { id: 'other', displayName: 'Lan' }, canEdit: false, canCopy: true }
 

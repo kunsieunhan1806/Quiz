@@ -58,6 +58,7 @@ model Deck {
   tags           String[]       @default([])
   sourceDeckId   String?        @db.Uuid
   isOfficialSeed Boolean        @default(false)
+  version        Int            @default(1)
   owner          User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
   sourceDeck     Deck?          @relation("DeckCopies", fields: [sourceDeckId], references: [id], onDelete: SetNull)
   copies         Deck[]         @relation("DeckCopies")
