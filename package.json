@@ -13,7 +13,9 @@
   "scripts": {
     "build": "npm run build --workspaces --if-present",
     "e2e:stack": "tsx tests/e2e/stack.ts",
+    "lint": "eslint . --max-warnings=0",
     "pretest:e2e": "tsx tests/e2e/prepare-output.ts",
+    "pretypecheck": "npm run build -w @hanzi/shared",
     "prisma:generate": "prisma generate",
     "test": "npm run test --workspaces --if-present",
     "test:e2e": "playwright test",
@@ -23,11 +25,17 @@
     "typecheck": "npm run typecheck --workspaces --if-present"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@playwright/test": "^1.62.1",
     "@types/node": "^26.1.2",
+    "eslint": "^10.8.0",
+    "eslint-plugin-vue": "^10.10.0",
+    "globals": "^17.9.0",
     "prisma": "^7.9.1",
     "tsx": "^4.23.8",
     "typescript": "5.9",
-    "vitest": "^4.1.10"
+    "typescript-eslint": "^8.66.0",
+    "vitest": "^4.1.10",
+    "vue-eslint-parser": "^10.4.1"
   }
 }

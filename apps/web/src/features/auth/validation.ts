@@ -15,7 +15,7 @@ function detailField(detail: unknown): string | null {
   const record = detail as Record<string, unknown>
   const path = record.field ?? record.path ?? record.instancePath
   if (typeof path !== 'string') return null
-  return path.replace(/^[/.$\[]+/, '').split(/[.\[]/, 1)[0] || null
+  return path.replace(/^(?:[/.$]|\[)+/, '').split(/\.|\[/, 1)[0] || null
 }
 
 export function validationFeedback(error: unknown, supportedFields: AuthField[]): { fieldErrors: FieldErrors; summary: string } | null {

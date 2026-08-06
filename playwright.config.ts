@@ -1,5 +1,8 @@
 import { defineConfig, devices } from '@playwright/test'
 
+const useExternalStack = process.env.E2E_EXTERNAL_STACK === '1'
+const baseURL = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8080'
+
 export default defineConfig({
   testDir: './tests/e2e',
   fullyParallel: false,
@@ -11,7 +14,7 @@ export default defineConfig({
   reporter: process.env.CI ? [['line'], ['html', { open: 'never' }]] : 'line',
   globalTeardown: './tests/e2e/global-teardown.ts',
   use: {
-    baseURL: 'http://127.0.0.1:8080',
+    baseURL,
     trace: 'off',
     screenshot: 'only-on-failure',
     video: 'retain-on-failure',
@@ -19,9 +22,9 @@ export default defineConfig({
   projects: [
     { name: 'chromium', use: { ...devices['Desktop Chrome'] } },
   ],
-  webServer: {
+  webServer: useExternalStack ? undefined : {
     command: 'npm run e2e:stack',
-    url: 'http://127.0.0.1:8080/healthz',
+    url: `${baseURL}/healthz`,
     reuseExistingServer: false,
     timeout: 240_000,
   },

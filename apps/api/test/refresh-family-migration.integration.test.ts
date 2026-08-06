@@ -19,7 +19,59 @@ const stableCardsMigration = new URL(
 
 describe('refresh session family migration', () => {
   afterAll(() => prisma.$disconnect())
-  afterEach(async () => { await applyMigration(await readFile(stableCardsMigration, 'utf8')) })
+  afterEach(ensureStableSchema)
+
+  it('adds deck versions while normalizing only official card identities and tags', async () => {
+    await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
+    await prisma.$executeRawUnsafe(await readFile(initialMigration, 'utf8'))
+    await applyMigration(await readFile(familyMigration, 'utf8'))
+
+    const ownerId = randomUUID()
+    const officialDeckId = '00000000-0000-4000-8000-000000000001'
+    const userDeckId = randomUUID()
+    const userCardId = randomUUID()
+    await prisma.$executeRaw`
+      INSERT INTO "User" ("id", "email", "passwordHash", "displayName", "updatedAt")
+      VALUES (${ownerId}::uuid, 'cards-upgrade@example.com', 'hash', 'Upgrade learner', CURRENT_TIMESTAMP)
+    `
+    await prisma.$executeRaw`
+      INSERT INTO "Deck" ("id", "ownerId", "title", "tags", "isOfficialSeed", "updatedAt")
+      VALUES
+        (${officialDeckId}::uuid, ${ownerId}::uuid, 'Official', ARRAY['HSK1', ' Basics '], true, CURRENT_TIMESTAMP),
+        (${userDeckId}::uuid, ${ownerId}::uuid, 'User deck', ARRAY['Personal'], false, CURRENT_TIMESTAMP)
+    `
+    await prisma.$executeRaw`
+      INSERT INTO "Card" ("id", "deckId", "hanzi", "pinyin", "meaningVi", "position", "updatedAt")
+      VALUES
+        (${randomUUID()}::uuid, ${officialDeckId}::uuid, '一', 'yī', 'one', 1, CURRENT_TIMESTAMP),
+        (${randomUUID()}::uuid, ${officialDeckId}::uuid, '二', 'èr', 'two', 2, CURRENT_TIMESTAMP),
+        (${userCardId}::uuid, ${userDeckId}::uuid, '人', 'rén', 'person', 1, CURRENT_TIMESTAMP)
+    `
+
+    await applyMigration(await readFile(stableCardsMigration, 'utf8'))
+
+    const decks = await prisma.$queryRaw<Array<{ id: string; tags: string[]; version: number }>>`
+      SELECT id::text, tags, version FROM "Deck" ORDER BY title
+    `
+    const cards = await prisma.$queryRaw<Array<{ id: string; deckId: string; position: number }>>`
+      SELECT id::text, "deckId"::text, position FROM "Card" ORDER BY "deckId", position
+    `
+    expect(decks[0]).toMatchObject({ id: officialDeckId, version: 1 })
+    expect(decks[0].tags).toHaveLength(2)
+    expect(decks[0].tags).toEqual(expect.arrayContaining(['basics', 'hsk1']))
+    expect(decks[1]).toEqual({ id: userDeckId, tags: ['Personal'], version: 1 })
+    expect(cards).toContainEqual({
+      id: '00000000-0000-4000-8100-000000000001',
+      deckId: officialDeckId,
+      position: 1,
+    })
+    expect(cards).toContainEqual({
+      id: '00000000-0000-4000-8100-000000000002',
+      deckId: officialDeckId,
+      position: 2,
+    })
+    expect(cards).toContainEqual({ id: userCardId, deckId: userDeckId, position: 1 })
+  })
 
   it('revokes active legacy sessions while preserving the family constraint and index', async () => {
     await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
@@ -147,6 +199,18 @@ async function applyMigration(sql: string): Promise<void> {
     await client.query(sql)
   } finally {
     await client.end()
+  }
+}
+
+async function ensureStableSchema(): Promise<void> {
+  const columns = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.columns
+      WHERE table_schema = 'public' AND table_name = 'Deck' AND column_name = 'version'
+    ) AS exists
+  `
+  if (!columns[0].exists) {
+    await applyMigration(await readFile(stableCardsMigration, 'utf8'))
   }
 }
 

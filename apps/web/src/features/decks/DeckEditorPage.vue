@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import type { DeckVisibility, HskLevel } from '@hanzi/shared'
+import type { DeckVisibility } from '@hanzi/shared'
 import { computed, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { onBeforeRouteLeave, onBeforeRouteUpdate, useRoute, useRouter } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'

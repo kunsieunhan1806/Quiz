@@ -4,6 +4,35 @@ test.describe.configure({ mode: 'serial' })
 
 const password = 'Hanzi-e2e-password-2026'
 
+test('production security headers cover SPA routes, assets, and API responses', async ({ request }) => {
+  const rootResponse = await request.get('/')
+  const rootHtml = await rootResponse.text()
+  const assetPath = rootHtml.match(/src="([^"]+\.js)"/)?.[1]
+  expect(assetPath).toBeTruthy()
+
+  const responses = await Promise.all([
+    Promise.resolve(rootResponse),
+    request.get('/register'),
+    request.get(assetPath!),
+    request.get('/api/health'),
+  ])
+
+  for (const response of responses) {
+    const headers = response.headers()
+    expect(headers['content-security-policy']).toContain("default-src 'self'")
+    expect(headers['content-security-policy']).toContain("script-src 'self'")
+    expect(headers['content-security-policy']).toContain("connect-src 'self'")
+    expect(headers['content-security-policy']).toContain("object-src 'none'")
+    expect(headers['content-security-policy']).toContain("frame-ancestors 'none'")
+    expect(headers['x-content-type-options']).toBe('nosniff')
+    expect(headers['x-frame-options']).toBe('DENY')
+    expect(headers['referrer-policy']).toBe('no-referrer')
+    expect(headers['permissions-policy']).toContain('microphone=()')
+    expect(headers['cross-origin-opener-policy']).toBe('same-origin')
+    expect(headers['strict-transport-security']).toBeUndefined()
+  }
+})
+
 async function register(page: Page, displayName: string, email: string): Promise<void> {
   await page.goto('/register')
   await page.getByLabel('Tên hiển thị').fill(displayName)
