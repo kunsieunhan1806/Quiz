@@ -24,6 +24,8 @@ export type QuizIssuanceEncryptedResponse = {
 
 const salt = Buffer.from('hanzi-study-quiz-issuance-salt:v1', 'utf8')
 const info = Buffer.from('hanzi-study-quiz-issuance-response:v1', 'utf8')
+const nonceLength = 12
+const authenticationTagLength = 16
 
 if (!FormatRegistry.Has('uuid')) {
   FormatRegistry.Set('uuid', (value) => (
@@ -36,8 +38,13 @@ export function encryptQuizIssuanceResponse(
   context: QuizIssuanceCryptoContext,
 ): QuizIssuanceEncryptedResponse {
   if (!Value.Check(CreateDeckQuizResult, response)) throw new TypeError('Quiz issuance response is invalid')
-  const responseNonce = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', deriveKey(context.jwtAccessSecret), responseNonce)
+  const responseNonce = randomBytes(nonceLength)
+  const cipher = createCipheriv(
+    'aes-256-gcm',
+    deriveKey(context.jwtAccessSecret),
+    responseNonce,
+    { authTagLength: authenticationTagLength },
+  )
   cipher.setAAD(buildAad(context))
   const responseCiphertext = Buffer.concat([
     cipher.update(JSON.stringify(response), 'utf8'),
@@ -54,10 +61,19 @@ export function decryptQuizIssuanceResponse(
   encrypted: QuizIssuanceEncryptedResponse,
   context: QuizIssuanceCryptoContext,
 ): CreateDeckQuizResultValue {
+  if (
+    encrypted.responseNonce.length !== nonceLength
+    || encrypted.responseTag.length !== authenticationTagLength
+  ) {
+    throw new TypeError(
+      'Quiz issuance encryption parameters must use a 12-byte nonce and 16-byte authentication tag',
+    )
+  }
   const decipher = createDecipheriv(
     'aes-256-gcm',
     deriveKey(context.jwtAccessSecret),
     encrypted.responseNonce,
+    { authTagLength: authenticationTagLength },
   )
   decipher.setAAD(buildAad(context))
   decipher.setAuthTag(encrypted.responseTag)

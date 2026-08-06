@@ -214,10 +214,22 @@ describe('deck quiz API', () => {
         expectedTypes: ['HANZI_TO_MEANING', 'MEANING_TO_HANZI', 'PINYIN_TO_HANZI'],
       },
       {
-        cards: sourceCards.slice(0, 3).map((card) => ({ ...card, hanzi: '同', pinyin: 'tóng' })),
-        expectedQuestions: 3,
+        cards: sourceCards.slice(0, 3),
+        expectedQuestions: 9,
         expectedOptions: 3,
-        expectedTypes: ['HANZI_TO_MEANING'],
+        expectedTypes: ['HANZI_TO_MEANING', 'MEANING_TO_HANZI', 'PINYIN_TO_HANZI'],
+      },
+      {
+        cards: [sourceCards[0], { ...sourceCards[0] }, sourceCards[1]],
+        expectedQuestions: 6,
+        expectedOptions: 2,
+        expectedTypes: ['HANZI_TO_MEANING', 'MEANING_TO_HANZI', 'PINYIN_TO_HANZI'],
+      },
+      {
+        cards: sourceCards.slice(0, 3).map((card) => ({ ...card, hanzi: '同', pinyin: 'tóng' })),
+        expectedQuestions: 0,
+        expectedOptions: 0,
+        expectedTypes: [],
       },
       {
         cards: sourceCards.slice(0, 2).map((card) => ({ ...card, hanzi: '同', pinyin: 'tóng', meaningVi: 'giống' })),
@@ -237,6 +249,8 @@ describe('deck quiz API', () => {
       const questions = response.json<QuizResponse>().questions
       expect(questions).toHaveLength(fixture.expectedQuestions)
       expect([...new Set(questions.map((question) => question.type))].sort()).toEqual([...fixture.expectedTypes].sort())
+      expect(new Set(questions.map((question) => `${question.type}\0${question.prompt}`)).size)
+        .toBe(questions.length)
       for (const question of questions) {
         expect(question.options).toHaveLength(fixture.expectedOptions)
         expect(new Set(question.options.map((option) => option.label)).size).toBe(question.options.length)
@@ -331,6 +345,47 @@ describe('deck quiz API', () => {
     expect(replay.body).not.toContain(token)
     expect(replay.body).not.toMatch(/cipher|gcm|auth|hkdf|decrypt/i)
   })
+
+  it.each([
+    ['11-byte nonce', 'responseNonce', 11],
+    ['13-byte nonce', 'responseNonce', 13],
+    ['4-byte tag', 'responseTag', 4],
+    ['8-byte tag', 'responseTag', 8],
+    ['12-byte tag', 'responseTag', 12],
+    ['15-byte tag', 'responseTag', 15],
+    ['17-byte tag', 'responseTag', 17],
+  ] as const)(
+    'maps a persisted %s to a sanitized INTERNAL_ERROR without crypto detail',
+    async (_description, field, length) => {
+      const clock = new MutableClock()
+      const instance = await app(clock)
+      const learner = await registerLearner(instance, `quiz-invalid-${field}-${length}`)
+      const deck = await distinctDeck(learner.id)
+      const session = await startSession(instance, learner.accessToken, 'QUIZ', deck.id)
+      const key = randomUUID()
+      const payload = { deckId: deck.id, sessionId: session.json().id as string, questionCount: 2 }
+      const first = await issueQuiz(instance, learner.accessToken, key, payload)
+      expect(first.statusCode, first.body).toBe(200)
+      const token = first.json<QuizResponse>().questions[0].questionToken
+      const issuance = await prisma.quizIssuance.findUniqueOrThrow({ where: { sessionId: payload.sessionId } })
+      const current = Buffer.from(issuance[field])
+      const resized = length <= current.length
+        ? Buffer.from(current.subarray(0, length))
+        : Buffer.concat([current, Buffer.alloc(length - current.length)])
+      const data = field === 'responseNonce'
+        ? { responseNonce: resized }
+        : { responseTag: resized }
+      await prisma.quizIssuance.update({ where: { id: issuance.id }, data })
+
+      const replay = await issueQuiz(instance, learner.accessToken, key, payload)
+
+      expect(replay.statusCode).toBe(500)
+      expect(replay.json().error).toMatchObject({ code: 'INTERNAL_ERROR', details: null })
+      expect(replay.body).not.toContain(token)
+      expect(replay.body).not.toMatch(/nonce|tag|cipher|gcm|auth|hkdf|decrypt/i)
+    },
+    10_000,
+  )
 
   it('never writes plaintext question tokens, answers, responses, or secrets to captured logs', async () => {
     const messages: string[] = []

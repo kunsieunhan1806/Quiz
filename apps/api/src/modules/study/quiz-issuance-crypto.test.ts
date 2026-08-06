@@ -30,12 +30,28 @@ const context: QuizIssuanceCryptoContext = {
 }
 
 describe('quiz issuance response encryption', () => {
-  it('round-trips the exact public response', () => {
+  it('round-trips the exact public response with a 12-byte nonce and 16-byte tag', () => {
     const encrypted = encryptQuizIssuanceResponse(response, context)
 
     expect(decryptQuizIssuanceResponse(encrypted, context)).toEqual(response)
     expect(encrypted.responseNonce).toHaveLength(12)
     expect(encrypted.responseTag).toHaveLength(16)
+  })
+
+  it.each([
+    ['11-byte nonce', 'responseNonce', 11],
+    ['13-byte nonce', 'responseNonce', 13],
+    ['4-byte tag', 'responseTag', 4],
+    ['8-byte tag', 'responseTag', 8],
+    ['12-byte tag', 'responseTag', 12],
+    ['15-byte tag', 'responseTag', 15],
+    ['17-byte tag', 'responseTag', 17],
+  ] as const)('rejects a %s before decryption', (_description, field, length) => {
+    const encrypted = resizeField(encryptQuizIssuanceResponse(response, context), field, length)
+
+    expect(() => decryptQuizIssuanceResponse(encrypted, context)).toThrowError(
+      new TypeError('Quiz issuance encryption parameters must use a 12-byte nonce and 16-byte authentication tag'),
+    )
   })
 
   it('uses a fresh nonce and ciphertext for each encryption', () => {
@@ -111,6 +127,18 @@ function flipFirstBit(
   const changed = Buffer.from(encrypted[field])
   changed[0] ^= 1
   return { ...encrypted, [field]: changed }
+}
+
+function resizeField(
+  encrypted: QuizIssuanceEncryptedResponse,
+  field: 'responseNonce' | 'responseTag',
+  length: number,
+): QuizIssuanceEncryptedResponse {
+  const current = encrypted[field]
+  const resized = length <= current.length
+    ? Buffer.from(current.subarray(0, length))
+    : Buffer.concat([current, Buffer.alloc(length - current.length)])
+  return { ...encrypted, [field]: resized }
 }
 
 function independentlyEncrypt(

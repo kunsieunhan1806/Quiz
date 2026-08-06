@@ -77,14 +77,62 @@ describe('generateDeckQuiz', () => {
 
     const questions = generateDeckQuiz(duplicated, generationOptions(sessionId, 50))
 
-    expect(questions).toHaveLength(15)
+    expect(questions).toHaveLength(9)
+    expect(new Set(questions.map((question) => `${question.type}\0${question.prompt}`)).size)
+      .toBe(questions.length)
     for (const question of questions) {
       const labels = question.options.map((option) => option.label)
       expect(new Set(labels).size).toBe(labels.length)
     }
   })
 
-  it('omits each question type whose answer field has fewer than two distinct displays', () => {
+  it('collapses semantically identical prompt-answer duplicate cards into one question per type', () => {
+    const exactDuplicate = {
+      ...cards[0],
+      id: '00000000-0000-4000-8000-000000000099',
+    }
+    const duplicatePairs = [cards[0], exactDuplicate, cards[1]]
+
+    const first = generateDeckQuiz(duplicatePairs, generationOptions(sessionId, 50))
+    const second = generateDeckQuiz(duplicatePairs, generationOptions(sessionId, 50))
+
+    expect(first).toHaveLength(6)
+    expect(ordering(first)).toEqual(ordering(second))
+    expect(first.every((question) => question.cardId !== exactDuplicate.id)).toBe(true)
+    for (const type of ['HANZI_TO_MEANING', 'MEANING_TO_HANZI', 'PINYIN_TO_HANZI'] as const) {
+      const questions = first.filter((question) => question.type === type)
+      expect(questions).toHaveLength(2)
+      expect(new Set(questions.map((question) => question.prompt)).size).toBe(2)
+      for (const question of questions) {
+        expect(question.options).toHaveLength(2)
+        expect(new Set(question.options.map((option) => option.label)).size).toBe(2)
+      }
+    }
+  })
+
+  it.each([
+    ['HANZI_TO_MEANING', [{ ...cards[0] }, { ...cards[1], hanzi: cards[0].hanzi }, { ...cards[2] }]],
+    ['MEANING_TO_HANZI', [{ ...cards[0] }, { ...cards[1], meaningVi: cards[0].meaningVi }, { ...cards[2] }]],
+    ['PINYIN_TO_HANZI', [{ ...cards[0] }, { ...cards[1], pinyin: cards[0].pinyin }, { ...cards[2] }]],
+  ] as const)('excludes an ambiguous %s prompt instead of asserting an arbitrary answer', (type, ambiguous) => {
+    const questions = generateDeckQuiz([...ambiguous], generationOptions(sessionId, 50))
+      .filter((question) => question.type === type)
+
+    expect(questions).toHaveLength(1)
+    expect(questions[0].cardId).toBe(cards[2].id)
+    const source = ambiguous.find((card) => card.id === questions[0].cardId)
+    expect(source).toBeDefined()
+    const sourcePrompt = promptValue(type, source!)
+    const mappedAnswers = ambiguous
+      .filter((card) => promptValue(type, card) === sourcePrompt)
+      .map((card) => answerValue(type, card))
+    expect(new Set(mappedAnswers).size).toBe(1)
+    const correctLabel = questions[0].options.find((option) => option.id === questions[0].correctOptionId)?.label
+    expect(correctLabel).toBe(mappedAnswers[0])
+    expect(questions[0].explanation).toContain(correctLabel)
+  })
+
+  it('omits types with ambiguous prompts or fewer than two distinct displayed answers', () => {
     const insufficient: QuizSourceCard[] = [
       { ...cards[0], hanzi: '同', pinyin: 'tóng', meaningVi: 'giống' },
       { ...cards[1], hanzi: '同', pinyin: 'tóng', meaningVi: 'khác' },
@@ -93,8 +141,7 @@ describe('generateDeckQuiz', () => {
 
     const questions = generateDeckQuiz(insufficient, generationOptions(sessionId, 50))
 
-    expect(new Set(questions.map((question) => question.type))).toEqual(new Set(['HANZI_TO_MEANING']))
-    expect(questions).toHaveLength(3)
+    expect(questions).toEqual([])
     expect(generateDeckQuiz(insufficient.map((card) => ({ ...card, meaningVi: 'giống' })), generationOptions(sessionId, 50))).toEqual([])
   })
 
@@ -137,4 +184,14 @@ function ordering(questions: GeneratedQuizQuestion[]) {
     labels: question.options.map((option) => option.label),
     correctIndex: question.options.findIndex((option) => option.id === question.correctOptionId),
   }))
+}
+
+function promptValue(type: GeneratedQuizQuestion['type'], card: QuizSourceCard): string {
+  if (type === 'HANZI_TO_MEANING') return card.hanzi
+  if (type === 'MEANING_TO_HANZI') return card.meaningVi
+  return card.pinyin
+}
+
+function answerValue(type: GeneratedQuizQuestion['type'], card: QuizSourceCard): string {
+  return type === 'HANZI_TO_MEANING' ? card.meaningVi : card.hanzi
 }

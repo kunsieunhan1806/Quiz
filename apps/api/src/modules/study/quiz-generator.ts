@@ -28,6 +28,7 @@ export type GenerateDeckQuizOptions = {
 
 type QuestionDescriptor = {
   type: QuizQuestionType
+  promptValue: (card: QuizSourceCard) => string
   answer: (card: QuizSourceCard) => string
   prompt: (card: QuizSourceCard) => string
   explanation: (card: QuizSourceCard) => string
@@ -36,18 +37,21 @@ type QuestionDescriptor = {
 const descriptors: QuestionDescriptor[] = [
   {
     type: 'HANZI_TO_MEANING',
+    promptValue: (card) => card.hanzi,
     answer: (card) => card.meaningVi,
     prompt: (card) => `“${card.hanzi}” có nghĩa là gì?`,
     explanation: (card) => `“${card.hanzi}” có nghĩa là “${card.meaningVi}”.`,
   },
   {
     type: 'MEANING_TO_HANZI',
+    promptValue: (card) => card.meaningVi,
     answer: (card) => card.hanzi,
     prompt: (card) => `Chọn Hán tự có nghĩa “${card.meaningVi}”.`,
     explanation: (card) => `Hán tự đúng cho “${card.meaningVi}” là “${card.hanzi}”.`,
   },
   {
     type: 'PINYIN_TO_HANZI',
+    promptValue: (card) => card.pinyin,
     answer: (card) => card.hanzi,
     prompt: (card) => `Chọn Hán tự có pinyin “${card.pinyin}”.`,
     explanation: (card) => `Pinyin “${card.pinyin}” tương ứng với Hán tự “${card.hanzi}”.`,
@@ -70,7 +74,16 @@ export function generateDeckQuiz(
   const eligible = descriptors.flatMap((descriptor) => {
     const distinctAnswers = unique(stableCards.map(descriptor.answer))
     if (distinctAnswers.length < 2) return []
-    return stableCards.map((card) => ({ card, descriptor, distinctAnswers }))
+    const promptGroups = new Map<string, { card: QuizSourceCard; answers: Set<string> }>()
+    for (const card of stableCards) {
+      const promptValue = descriptor.promptValue(card)
+      const group = promptGroups.get(promptValue) ?? { card, answers: new Set<string>() }
+      group.answers.add(descriptor.answer(card))
+      promptGroups.set(promptValue, group)
+    }
+    return [...promptGroups.values()]
+      .filter((group) => group.answers.size === 1)
+      .map((group) => ({ card: group.card, descriptor, distinctAnswers }))
   })
 
   return shuffle(eligible, random)
