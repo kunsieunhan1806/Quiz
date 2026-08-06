@@ -1,4 +1,5 @@
 import { spawn, spawnSync } from 'node:child_process'
+import { runManagedStack } from './stack-lifecycle.js'
 
 const composePrefix = [
   'compose',
@@ -20,21 +21,8 @@ const stack = spawn('docker', [
   'up', '--build', '--force-recreate', '--abort-on-container-failure', 'web',
 ], { cwd: process.cwd(), stdio: 'inherit' })
 
-let forwardedSignal: NodeJS.Signals | undefined
-for (const signal of ['SIGINT', 'SIGTERM'] as const) {
-  process.once(signal, () => {
-    forwardedSignal = signal
-    stack.kill(signal)
-  })
-}
-
-let exitCode: number | null = null
-try {
-  exitCode = await new Promise<number | null>((resolve, reject) => {
-    stack.once('error', reject)
-    stack.once('exit', resolve)
-  })
-  process.exitCode = forwardedSignal ? 0 : exitCode ?? 1
-} finally {
-  if (forwardedSignal || exitCode !== 0) down()
-}
+process.exitCode = await runManagedStack({
+  child: stack,
+  cleanup: down,
+  registerSignal: (signal, handler) => { process.once(signal, handler) },
+})

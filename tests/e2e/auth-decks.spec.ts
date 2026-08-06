@@ -23,7 +23,9 @@ async function searchForDeck(page: Page, title: string): Promise<void> {
 }
 
 test('private decks stay hidden until published and copies belong only to their copier', async ({ browser }) => {
-  const runId = `${Date.now().toString(36)}-${test.info().workerIndex}`
+  const info = test.info()
+  const runId = `${info.project.name}-${info.workerIndex}-${info.parallelIndex}-r${info.retry}`.toLowerCase()
+  expect(runId).toMatch(/^[a-z0-9-]+$/)
   const deckTitle = `E2E Hanzi ${runId}`
   const aliceContext = await browser.newContext()
   const bobContext = await browser.newContext()
@@ -63,6 +65,35 @@ test('private decks stay hidden until published and copies belong only to their 
     await expect(alice.getByRole('link', { name: deckTitle, exact: true })).toBeVisible()
 
     await register(bob, `Bob ${runId}`, `bob-${runId}@example.test`)
+    const refresh = await bobContext.request.post('/api/v1/auth/refresh')
+    expect(refresh.status()).toBe(200)
+    const bobAccessToken = (await refresh.json() as { accessToken: string }).accessToken
+    expect(bobAccessToken).toEqual(expect.any(String))
+    const aliceDeckId = new URL(aliceOriginalUrl).pathname.split('/').at(-1)
+    expect(aliceDeckId).toMatch(/^[0-9a-f-]{36}$/)
+    const rejectedUpdate = await bobContext.request.patch(`/api/v1/decks/${aliceDeckId}`, {
+      headers: { authorization: `Bearer ${bobAccessToken}` },
+      data: { title: `${deckTitle} — overwritten by Bob` },
+    })
+    expect(rejectedUpdate.status()).toBe(403)
+    expect(await rejectedUpdate.json()).toEqual({
+      error: {
+        code: 'DECK_FORBIDDEN',
+        message: 'You do not have permission to modify this deck',
+        details: null,
+        requestId: expect.any(String),
+      },
+    })
+    const unchangedOriginal = await bobContext.request.get(`/api/v1/decks/${aliceDeckId}`)
+    expect(unchangedOriginal.status()).toBe(200)
+    expect(await unchangedOriginal.json()).toMatchObject({
+      title: deckTitle,
+      cards: [
+        { hanzi: '你', pinyin: 'nǐ', meaningVi: 'bạn' },
+        { hanzi: '好', pinyin: 'hǎo', meaningVi: 'tốt' },
+      ],
+    })
+
     await searchForDeck(bob, deckTitle)
     const publicDeck = bob.getByRole('article').filter({
       has: bob.getByRole('link', { name: deckTitle, exact: true }),
@@ -80,6 +111,8 @@ test('private decks stay hidden until published and copies belong only to their 
 
     await bob.goto(aliceOriginalUrl)
     await expect(bob.getByRole('heading', { name: deckTitle })).toBeVisible()
+    await expect(bob.getByRole('region', { name: 'Danh sách thẻ' })).toContainText('你')
+    await expect(bob.getByRole('region', { name: 'Danh sách thẻ' })).toContainText('好')
     await expect(bob.getByRole('button', { name: 'Chỉnh sửa' })).toHaveCount(0)
   } finally {
     await Promise.allSettled([aliceContext.close(), bobContext.close()])
