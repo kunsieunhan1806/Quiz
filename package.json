@@ -12,17 +12,20 @@
   ],
   "scripts": {
     "build": "npm run build --workspaces --if-present",
+    "build:hanzi-data": "tsx scripts/build-hanzi-data.ts build",
     "e2e:stack": "tsx tests/e2e/stack.ts",
     "lint": "eslint . --max-warnings=0",
     "pretest:e2e": "tsx tests/e2e/prepare-output.ts",
     "pretypecheck": "npm run build -w @hanzi/shared",
     "prisma:generate": "prisma generate",
-    "test": "npm run test --workspaces --if-present",
+    "test": "npm run test --workspaces --if-present && npm run test:hanzi-data",
     "test:e2e": "playwright test",
     "posttest:e2e": "tsx tests/e2e/assert-output-safe.ts",
     "test:e2e-lifecycle": "tsx --test tests/e2e/stack-lifecycle.node-test.ts tests/e2e/output-safety.node-test.ts tests/e2e/stack-health.node-test.ts",
+    "test:hanzi-data": "vitest run scripts",
     "test:integration": "npm run test:integration -w @hanzi/api",
-    "typecheck": "npm run typecheck --workspaces --if-present"
+    "typecheck": "npm run typecheck --workspaces --if-present",
+    "verify:hanzi-data": "tsx scripts/build-hanzi-data.ts verify"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
@@ -31,6 +34,7 @@
     "eslint": "^10.8.0",
     "eslint-plugin-vue": "^10.10.0",
     "globals": "^17.9.0",
+    "hanzi-writer-data": "2.0.1",
     "prisma": "^7.9.1",
     "tsx": "^4.23.8",
     "typescript": "5.9",
