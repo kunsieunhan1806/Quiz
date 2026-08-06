@@ -16,10 +16,14 @@ const stableCardsMigration = new URL(
   '../../../prisma/migrations/20260806080000_stable_cards_and_deck_versions/migration.sql',
   import.meta.url,
 )
+const studyLoopMigration = new URL(
+  '../../../prisma/migrations/20260806090000_add_study_loop/migration.sql',
+  import.meta.url,
+)
 
 describe('refresh session family migration', () => {
   afterAll(() => prisma.$disconnect())
-  afterEach(ensureStableSchema)
+  afterEach(ensureLatestSchema)
 
   it('adds deck versions while normalizing only official card identities and tags', async () => {
     await prisma.$executeRawUnsafe('DROP SCHEMA public CASCADE; CREATE SCHEMA public;')
@@ -202,7 +206,7 @@ async function applyMigration(sql: string): Promise<void> {
   }
 }
 
-async function ensureStableSchema(): Promise<void> {
+async function ensureLatestSchema(): Promise<void> {
   const columns = await prisma.$queryRaw<Array<{ exists: boolean }>>`
     SELECT EXISTS (
       SELECT 1 FROM information_schema.columns
@@ -211,6 +215,15 @@ async function ensureStableSchema(): Promise<void> {
   `
   if (!columns[0].exists) {
     await applyMigration(await readFile(stableCardsMigration, 'utf8'))
+  }
+  const studyTables = await prisma.$queryRaw<Array<{ exists: boolean }>>`
+    SELECT EXISTS (
+      SELECT 1 FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = 'ReviewState'
+    ) AS exists
+  `
+  if (!studyTables[0].exists) {
+    await applyMigration(await readFile(studyLoopMigration, 'utf8'))
   }
 }
 

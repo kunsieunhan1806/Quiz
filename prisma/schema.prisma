@@ -21,69 +21,207 @@ enum HskLevel {
   HSK6
 }
 
+enum StudyMode {
+  FLASHCARD
+  QUIZ
+  REVIEW
+  WRITING
+}
+
+enum ReviewRating {
+  AGAIN
+  HARD
+  GOOD
+  EASY
+}
+
+enum QuizQuestionType {
+  HANZI_TO_MEANING
+  MEANING_TO_HANZI
+  PINYIN_TO_HANZI
+}
+
 model User {
-  id              String           @id @default(uuid()) @db.Uuid
-  email           String           @unique
+  id              String                 @id @default(uuid()) @db.Uuid
+  email           String                 @unique
   passwordHash    String
   displayName     String
-  timezone        String           @default("Asia/Bangkok")
-  currentStreak   Int              @default(0)
+  timezone        String                 @default("Asia/Bangkok")
+  currentStreak   Int                    @default(0)
   lastStudyDate   DateTime?
   refreshSessions RefreshSession[]
   decks           Deck[]
-  createdAt       DateTime         @default(now())
-  updatedAt       DateTime         @updatedAt
+  reviewStates    ReviewState[]
+  studyAttempts   StudyAttempt[]
+  studySessions   StudySession[]
+  quizIssuances   QuizIssuance[]
+  quizQuestions   QuizQuestionSnapshot[]
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
 }
 
 model RefreshSession {
-  id        String   @id @default(uuid()) @db.Uuid
-  userId    String   @db.Uuid
-  familyId  String   @db.Uuid
-  tokenHash String   @unique
+  id        String    @id @default(uuid()) @db.Uuid
+  userId    String    @db.Uuid
+  familyId  String    @db.Uuid
+  tokenHash String    @unique
   expiresAt DateTime
   revokedAt DateTime?
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
-  createdAt DateTime @default(now())
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt DateTime  @default(now())
 
   @@index([familyId, revokedAt])
 }
 
 model Deck {
-  id             String         @id @default(uuid()) @db.Uuid
-  ownerId        String         @db.Uuid
+  id             String                 @id @default(uuid()) @db.Uuid
+  ownerId        String                 @db.Uuid
   title          String
-  description    String         @default("")
-  visibility     DeckVisibility @default(PRIVATE)
+  description    String                 @default("")
+  visibility     DeckVisibility         @default(PRIVATE)
   hskLevel       HskLevel?
-  tags           String[]       @default([])
-  sourceDeckId   String?        @db.Uuid
-  isOfficialSeed Boolean        @default(false)
-  version        Int            @default(1)
-  owner          User           @relation(fields: [ownerId], references: [id], onDelete: Cascade)
-  sourceDeck     Deck?          @relation("DeckCopies", fields: [sourceDeckId], references: [id], onDelete: SetNull)
-  copies         Deck[]         @relation("DeckCopies")
+  tags           String[]               @default([])
+  sourceDeckId   String?                @db.Uuid
+  isOfficialSeed Boolean                @default(false)
+  version        Int                    @default(1)
+  owner          User                   @relation(fields: [ownerId], references: [id], onDelete: Cascade)
+  sourceDeck     Deck?                  @relation("DeckCopies", fields: [sourceDeckId], references: [id], onDelete: SetNull)
+  copies         Deck[]                 @relation("DeckCopies")
   cards          Card[]
-  createdAt      DateTime       @default(now())
-  updatedAt      DateTime       @updatedAt
+  studySessions  StudySession[]
+  studyAttempts  StudyAttempt[]
+  quizQuestions  QuizQuestionSnapshot[]
+  createdAt      DateTime               @default(now())
+  updatedAt      DateTime               @updatedAt
 
   @@index([ownerId])
   @@index([visibility, hskLevel])
 }
 
 model Card {
-  id             String   @id @default(uuid()) @db.Uuid
-  deckId         String   @db.Uuid
-  hanzi          String
-  pinyin         String
-  meaningVi      String
-  exampleZh      String?
-  examplePinyin  String?
-  exampleVi      String?
-  position       Int
-  deck           Deck     @relation(fields: [deckId], references: [id], onDelete: Cascade)
-  createdAt      DateTime @default(now())
-  updatedAt      DateTime @updatedAt
+  id            String                 @id @default(uuid()) @db.Uuid
+  deckId        String                 @db.Uuid
+  hanzi         String
+  pinyin        String
+  meaningVi     String
+  exampleZh     String?
+  examplePinyin String?
+  exampleVi     String?
+  position      Int
+  deck          Deck                   @relation(fields: [deckId], references: [id], onDelete: Cascade)
+  reviewStates  ReviewState[]
+  studyAttempts StudyAttempt[]
+  quizQuestions QuizQuestionSnapshot[]
+  createdAt     DateTime               @default(now())
+  updatedAt     DateTime               @updatedAt
 
   @@unique([deckId, position])
   @@index([deckId])
+}
+
+model ReviewState {
+  id           String   @id @default(uuid()) @db.Uuid
+  userId       String   @db.Uuid
+  cardId       String   @db.Uuid
+  dueAt        DateTime
+  intervalDays Int      @default(0)
+  easeFactor   Float    @default(2.5)
+  repetitions  Int      @default(0)
+  lapses       Int      @default(0)
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  card         Card     @relation(fields: [cardId], references: [id], onDelete: Cascade)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  @@unique([userId, cardId])
+  @@index([userId, dueAt])
+}
+
+model StudySession {
+  id              String                 @id @default(uuid()) @db.Uuid
+  userId          String                 @db.Uuid
+  deckId          String?                @db.Uuid
+  mode            StudyMode
+  startedAt       DateTime
+  endedAt         DateTime?
+  durationSeconds Int?
+  completedItems  Int                    @default(0)
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deck            Deck?                  @relation(fields: [deckId], references: [id], onDelete: SetNull)
+  attempts        StudyAttempt[]
+  quizIssuance    QuizIssuance?
+  quizQuestions   QuizQuestionSnapshot[]
+
+  @@index([userId, startedAt])
+}
+
+model StudyAttempt {
+  id              String        @id @default(uuid()) @db.Uuid
+  userId          String        @db.Uuid
+  deckId          String?       @db.Uuid
+  cardId          String?       @db.Uuid
+  sessionId       String?       @db.Uuid
+  mode            StudyMode
+  rating          ReviewRating?
+  isCorrect       Boolean?
+  metadata        Json?
+  answeredAt      DateTime
+  idempotencyKey  String        @db.Uuid
+  requestHash     String        @db.Char(64)
+  resultSnapshot  Json
+  quizQuestionJti String?       @db.Uuid
+  user            User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deck            Deck?         @relation(fields: [deckId], references: [id], onDelete: SetNull)
+  card            Card?         @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  session         StudySession? @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+
+  @@unique([userId, idempotencyKey])
+  @@unique([userId, quizQuestionJti])
+  @@index([userId, answeredAt])
+  @@index([cardId])
+}
+
+model QuizIssuance {
+  id                 String                 @id @default(uuid()) @db.Uuid
+  userId             String                 @db.Uuid
+  sessionId          String                 @unique @db.Uuid
+  idempotencyKey     String                 @db.Uuid
+  requestHash        String                 @db.Char(64)
+  responseCiphertext Bytes                  @db.ByteA
+  responseNonce      Bytes                  @db.ByteA
+  responseTag        Bytes                  @db.ByteA
+  user               User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  session            StudySession           @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  questions          QuizQuestionSnapshot[]
+  createdAt          DateTime               @default(now())
+  updatedAt          DateTime               @updatedAt
+
+  @@unique([userId, idempotencyKey])
+}
+
+model QuizQuestionSnapshot {
+  id              String           @id @default(uuid()) @db.Uuid
+  jti             String           @unique @db.Uuid
+  tokenHash       String           @unique @db.Char(64)
+  issuanceId      String           @db.Uuid
+  userId          String           @db.Uuid
+  deckId          String?          @db.Uuid
+  cardId          String?          @db.Uuid
+  sessionId       String?          @db.Uuid
+  position        Int
+  type            QuizQuestionType
+  prompt          String
+  options         Json
+  correctOptionId String
+  explanation     String
+  expiresAt       DateTime
+  issuance        QuizIssuance     @relation(fields: [issuanceId], references: [id], onDelete: Cascade)
+  user            User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  deck            Deck?            @relation(fields: [deckId], references: [id], onDelete: SetNull)
+  card            Card?            @relation(fields: [cardId], references: [id], onDelete: SetNull)
+  session         StudySession?    @relation(fields: [sessionId], references: [id], onDelete: SetNull)
+  createdAt       DateTime         @default(now())
+
+  @@unique([issuanceId, position])
+  @@index([userId, expiresAt])
 }
