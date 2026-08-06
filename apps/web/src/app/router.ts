@@ -14,6 +14,7 @@ import ProfilePage from '../features/dashboard/ProfilePage.vue'
 import FlashcardPage from '../features/study/FlashcardPage.vue'
 import QuizPage from '../features/study/QuizPage.vue'
 import ReviewPage from '../features/study/ReviewPage.vue'
+import WritingPage from '../features/writing/WritingPage.vue'
 import { useAuthStore } from '../features/auth/auth.store'
 import { pinia } from './pinia'
 
@@ -39,6 +40,9 @@ const routes: RouteRecordRaw[] = [
   ] },
   { path: '/review', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'review', component: ReviewPage },
+  ] },
+  { path: '/write', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: ':deckId', name: 'study-writing', component: WritingPage },
   ] },
   { path: '/profile', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'profile', component: ProfilePage },

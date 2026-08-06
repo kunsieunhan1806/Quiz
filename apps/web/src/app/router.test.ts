@@ -30,6 +30,7 @@ describe('application routes', () => {
     expect(router.resolve({ name: 'deck-edit', params: { deckId: 'starter' } }).path).toBe('/decks/starter/edit')
     expect(router.resolve({ name: 'study-flashcards', params: { deckId: 'starter' } }).path).toBe('/study/starter/flashcards')
     expect(router.resolve({ name: 'study-quiz', params: { deckId: 'starter' } }).path).toBe('/study/starter/quiz')
+    expect(router.resolve({ name: 'study-writing', params: { deckId: 'starter' } }).path).toBe('/write/starter')
     expect(router.resolve({ name: 'review' }).path).toBe('/review')
     expect(router.resolve({ name: 'profile' }).path).toBe('/profile')
   })
@@ -87,6 +88,7 @@ describe('application routes', () => {
   it.each([
     '/study/starter/flashcards?direction=reverse#card-2',
     '/study/starter/quiz?count=10#question-3',
+    '/write/starter?source=public#canvas',
     '/review?deckId=starter#due-card',
     '/app?period=7d#progress',
     '/profile?section=timezone#settings',
@@ -103,6 +105,7 @@ describe('application routes', () => {
   it.each([
     '/study/starter/flashcards',
     '/study/starter/quiz',
+    '/write/starter',
     '/review',
     '/app',
     '/profile',
@@ -133,6 +136,14 @@ describe('application routes', () => {
     expect(router.resolve('/profile').matched.at(-1)?.components?.default).toBe(ProfilePage)
   })
 
+  it('routes writing practice to a real protected page component', () => {
+    const resolved = router.resolve('/write/starter')
+
+    expect(resolved.matched.at(-1)?.name).toBe('study-writing')
+    expect(resolved.matched.at(-1)?.components?.default).toBeTypeOf('object')
+    expect(resolved.matched.some((record) => record.meta.requiresAuth)).toBe(true)
+  })
+
   it('keeps public discovery and public deck detail available to guests', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
     const auth = useAuthStore(pinia)
@@ -142,6 +153,46 @@ describe('application routes', () => {
     expect(router.currentRoute.value.path).toBe('/explore')
     await router.push('/decks/public-deck')
     expect(router.currentRoute.value.path).toBe('/decks/public-deck')
+  })
+
+  it('redirects a guest public-deck writing CTA to login with the intended writing path', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const path = String(input)
+      if (path === '/api/v1/auth/refresh') return new Response(null, { status: 401 })
+      if (path === '/api/v1/decks/public-writing') {
+        return new Response(JSON.stringify({
+          id: 'public-writing',
+          title: 'Bộ chữ công khai',
+          description: '',
+          visibility: 'PUBLIC',
+          hskLevel: null,
+          tags: [],
+          sourceDeckId: null,
+          owner: { id: 'owner-2', displayName: 'Lan' },
+          cards: [],
+          version: 1,
+          createdAt: '2026-08-07T14:00:00.000Z',
+          updatedAt: '2026-08-07T14:00:00.000Z',
+          canEdit: false,
+          canCopy: true,
+        }), { status: 200, headers: { 'content-type': 'application/json' } })
+      }
+      throw new Error(`Unexpected request: ${path}`)
+    }))
+    const auth = useAuthStore(pinia)
+    auth.$reset()
+    await router.push('/decks/public-writing')
+    const wrapper = mount(App, { global: { plugins: [router] } })
+    await flushPromises()
+
+    await wrapper.get('[data-study-route="writing"]').trigger('click')
+    await flushPromises()
+
+    expect(router.currentRoute.value).toMatchObject({
+      name: 'login',
+      query: { redirect: '/write/public-writing' },
+    })
+    wrapper.unmount()
   })
 
   it('keeps authenticated users out of guest-only login routes', async () => {

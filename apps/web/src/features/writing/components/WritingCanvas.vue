@@ -54,6 +54,7 @@ async function runCharacter(character: string): Promise<void> {
     if (operationGeneration !== runGeneration) return
     const result = await adapter.startQuiz()
     if (operationGeneration !== runGeneration) return
+    liveMessage.value = `Đã hoàn thành chữ ${character}.`
     emit('complete', result)
   } catch (cause) {
     if (operationGeneration !== runGeneration || cause instanceof WritingOperationCancelled) return
@@ -68,7 +69,11 @@ async function runCharacter(character: string): Promise<void> {
 
 onMounted(() => {
   if (!target.value) return
-  adapter = createWriterAdapter(target.value, {})
+  adapter = createWriterAdapter(target.value, {
+    onStrokeAccepted(acceptedStrokeCount) {
+      liveMessage.value = `Đã viết đúng nét ${acceptedStrokeCount}.`
+    },
+  })
   measureCanvas()
   resizeObserver = new ResizeObserver(() => measureCanvas())
   resizeObserver.observe(target.value)
@@ -84,6 +89,53 @@ watch(() => props.character, (character) => {
 function endGesture(): void {
   setGestureActive(false)
 }
+
+function continueQuiz(operation: Promise<WritingQuizResult>, operationGeneration: number): void {
+  void operation.then((result) => {
+    if (operationGeneration !== runGeneration) return
+    liveMessage.value = `Đã hoàn thành chữ ${props.character}.`
+    emit('complete', result)
+  }).catch((cause: unknown) => {
+    if (operationGeneration !== runGeneration || cause instanceof WritingOperationCancelled) return
+    liveMessage.value = `Không thể tiếp tục luyện viết chữ ${props.character}. Vui lòng thử lại.`
+  })
+}
+
+function cancelActiveStroke(): void {
+  if (!adapter) return
+  const operationGeneration = ++runGeneration
+  setGestureActive(false)
+  continueQuiz(adapter.cancelActiveStroke(), operationGeneration)
+}
+
+async function showHint(): Promise<void> {
+  const currentAdapter = adapter
+  const operationGeneration = runGeneration
+  if (!currentAdapter) return
+  try {
+    await currentAdapter.showHint()
+    if (currentAdapter === adapter && operationGeneration === runGeneration) {
+      liveMessage.value = 'Đã hiển thị gợi ý cho nét hiện tại.'
+    }
+  } catch (cause) {
+    if (cause instanceof WritingOperationCancelled || operationGeneration !== runGeneration) return
+    liveMessage.value = 'Không thể hiển thị gợi ý nét lúc này.'
+  }
+}
+
+function restart(): void {
+  if (!adapter) return
+  const operationGeneration = ++runGeneration
+  setGestureActive(false)
+  liveMessage.value = `Đã bắt đầu lại chữ ${props.character}.`
+  continueQuiz(adapter.restartQuiz(), operationGeneration)
+}
+
+function retry(): void {
+  void runCharacter(props.character)
+}
+
+defineExpose({ cancelActiveStroke, restart, retry, showHint })
 
 onBeforeUnmount(() => {
   runGeneration += 1

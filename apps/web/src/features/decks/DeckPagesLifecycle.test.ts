@@ -185,12 +185,13 @@ describe('deck deletion focus', () => {
 })
 
 describe('deck route and copy cancellation', () => {
-  it('offers only the approved flashcard and quiz entry contracts from deck detail', async () => {
+  it('offers the approved flashcard, quiz, and writing entry contracts from public deck detail', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(json(publicDeck))
     const router = createRouter({ history: createMemoryHistory(), routes: [
       { path: '/decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
       { path: '/study/:deckId/flashcards', name: 'study-flashcards', component: { template: '<div />' } },
       { path: '/study/:deckId/quiz', name: 'study-quiz', component: { template: '<div />' } },
+      { path: '/write/:deckId', name: 'study-writing', component: { template: '<div />' } },
     ] })
     await router.push('/decks/public-1'); await router.isReady()
     const push = vi.spyOn(router, 'push').mockResolvedValue()
@@ -198,13 +199,33 @@ describe('deck route and copy cancellation', () => {
     await flushPromises()
     const actions = wrapper.findAll('.study-actions button')
 
-    expect(actions.map((button) => button.text())).toEqual(['Học flashcard', 'Làm quiz'])
+    expect(actions.map((button) => button.text())).toEqual(['Học flashcard', 'Làm quiz', 'Luyện viết'])
     await actions[0]!.trigger('click')
     await actions[1]!.trigger('click')
+    await actions[2]!.trigger('click')
 
     expect(push).toHaveBeenNthCalledWith(1, { name: 'study-flashcards', params: { deckId: publicDeck.id } })
     expect(push).toHaveBeenNthCalledWith(2, { name: 'study-quiz', params: { deckId: publicDeck.id } })
-    expect(wrapper.find('[data-study-route="writing"]').exists()).toBe(false)
+    expect(push).toHaveBeenNthCalledWith(3, { name: 'study-writing', params: { deckId: publicDeck.id } })
+    expect(wrapper.get('[data-study-route="writing"]').text()).toBe('Luyện viết')
+  })
+
+  it('offers writing practice for an owned deck without requiring a copy first', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(json(ownedDeck('owned-writing')))
+    const router = createRouter({ history: createMemoryHistory(), routes: [
+      { path: '/decks/:deckId', name: 'deck-detail', component: DeckDetailPage },
+      { path: '/study/:deckId/flashcards', name: 'study-flashcards', component: { template: '<div />' } },
+      { path: '/study/:deckId/quiz', name: 'study-quiz', component: { template: '<div />' } },
+      { path: '/write/:deckId', name: 'study-writing', component: { template: '<div />' } },
+    ] })
+    await router.push('/decks/owned-writing'); await router.isReady()
+    const push = vi.spyOn(router, 'push').mockResolvedValue()
+    const wrapper = mount(DeckDetailPage, { global: { plugins: [pinia, router] } })
+    await flushPromises()
+
+    await wrapper.get('[data-study-route="writing"]').trigger('click')
+
+    expect(push).toHaveBeenCalledWith({ name: 'study-writing', params: { deckId: 'owned-writing' } })
   })
 
   it('aborts the old detail request and uses a new signal when the route changes', async () => {

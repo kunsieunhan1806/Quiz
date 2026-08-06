@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
   WritingDataUnavailable,
   WritingOperationCancelled,
+  type WriterAdapterCallbacks,
   type WritingQuizResult,
 } from '../writer.adapter'
 import WritingCanvas from './WritingCanvas.vue'
@@ -19,9 +20,14 @@ const writing = vi.hoisted(() => {
     dispose: vi.fn(),
   }
 
+  const callbacks: WriterAdapterCallbacks[] = []
   return {
     adapter,
-    createWriterAdapter: vi.fn((_target: HTMLElement, _callbacks: unknown) => adapter),
+    callbacks,
+    createWriterAdapter: vi.fn((_target: HTMLElement, suppliedCallbacks: WriterAdapterCallbacks) => {
+      callbacks.push(suppliedCallbacks)
+      return adapter
+    }),
   }
 })
 
@@ -54,6 +60,7 @@ function pending<T>() {
 describe('WritingCanvas', () => {
   beforeEach(() => {
     vi.clearAllMocks()
+    writing.callbacks.length = 0
     writing.adapter.load.mockImplementation(async (requestedCharacter: string) => ({
       character: requestedCharacter,
       strokeCount: 2,
@@ -151,6 +158,17 @@ describe('WritingCanvas', () => {
     document.dispatchEvent(new MouseEvent('mouseup'))
 
     expect(wrapper.emitted('gesture-state')).toEqual([[true], [false]])
+    wrapper.unmount()
+  })
+
+  it('announces each accepted stroke from the real adapter callback', async () => {
+    const wrapper = mount(WritingCanvas, { props: { character, reducedMotion: true } })
+    await flushPromises()
+
+    writing.callbacks[0]?.onStrokeAccepted?.(1)
+    await flushPromises()
+
+    expect(wrapper.get('[role="status"]').text()).toBe('Đã viết đúng nét 1.')
     wrapper.unmount()
   })
 
