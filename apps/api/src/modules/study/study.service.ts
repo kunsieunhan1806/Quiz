@@ -574,7 +574,7 @@ export class StudyService {
 }
 
 export function studyAttemptRequestHash(
-  operation: 'flashcard' | 'rate' | 'quiz-answer',
+  operation: 'flashcard' | 'rate' | 'quiz-answer' | 'writing',
   value: unknown,
 ): string {
   return createHash('sha256')

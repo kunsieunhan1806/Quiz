@@ -1,5 +1,85 @@
+import { FormatRegistry } from '@sinclair/typebox'
+import { Value } from '@sinclair/typebox/value'
 import { describe, expect, it } from 'vitest'
-import { extractCjkCharacters, isCjkIdeograph } from '../src/writing.js'
+import {
+  RecordWritingAttemptInput,
+  extractCjkCharacters,
+  isCjkIdeograph,
+} from '../src/writing.js'
+
+FormatRegistry.Set('uuid', (value) => /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(value))
+
+const writingAttempt = {
+  sessionId: '00000000-0000-4000-8000-000000000001',
+  deckId: '00000000-0000-4000-8000-000000000002',
+  cardId: '00000000-0000-4000-8000-000000000003',
+  character: '你',
+  strokeCount: 7,
+  mistakes: 2,
+  hints: 1,
+  completed: true,
+} as const
+
+function writingAttemptSchema() {
+  expect(RecordWritingAttemptInput).toBeDefined()
+  return RecordWritingAttemptInput
+}
+
+describe('writing attempt request contract', () => {
+  it('accepts exact completed and zero-stroke incomplete attempt bodies', () => {
+    expect(Value.Check(writingAttemptSchema(), writingAttempt)).toBe(true)
+    expect(Value.Check(writingAttemptSchema(), {
+      ...writingAttempt,
+      strokeCount: 0,
+      mistakes: 0,
+      hints: 0,
+      completed: false,
+    })).toBe(true)
+  })
+
+  it('requires every field and rejects undeclared properties', () => {
+    const missingHints = {
+      sessionId: writingAttempt.sessionId,
+      deckId: writingAttempt.deckId,
+      cardId: writingAttempt.cardId,
+      character: writingAttempt.character,
+      strokeCount: writingAttempt.strokeCount,
+      mistakes: writingAttempt.mistakes,
+      completed: writingAttempt.completed,
+    }
+    expect(Value.Check(writingAttemptSchema(), missingHints)).toBe(false)
+    expect(Value.Check(writingAttemptSchema(), { ...writingAttempt, clientTime: 'secret' })).toBe(false)
+  })
+
+  it('enforces conditional stroke and bounded integer counters', () => {
+    for (const value of [
+      { ...writingAttempt, strokeCount: 0 },
+      { ...writingAttempt, strokeCount: 65 },
+      { ...writingAttempt, strokeCount: 1.5 },
+      { ...writingAttempt, mistakes: -1 },
+      { ...writingAttempt, mistakes: 201 },
+      { ...writingAttempt, hints: -1 },
+      { ...writingAttempt, hints: 51 },
+    ]) expect(Value.Check(writingAttemptSchema(), value)).toBe(false)
+  })
+
+  it('accepts one CJK ideograph and rejects other code-point sequences', () => {
+    for (const character of ['\u4F60', '\u{20000}', '\uFA11']) {
+      expect(Value.Check(writingAttemptSchema(), { ...writingAttempt, character })).toBe(true)
+    }
+    for (const character of [
+      '',
+      'A',
+      '\u4F60\u597D',
+      '\u4F60\uFE00',
+      '\u4F60\u{E0100}',
+      '\uD840',
+      '\uDC00',
+    ]) {
+      expect(Value.Check(writingAttemptSchema(), { ...writingAttempt, character })).toBe(false)
+    }
+  })
+})
 
 describe('CJK ideograph contract', () => {
   it.each([

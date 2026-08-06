@@ -1,3 +1,4 @@
+import { cjkIdeographFormat, isCjkIdeograph } from '@hanzi/shared'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { registerAuthentication } from './auth.js'
 import { registerErrorHandler } from './errors.js'
@@ -25,7 +26,12 @@ export async function buildApp(
 ): Promise<FastifyInstance> {
   const app = Fastify({
     trustProxy: 1,
-    ajv: { customOptions: { removeAdditional: false } },
+    ajv: {
+      customOptions: {
+        formats: { [cjkIdeographFormat]: isCjkIdeograph },
+        removeAdditional: false,
+      },
+    },
     logger: options.logger === false ? false : {
       ...(typeof options.logger === 'object' ? options.logger : {}),
       redact: {
@@ -77,16 +83,21 @@ export async function buildApp(
   if (jwtAccessSecret) {
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
-    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }] = await Promise.all([
+    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }, { registerWritingRoutes }] = await Promise.all([
       import('./modules/auth/auth.routes.js'),
       import('./modules/users/user.routes.js'),
       import('./modules/decks/deck.routes.js'),
       import('./modules/study/study.routes.js'),
+      import('./modules/writing/writing.routes.js'),
     ])
     await registerAuthRoutes(app, { nodeEnv })
     await registerUserRoutes(app)
     await registerDeckRoutes(app)
     await registerStudyRoutes(app, {
+      clock,
+      jwtAccessSecret,
+    })
+    await registerWritingRoutes(app, {
       clock,
       jwtAccessSecret,
     })

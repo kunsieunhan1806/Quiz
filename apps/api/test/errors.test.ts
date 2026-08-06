@@ -19,12 +19,32 @@ describe('safeValidationDetails', () => {
       { instancePath: '/questionToken', message: 'must be string', params: { type: 'string' } },
       { instancePath: '/selectedOptionId', message: 'must match format', params: { format: 'uuid' } },
       { instancePath: '/idempotency-key', message: 'must match format', params: { format: 'uuid' } },
+      { instancePath: '/character', message: 'must match secret pattern', params: { pattern: 'secret-pattern' } },
+      { instancePath: '/strokeCount', message: 'must be <= secret limit', params: { limit: 64 } },
+      { instancePath: '/mistakes', message: 'must be <= secret limit', params: { limit: 200 } },
+      { instancePath: '/hints', message: 'must be <= secret limit', params: { limit: 50 } },
+      { instancePath: '', message: 'must have required property', params: { missingProperty: 'completed', value: 'secret-value' } },
     ])).toEqual([
       { field: 'password' }, { field: 'email' }, { field: 'deckId' }, { field: 'cardId' },
       { field: 'sessionId' }, { field: 'mode' }, { field: 'rating' }, { field: 'completedItems' },
       { field: 'limit' }, { field: 'questionCount' }, { field: 'questionToken' },
       { field: 'selectedOptionId' }, { field: 'idempotency-key' },
+      { field: 'character' }, { field: 'strokeCount' }, { field: 'mistakes' },
+      { field: 'hints' }, { field: 'completed' },
     ])
+  })
+
+  it('never returns validation messages, values, or schema parameters', () => {
+    const details = safeValidationDetails([
+      {
+        instancePath: '/character',
+        message: 'must equal private value',
+        params: { allowedValue: 'private-value', pattern: 'private-pattern' },
+      },
+    ])
+
+    expect(details).toEqual([{ field: 'character' }])
+    expect(JSON.stringify(details)).not.toMatch(/private|pattern|message|value/i)
   })
 })
 

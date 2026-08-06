@@ -1,4 +1,13 @@
+import { FormatRegistry, type Static, Type } from '@sinclair/typebox'
+import { Uuid } from './study.js'
+
 const unifiedIdeograph = /^\p{Unified_Ideograph}$/u
+export const cjkIdeographFormat = 'cjk-ideograph'
+
+if (!FormatRegistry.Has(cjkIdeographFormat)) {
+  FormatRegistry.Set(cjkIdeographFormat, isCjkIdeograph)
+}
+
 const svgPathCommands = new Set('AaCcHhLlMmQqSsTtVvZz')
 const svgPathArities: Readonly<Record<string, number>> = {
   A: 7,
@@ -19,6 +28,34 @@ export type HanziCharacterData = {
   medians: [number, number][][]
   radStrokes?: number[]
 }
+
+const writingAttemptIdentity = {
+  sessionId: Uuid,
+  deckId: Uuid,
+  cardId: Uuid,
+  character: Type.String({
+    format: cjkIdeographFormat,
+    minLength: 1,
+    maxLength: 2,
+  }),
+  mistakes: Type.Integer({ minimum: 0, maximum: 200 }),
+  hints: Type.Integer({ minimum: 0, maximum: 50 }),
+}
+
+export const RecordWritingAttemptInput = Type.Union([
+  Type.Object({
+    ...writingAttemptIdentity,
+    strokeCount: Type.Integer({ minimum: 1, maximum: 64 }),
+    completed: Type.Literal(true),
+  }, { additionalProperties: false }),
+  Type.Object({
+    ...writingAttemptIdentity,
+    strokeCount: Type.Integer({ minimum: 0, maximum: 64 }),
+    completed: Type.Literal(false),
+  }, { additionalProperties: false }),
+])
+
+export type RecordWritingAttemptInput = Static<typeof RecordWritingAttemptInput>
 
 type SvgPathToken =
   | { kind: 'command'; value: string }
