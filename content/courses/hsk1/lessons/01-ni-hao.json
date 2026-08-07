@@ -37,12 +37,12 @@
       "type": "DIALOGUE",
       "title": "Hội thoại và nghe",
       "lines": [
-        { "speaker": "A", "text": "你好！" },
-        { "speaker": "B", "text": "你好！" },
-        { "speaker": "A", "text": "您好！" },
-        { "speaker": "B", "text": "你们好！" },
-        { "speaker": "A", "text": "对不起！" },
-        { "speaker": "B", "text": "没关系！" }
+        { "speaker": "A", "hanzi": "你好！", "pinyin": "nǐ hǎo!", "vietnamese": "Xin chào!" },
+        { "speaker": "B", "hanzi": "你好！", "pinyin": "nǐ hǎo!", "vietnamese": "Xin chào!" },
+        { "speaker": "A", "hanzi": "您好！", "pinyin": "nín hǎo!", "vietnamese": "Xin chào ngài!" },
+        { "speaker": "B", "hanzi": "你们好！", "pinyin": "nǐmen hǎo!", "vietnamese": "Xin chào các bạn!" },
+        { "speaker": "A", "hanzi": "对不起！", "pinyin": "duìbuqǐ!", "vietnamese": "Xin lỗi!" },
+        { "speaker": "B", "hanzi": "没关系！", "pinyin": "méi guānxi!", "vietnamese": "Không sao!" }
       ],
       "audioAssetIds": ["hsk1-audio-course-01-01", "hsk1-audio-course-01-02", "hsk1-audio-course-01-03"]
     },
@@ -58,6 +58,7 @@
       "type": "PRONUNCIATION_WRITING",
       "title": "Phát âm và luyện viết",
       "prompts": ["Đọc nǐ hǎo với biến điệu thanh 3.", "Phân biệt bốn thanh qua mā, má, mǎ, mà.", "Tập viết 你、好、您、们、对、不、起、没、关、系; ôn các nét ngang, sổ, phẩy, chấm và mác."],
+      "writingTargets": ["你", "好", "您", "们", "对", "不", "起", "没", "关", "系"],
       "audioAssetIds": ["hsk1-audio-course-01-07", "hsk1-audio-course-01-08", "hsk1-audio-course-01-09", "hsk1-audio-workbook-01-01", "hsk1-audio-workbook-01-02", "hsk1-audio-workbook-01-03"]
     },
     {

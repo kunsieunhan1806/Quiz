@@ -73,14 +73,18 @@ const CourseDeckSummary = Type.Object({
   description: Type.String({ minLength: 1, maxLength: 1_000 }),
 }, { additionalProperties: false })
 
-const AudioAssetIds = Type.Array(ContentId, { maxItems: 20 })
+const CourseAudio = Type.Object({
+  id: ContentId,
+  url: Type.String({ minLength: 1, maxLength: 500, pattern: '^/course-media/[a-z0-9][a-z0-9/_-]*\\.mp3$' }),
+}, { additionalProperties: false })
+const Audio = Type.Array(CourseAudio, { maxItems: 20 })
 
 const OverviewStep = Type.Object({
   id: ContentId,
   type: Type.Literal('OVERVIEW'),
   title: Type.String({ minLength: 1, maxLength: 300 }),
   body: Type.String({ minLength: 1, maxLength: 10_000 }),
-  audioAssetIds: AudioAssetIds,
+  audio: Audio,
 }, { additionalProperties: false })
 
 const VocabularyStep = Type.Object({
@@ -88,12 +92,14 @@ const VocabularyStep = Type.Object({
   type: Type.Literal('VOCABULARY'),
   title: Type.String({ minLength: 1, maxLength: 300 }),
   cardIds: Type.Array(Uuid, { minItems: 1, maxItems: 500 }),
-  audioAssetIds: AudioAssetIds,
+  audio: Audio,
 }, { additionalProperties: false })
 
 const DialogueLine = Type.Object({
   speaker: Type.String({ minLength: 1, maxLength: 80 }),
-  text: Type.String({ minLength: 1, maxLength: 1_000 }),
+  hanzi: Type.String({ minLength: 1, maxLength: 1_000 }),
+  pinyin: Type.String({ minLength: 1, maxLength: 1_000 }),
+  vietnamese: Type.String({ minLength: 1, maxLength: 1_000 }),
 }, { additionalProperties: false })
 
 const DialogueStep = Type.Object({
@@ -101,7 +107,7 @@ const DialogueStep = Type.Object({
   type: Type.Literal('DIALOGUE'),
   title: Type.String({ minLength: 1, maxLength: 300 }),
   lines: Type.Array(DialogueLine, { minItems: 1, maxItems: 100 }),
-  audioAssetIds: AudioAssetIds,
+  audio: Audio,
 }, { additionalProperties: false })
 
 const GrammarStep = Type.Object({
@@ -109,7 +115,7 @@ const GrammarStep = Type.Object({
   type: Type.Literal('GRAMMAR'),
   title: Type.String({ minLength: 1, maxLength: 300 }),
   explanation: Type.String({ minLength: 1, maxLength: 10_000 }),
-  audioAssetIds: AudioAssetIds,
+  audio: Audio,
 }, { additionalProperties: false })
 
 const PronunciationWritingStep = Type.Object({
@@ -117,14 +123,15 @@ const PronunciationWritingStep = Type.Object({
   type: Type.Literal('PRONUNCIATION_WRITING'),
   title: Type.String({ minLength: 1, maxLength: 300 }),
   prompts: Type.Array(Type.String({ minLength: 1, maxLength: 1_000 }), { minItems: 1, maxItems: 50 }),
-  audioAssetIds: AudioAssetIds,
+  writingTargets: Type.Array(Type.String({ minLength: 1, maxLength: 4 }), { minItems: 1, maxItems: 50 }),
+  audio: Audio,
 }, { additionalProperties: false })
 
 const AssessmentStep = Type.Object({
   id: ContentId,
   type: Type.Literal('ASSESSMENT'),
   title: Type.String({ minLength: 1, maxLength: 300 }),
-  audioAssetIds: AudioAssetIds,
+  audio: Audio,
 }, { additionalProperties: false })
 
 export const CourseLessonStep = Type.Union([

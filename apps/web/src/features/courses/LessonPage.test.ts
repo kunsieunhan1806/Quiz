@@ -6,7 +6,8 @@ import LessonPage from './LessonPage.vue'
 import { useAuthStore } from '../auth/auth.store'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
-const steps = ['Khởi động', 'Từ vựng', 'Hội thoại', 'Ngữ âm', 'Phát âm', 'Kiểm tra'].map((title, index) => ({ id: `step-${index}`, type: 'OVERVIEW', title, body: 'Nội dung', audioAssetIds: [] }))
+const progress = (stepId: string, revision = 0) => ({ courseId: 'hsk1', courseVersion: 1, enrollment: { id: '10000000-0000-4000-8101-000000000002', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: stepId, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: stepId, latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }], serverNow: '2026-08-08T00:00:00.000Z' })
+const steps = ['Khởi động', 'Từ vựng', 'Hội thoại', 'Ngữ âm', 'Phát âm', 'Kiểm tra'].map((title, index) => ({ id: `step-${index}`, type: 'OVERVIEW', title, body: 'Nội dung', audio: [] }))
 
 describe('LessonPage', () => {
   beforeEach(() => { setActivePinia(createPinia()); const auth = useAuthStore(); auth.user = { id: '10000000-0000-4000-8000-000000000001', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Bangkok' }; auth.accessToken = 'token'; vi.stubGlobal('fetch', vi.fn()) })
@@ -14,6 +15,7 @@ describe('LessonPage', () => {
 
   it('loads Lesson 1 and lists its six step labels in the lesson landmark', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(json({ courseId: 'hsk1', courseVersion: 1, lesson: { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: '...', deck: { id: 'deck-1', title: 'HSK 1', description: '', cards: [] }, steps, assessment: { questionCount: 1, kinds: ['READING'] } } }))
+    vi.mocked(fetch).mockResolvedValueOnce(json(progress('step-0')))
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/courses/:courseId/lessons/:lessonId', name: 'course-lesson', component: LessonPage }] })
     router.addRoute({ path: '/courses/:courseId', name: 'course-overview', component: { template: '<div />' } })
     await router.push('/courses/hsk1/lessons/hsk1-lesson-01')
@@ -34,5 +36,23 @@ describe('LessonPage', () => {
     await flushPromises()
     expect(wrapper.get('#lesson-title').text()).toContain('Bài học')
     expect(wrapper.get('[role="alert"]')).toBeTruthy()
+  })
+
+  it('saves the exact current step before leaving', async () => {
+    const lessonSteps = [{ id: 'hsk1-lesson-01-step-overview', type: 'OVERVIEW', title: 'Khởi động', body: 'Nội dung', audio: [] }]
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ courseId: 'hsk1', courseVersion: 1, lesson: { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: '...', deck: { id: '10000000-0000-4000-8101-000000000001', title: 'HSK 1', description: '', cards: [] }, steps: lessonSteps, assessment: { questionCount: 1, kinds: ['READING'] } } }))
+      .mockResolvedValueOnce(json({ courseId: 'hsk1', courseVersion: 1, enrollment: { id: '10000000-0000-4000-8101-000000000002', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: lessonSteps[0].id, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: lessonSteps[0].id, latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 4, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }], serverNow: '2026-08-08T00:00:00.000Z' }))
+      .mockResolvedValueOnce(json({ courseId: 'hsk1', courseVersion: 1, enrollment: { id: '10000000-0000-4000-8101-000000000002', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: lessonSteps[0].id, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: lessonSteps[0].id, latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 5, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }], serverNow: '2026-08-08T00:00:00.000Z' }))
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/courses/:courseId/lessons/:lessonId', name: 'course-lesson', component: LessonPage }, { path: '/courses/:courseId', name: 'course-overview', component: { template: '<div />' } }] })
+    await router.push('/courses/hsk1/lessons/hsk1-lesson-01')
+    const wrapper = mount(LessonPage, { global: { plugins: [router] } })
+    await flushPromises()
+
+    await wrapper.get('[data-testid="save-and-exit"]').trigger('click')
+    await flushPromises()
+
+    expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).includes('/steps/hsk1-lesson-01-step-overview/progress') && String(init?.body).includes('"expectedRevision":4'))).toBe(true)
+    expect(router.currentRoute.value.name).toBe('course-overview')
   })
 })

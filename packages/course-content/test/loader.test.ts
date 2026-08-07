@@ -46,9 +46,9 @@ async function createFixture({ invalid = false, corruptRuntime = false, checkpoi
   const steps = [
     { id: 'hsk1-lesson-01-step-overview', type: 'OVERVIEW', title: 'Overview', body: 'Welcome.' },
     { id: 'hsk1-lesson-01-step-vocabulary', type: 'VOCABULARY', title: 'Vocabulary', cardIds: [cards[0].id] },
-    { id: 'hsk1-lesson-01-step-dialogue', type: 'DIALOGUE', title: 'Dialogue', lines: [{ speaker: 'A', text: '你好' }], audioAssetIds: ['hsk1-audio-01'] },
+    { id: 'hsk1-lesson-01-step-dialogue', type: 'DIALOGUE', title: 'Dialogue', lines: [{ speaker: 'A', hanzi: '你好', pinyin: 'nǐ hǎo', vietnamese: 'Xin chào' }], audioAssetIds: ['hsk1-audio-01'] },
     { id: 'hsk1-lesson-01-step-grammar', type: 'GRAMMAR', title: 'Grammar', explanation: 'A greeting.' },
-    { id: 'hsk1-lesson-01-step-pronunciation', type: 'PRONUNCIATION_WRITING', title: 'Pronunciation', prompts: ['Say nǐ.'] },
+    { id: 'hsk1-lesson-01-step-pronunciation', type: 'PRONUNCIATION_WRITING', title: 'Pronunciation', prompts: ['Say nǐ.'], writingTargets: ['你'] },
     { id: invalid ? 'hsk1-lesson-01-step-overview' : 'hsk1-lesson-01-step-assessment', type: 'ASSESSMENT', title: 'Assessment', questionIds: [questions[0].id] },
   ]
 

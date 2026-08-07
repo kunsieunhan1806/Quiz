@@ -46,7 +46,7 @@ export function presentCourseLesson(course: PrivateCourse, lesson: PrivateLesson
         description: lesson.deck.description,
         cards: lesson.deck.cards.map((card) => ({ ...card })),
       },
-      steps: lesson.steps.map(presentStep),
+      steps: lesson.steps.map((step) => presentStep(step, course)),
       assessment: {
         questionCount: lesson.assessment.questions.length,
         kinds: [...new Set(lesson.assessment.questions.map((question) => question.kind))],
@@ -55,14 +55,17 @@ export function presentCourseLesson(course: PrivateCourse, lesson: PrivateLesson
   }
 }
 
-function presentStep(step: PrivateStep): CourseLessonStep {
-  const audioAssetIds = step.audioAssetIds ?? []
+function presentStep(step: PrivateStep, course?: PrivateCourse): CourseLessonStep {
+  const audio = (step.audioAssetIds ?? []).flatMap((id) => {
+    const runtimePath = course?.audio.find((asset) => asset.id === id)?.runtimePath
+    return runtimePath?.startsWith('course-media/') ? [{ id, url: `/${runtimePath}` }] : []
+  })
   switch (step.type) {
-    case 'OVERVIEW': return { id: step.id, type: step.type, title: step.title, body: step.body, audioAssetIds }
-    case 'VOCABULARY': return { id: step.id, type: step.type, title: step.title, cardIds: [...step.cardIds], audioAssetIds }
-    case 'DIALOGUE': return { id: step.id, type: step.type, title: step.title, lines: step.lines.map((line) => ({ ...line })), audioAssetIds }
-    case 'GRAMMAR': return { id: step.id, type: step.type, title: step.title, explanation: step.explanation, audioAssetIds }
-    case 'PRONUNCIATION_WRITING': return { id: step.id, type: step.type, title: step.title, prompts: [...step.prompts], audioAssetIds }
-    case 'ASSESSMENT': return { id: step.id, type: step.type, title: step.title, audioAssetIds }
+    case 'OVERVIEW': return { id: step.id, type: step.type, title: step.title, body: step.body, audio }
+    case 'VOCABULARY': return { id: step.id, type: step.type, title: step.title, cardIds: [...step.cardIds], audio }
+    case 'DIALOGUE': return { id: step.id, type: step.type, title: step.title, lines: step.lines.map((line) => ({ ...line })), audio }
+    case 'GRAMMAR': return { id: step.id, type: step.type, title: step.title, explanation: step.explanation, audio }
+    case 'PRONUNCIATION_WRITING': return { id: step.id, type: step.type, title: step.title, prompts: [...step.prompts], writingTargets: [...step.writingTargets], audio }
+    case 'ASSESSMENT': return { id: step.id, type: step.type, title: step.title, audio }
   }
 }

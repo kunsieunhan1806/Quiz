@@ -6,9 +6,9 @@ const AudioAssetIds = Type.Optional(Type.Array(Id))
 
 export const OverviewStepSchema = Type.Object({ id: Id, type: Type.Literal('OVERVIEW'), title: Text, body: Text, audioAssetIds: AudioAssetIds }, { additionalProperties: false })
 export const VocabularyStepSchema = Type.Object({ id: Id, type: Type.Literal('VOCABULARY'), title: Text, cardIds: Type.Array(Id), audioAssetIds: AudioAssetIds }, { additionalProperties: false })
-export const DialogueStepSchema = Type.Object({ id: Id, type: Type.Literal('DIALOGUE'), title: Text, lines: Type.Array(Type.Object({ speaker: Text, text: Text }, { additionalProperties: false }), { minItems: 1 }), audioAssetIds: Type.Array(Id) }, { additionalProperties: false })
+export const DialogueStepSchema = Type.Object({ id: Id, type: Type.Literal('DIALOGUE'), title: Text, lines: Type.Array(Type.Object({ speaker: Text, hanzi: Text, pinyin: Text, vietnamese: Text }, { additionalProperties: false }), { minItems: 1 }), audioAssetIds: Type.Array(Id) }, { additionalProperties: false })
 export const GrammarStepSchema = Type.Object({ id: Id, type: Type.Literal('GRAMMAR'), title: Text, explanation: Text, audioAssetIds: AudioAssetIds }, { additionalProperties: false })
-export const PronunciationWritingStepSchema = Type.Object({ id: Id, type: Type.Literal('PRONUNCIATION_WRITING'), title: Text, prompts: Type.Array(Text, { minItems: 1 }), audioAssetIds: AudioAssetIds }, { additionalProperties: false })
+export const PronunciationWritingStepSchema = Type.Object({ id: Id, type: Type.Literal('PRONUNCIATION_WRITING'), title: Text, prompts: Type.Array(Text, { minItems: 1 }), writingTargets: Type.Array(Text, { minItems: 1 }), audioAssetIds: AudioAssetIds }, { additionalProperties: false })
 export const AssessmentStepSchema = Type.Object({ id: Id, type: Type.Literal('ASSESSMENT'), title: Text, questionIds: Type.Array(Id, { minItems: 1 }), audioAssetIds: AudioAssetIds }, { additionalProperties: false })
 export const PrivateStepSchema = Type.Union([OverviewStepSchema, VocabularyStepSchema, DialogueStepSchema, GrammarStepSchema, PronunciationWritingStepSchema, AssessmentStepSchema])
 
@@ -53,5 +53,5 @@ export type PlannedLessonSlot = Static<typeof PlannedLessonSlotSchema>
 export type CourseStage = Static<typeof CourseStageSchema>
 export type CourseDocument = Static<typeof CourseDocumentSchema>
 export type MediaManifest = Static<typeof MediaManifestSchema>
-export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; stages: CourseStage[]; lessons: PrivateLesson[]; checkpoints: Array<{ id: string; order: number; path: string }> }
+export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; stages: CourseStage[]; lessons: PrivateLesson[]; checkpoints: Array<{ id: string; order: number; path: string }>; audio: Array<{ id: string; runtimePath: string }> }
 export type CourseValidationReport = { courseId: string; lessonCount: number; checkpointCount: number; sourceAudioCount: number; runtimeAudioCount: number }

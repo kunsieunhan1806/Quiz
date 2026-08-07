@@ -1,27 +1,54 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { RouterLink, useRoute } from 'vue-router'
+import { RouterLink, useRoute, useRouter } from 'vue-router'
+import type { CourseLessonStep } from '@hanzi/shared'
 import HButton from '../../components/ui/HButton.vue'
 import { CourseContextInvalidated, useCourseStore } from './course.store'
+import { CourseApiError } from './course.api'
+import { useAuthStore } from '../auth/auth.store'
+import LessonStepNav from './components/LessonStepNav.vue'
+import OverviewStep from './components/OverviewStep.vue'
+import VocabularyStep from './components/VocabularyStep.vue'
+import DialogueStep from './components/DialogueStep.vue'
+import GrammarStep from './components/GrammarStep.vue'
+import PronunciationWritingStep from './components/PronunciationWritingStep.vue'
+import LessonAssessmentStep from './components/LessonAssessmentStep.vue'
 
 const route = useRoute()
+const router = useRouter()
 const store = useCourseStore()
+const auth = useAuthStore()
 const pageError = ref<string | null>(null)
 let alive = true
 let controller: AbortController | null = null
 const courseId = computed(() => String(route.params.courseId))
 const lessonId = computed(() => String(route.params.lessonId))
+const activeStepId = ref('')
+const actionError = ref<string | null>(null)
+const workspaceKey = ref(0)
+const activeStep = computed<CourseLessonStep | null>(() => store.lesson?.lesson.steps.find((step) => step.id === activeStepId.value) ?? store.lesson?.lesson.steps[0] ?? null)
+const vocabularyStep = computed(() => activeStep.value?.type === 'VOCABULARY' ? activeStep.value : null)
+const currentRevision = computed(() => store.progress?.lessons.find((item) => item.lessonId === lessonId.value)?.revision ?? 0)
 
 async function load(): Promise<void> {
   controller?.abort()
   const request = new AbortController()
   controller = request
   pageError.value = null
-  try { await store.loadLesson(courseId.value, lessonId.value, request.signal) } catch (cause) {
+  try { await store.loadLesson(courseId.value, lessonId.value, request.signal); try { await store.loadProgress(courseId.value, request.signal) } catch (cause) { if (cause instanceof CourseApiError && cause.code === 'COURSE_ENROLLMENT_NOT_FOUND') await store.enroll(courseId.value, request.signal); else throw cause }; if (!activeStepId.value) activeStepId.value = store.lesson?.lesson.steps[0]?.id ?? '' } catch (cause) {
     if (alive && !request.signal.aborted && !(cause instanceof CourseContextInvalidated)) pageError.value = 'Không thể tải bài học. Vui lòng thử lại.'
   }
 }
+async function save(completed: boolean, leave = false): Promise<void> {
+  if (!activeStep.value) return
+  actionError.value = null
+  try { await store.saveStep(courseId.value, lessonId.value, activeStep.value.id, { expectedRevision: currentRevision.value, completed, state: { stepId: activeStep.value.id } }); if (leave) await router.push({ name: 'course-overview', params: { courseId: courseId.value } }) } catch { actionError.value = 'Không thể lưu tiến độ. Vui lòng thử lại.' }
+}
+async function startAssessment(): Promise<void> { actionError.value=null; try { await store.startAssessment(courseId.value, lessonId.value) } catch { actionError.value='Không thể bắt đầu kiểm tra.' } }
+async function answer(index:number, optionId:string, revision:number): Promise<void> { if (!store.assessment) return; try { await store.saveAssessmentAnswer(store.assessment.attemptId,index,{expectedRevision:revision,selectedOptionId:optionId}) } catch { actionError.value='Không thể lưu đáp án.' } }
+async function submit(): Promise<void> { if (!store.assessment) return; try { await store.submitAssessment(store.assessment.attemptId) } catch { actionError.value='Không thể nộp bài.' } }
 watch([courseId, lessonId], () => { if (alive) void load() })
+watch(() => auth.user?.id ?? null, () => { workspaceKey.value += 1 })
 onMounted(() => { void load() })
 onBeforeUnmount(() => { alive = false; controller?.abort() })
 </script>
@@ -40,10 +67,16 @@ onBeforeUnmount(() => { alive = false; controller?.abort() })
         <p>{{ store.lesson.lesson.description }}</p>
       </header>
       <section class="lesson__shell" aria-label="Các bước của bài học">
-        <h2>Hành trình bài học</h2>
-        <ol>
-          <li v-for="step in store.lesson.lesson.steps" :key="step.id" data-testid="lesson-step-label">{{ step.title }}</li>
-        </ol>
+        <LessonStepNav :steps="store.lesson.lesson.steps" :active-id="activeStep?.id ?? ''" @select="activeStepId=$event" />
+        <ol class="sr-only"><li v-for="step in store.lesson.lesson.steps" :key="step.id" data-testid="lesson-step-label">{{ step.title }}</li></ol>
+        <p v-if="actionError" role="alert">{{ actionError }}</p>
+        <OverviewStep v-if="activeStep?.type==='OVERVIEW'" :key="workspaceKey" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
+        <VocabularyStep v-else-if="vocabularyStep" :key="workspaceKey" :step="vocabularyStep" :cards="store.lesson.lesson.deck.cards.filter(card=>vocabularyStep!.cardIds.includes(card.id))" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
+        <DialogueStep v-else-if="activeStep?.type==='DIALOGUE'" :key="workspaceKey" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
+        <GrammarStep v-else-if="activeStep?.type==='GRAMMAR'" :key="workspaceKey" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
+        <PronunciationWritingStep v-else-if="activeStep?.type==='PRONUNCIATION_WRITING'" :key="workspaceKey" :step="activeStep" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
+        <LessonAssessmentStep v-else-if="activeStep?.type==='ASSESSMENT'" :attempt="store.assessment" :result="store.assessmentResult" :loading="store.loading" :error="actionError" @start="startAssessment" @answer="answer" @submit="submit" />
+        <div class="lesson__footer"><HButton type="button" data-testid="save-and-exit" @click="save(false,true)">Lưu và thoát</HButton></div>
       </section>
     </template>
   </main>

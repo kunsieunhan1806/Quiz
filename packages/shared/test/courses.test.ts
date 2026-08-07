@@ -35,7 +35,7 @@ const lessonResponse = {
     titleVi: 'Xin chào',
     description: 'A first HSK lesson.',
     deck: { id: '00000000-0000-4000-8000-000000000004', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards: [{ id: '00000000-0000-4000-8000-000000000005', hanzi: '你', pinyin: 'nǐ', meaningVi: 'bạn', exampleZh: '你好', examplePinyin: 'nǐ hǎo', exampleVi: 'Xin chào.' }] },
-    steps: [{ id: 'hsk1-lesson-01-step-overview', type: 'OVERVIEW', title: 'Overview', body: 'Welcome.', audioAssetIds: [] }],
+    steps: [{ id: 'hsk1-lesson-01-step-dialogue', type: 'DIALOGUE', title: 'Dialogue', lines: [{ speaker: 'A', hanzi: '你好', pinyin: 'nǐ hǎo', vietnamese: 'Xin chào' }], audio: [{ id: 'audio-1', url: '/course-media/hsk1/course/01-01.mp3' }] }],
     assessment: { questionCount: 4, kinds: ['LISTENING', 'READING', 'VOCABULARY', 'GRAMMAR'] },
   },
 }
