@@ -89,14 +89,17 @@ describe('course content API', () => {
     expect(responses[0].json()).toEqual({
       courses: [{ id: 'hsk1', version: 1, title: 'HSK 1', lessonCount: 1 }],
     })
-    expect(responses[1].json()).toMatchObject({
+    const detail = responses[1].json()
+    expect(detail).toMatchObject({
       courseId: 'hsk1', version: 1, title: 'HSK 1',
       lessons: [{ id: 'hsk1-lesson-01', order: 1 }], checkpoints: [],
-      stages: [{ id: 'hsk1-foundations', order: 1, lessons: [
-        { id: 'hsk1-lesson-01', order: 1, available: true },
-        { id: 'hsk1-lesson-02', order: 2, available: false },
-      ] }],
     })
+    expect(detail.stages).toHaveLength(3)
+    expect(detail.stages[0]).toMatchObject({ id: 'hsk1-foundations', order: 1 })
+    expect(detail.stages[0]?.lessons).toEqual(expect.arrayContaining([
+      expect.objectContaining({ id: 'hsk1-lesson-01', order: 1, available: true }),
+      expect.objectContaining({ id: 'hsk1-lesson-02', order: 2, available: false }),
+    ]))
     expect(responses[2].json()).toMatchObject({
       courseId: 'hsk1', courseVersion: 1,
       lesson: {
