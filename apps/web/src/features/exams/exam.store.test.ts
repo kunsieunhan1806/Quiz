@@ -416,6 +416,37 @@ describe('resilient exam store', () => {
     },
   )
 
+  it('publishes the current replacement-queue count after terminal reconciliation settles another answer', async () => {
+    const canonical = attempt({
+      questions: attempt().questions.map((item) => item.index === 1
+        ? { ...item, selectedOptionId: item.options[0]!.id, revision: 1 }
+        : item),
+    })
+    const resume = vi.spyOn(examApi, 'resume')
+      .mockResolvedValueOnce(attempt())
+      .mockResolvedValueOnce(canonical)
+    vi.spyOn(examApi, 'saveAnswer')
+      .mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline-q0'))
+      .mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline-q1'))
+      .mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'rejected-q0'))
+    const store = useExamStore()
+    await store.resume(attemptId)
+    await store.saveAnswer(0, question(0).options[0]!.id).catch(() => undefined)
+    await store.saveAnswer(1, question(1).options[0]!.id).catch(() => undefined)
+    expect(store.unsyncedCount).toBe(2)
+
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => expect(store.answerRejection).toMatchObject({ questionIndex: 0 }))
+
+    expect(localStorage.getItem(answerQueueKey(userA.id, attemptId))).toBeNull()
+    expect(store.activeAttempt?.questions[1]).toMatchObject({
+      selectedOptionId: question(1).options[0]!.id,
+      revision: 1,
+    })
+    expect(store.unsyncedCount).toBe(0)
+  })
+
   it.each(reconciliationBoundaries)(
     'suppresses a late reconciliation retry after %s (run %i)',
     async (boundary) => {

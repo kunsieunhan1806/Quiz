@@ -554,7 +554,7 @@ export const useExamStore = defineStore('exam', () => {
           await reconcileRejectedAnswer(context, { questionIndex: rejectedQuestionIndex, code: cause.code })
         } else await recoverAnswerFailure(context, cause)
       } finally {
-        if (currentAttempt(context)) unsyncedCount.value = activeQueue.entries.length
+        if (currentAttempt(context)) unsyncedCount.value = queue?.entries.length ?? 0
       }
       throw cause
     }).finally(() => {
