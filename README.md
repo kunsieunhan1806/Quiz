@@ -109,6 +109,14 @@ Shortcuts are intentionally ignored while typing or activating an input, textare
 
 Browser speech is progressive enhancement. When speech synthesis or a Chinese voice is unavailable, Hanzi shows a Vietnamese fallback message and keeps the card text, reveal controls, ratings, and attempt recording fully usable; it does not send card text to an external speech service.
 
+## Hanzi writing practice
+
+Writing practice is supported for the 45 unique characters in the official starter deck: 你, 好, 谢, 再, 见, 请, 对, 不, 起, 没, 关, 系, 我, 他, 她, 是, 有, 人, 中, 国, 越, 南, 学, 生, 老, 师, 习, 汉, 语, 名, 字, 什, 么, 谁, 哪, 儿, 多, 少, 今, 天, 明, 喜, 欢, 朋, and 友. Their stroke and median data is served by this application's own origin from `/hanzi-data/<character>.json`; writing practice does not fetch character data from a third-party service.
+
+While the writing page is active, press <kbd>H</kbd> for a stroke hint, <kbd>R</kbd> to restart the current character, or <kbd>Enter</kbd> to continue after the current result has been saved. If local stroke data is missing, the page shows an explicit retry/skip state; skipping records an incomplete, zero-stroke result and does not increase the completed-character count. A deck with no CJK characters shows a separate empty state and does not start a writing session.
+
+The writer checks stroke order and direction. It is a practice aid, not an assessment of visual or calligraphic quality. Local character assets remove third-party network dependence, but disconnected first-load use is not supported: the application and its local web origin must already be reachable.
+
 ## Architecture and ports
 
 | Component | Development address | Test address | Purpose |
