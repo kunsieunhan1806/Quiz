@@ -20,6 +20,37 @@ function accessTokenClaims(accessToken: string): Record<string, unknown> {
   return JSON.parse(Buffer.from(accessToken.split('.')[1], 'base64url').toString('utf8'))
 }
 
+const publicUserKeys = ['displayName', 'email', 'id', 'timezone'] as const
+
+function assertPrivateAuthPayload(raw: string, capturedPasswordHash: string): void {
+  if (raw.includes('"passwordHash"')) throw new Error('Raw auth response exposed a passwordHash key')
+  if (raw.includes(capturedPasswordHash)) throw new Error('Raw auth response exposed a password hash value')
+  let value: unknown
+  try { value = JSON.parse(raw) as unknown } catch { throw new Error('Auth response returned invalid JSON') }
+  if (containsKey(value, 'passwordHash')) throw new Error('Parsed auth response exposed a passwordHash key')
+  if (containsValue(value, capturedPasswordHash)) throw new Error('Parsed auth response exposed a password hash value')
+  if (!isRecord(value) || !isRecord(value.user)) throw new Error('Auth response returned an invalid shape')
+  expect(Object.keys(value).sort()).toEqual(['accessToken', 'user'])
+  expect(Object.keys(value.user).sort()).toEqual(publicUserKeys)
+}
+
+function containsKey(value: unknown, target: string): boolean {
+  if (Array.isArray(value)) return value.some((entry) => containsKey(entry, target))
+  if (!isRecord(value)) return false
+  return Object.entries(value).some(([key, entry]) => key === target || containsKey(entry, target))
+}
+
+function containsValue(value: unknown, target: string): boolean {
+  if (value === target) return true
+  if (Array.isArray(value)) return value.some((entry) => containsValue(entry, target))
+  if (!isRecord(value)) return false
+  return Object.values(value).some((entry) => containsValue(entry, target))
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
 describe('authentication API', () => {
   const apps: Awaited<ReturnType<typeof buildApp>>[] = []
 
@@ -59,6 +90,32 @@ describe('authentication API', () => {
     expect(response.headers['set-cookie']).toMatch(/HttpOnly/)
     expect(response.headers['set-cookie']).toMatch(/SameSite=Lax/)
     expect(response.headers['set-cookie']).toMatch(/Path=\/api\/v1\/auth/)
+  })
+
+  it('returns exact public users without stored password material for every session response', async () => {
+    const instance = await app()
+    const registered = await instance.inject({
+      method: 'POST', url: '/api/v1/auth/register', payload: registerPayload,
+    })
+    const stored = await prisma.user.findUniqueOrThrow({
+      where: { email: 'learner@example.com' },
+      select: { passwordHash: true },
+    })
+    const loggedIn = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/auth/login',
+      payload: { email: registerPayload.email, password: registerPayload.password },
+    })
+    const refreshed = await instance.inject({
+      method: 'POST',
+      url: '/api/v1/auth/refresh',
+      headers: { cookie: `hanzi_refresh=${cookieValue(registered.headers['set-cookie'] as string)}` },
+    })
+
+    expect([registered.statusCode, loggedIn.statusCode, refreshed.statusCode]).toEqual([201, 200, 200])
+    for (const response of [registered, loggedIn, refreshed]) {
+      assertPrivateAuthPayload(response.body, stored.passwordHash)
+    }
   })
 
   it('rolls back the user when initial refresh-session creation fails', async () => {

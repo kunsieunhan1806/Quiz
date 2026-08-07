@@ -37,7 +37,8 @@ export class AuthService {
         tokenHash: hashRefreshToken(refreshToken),
         expiresAt: refreshSessionExpiry(),
       })
-      return { accessToken: this.signAccessToken(principal(user)), refreshToken, user }
+      const publicUser = toPublicUser(user)
+      return { accessToken: this.signAccessToken(principal(publicUser)), refreshToken, user: publicUser }
     } catch (error) {
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
         throw new AppError(409, 'EMAIL_TAKEN', 'Email is already registered')
@@ -65,7 +66,8 @@ export class AuthService {
     if (!user) {
       throw new AppError(401, 'REFRESH_REUSED', 'Refresh session is no longer valid')
     }
-    return { accessToken: this.signAccessToken(principal(user)), refreshToken: newRefreshToken, user }
+    const publicUser = toPublicUser(user)
+    return { accessToken: this.signAccessToken(principal(publicUser)), refreshToken: newRefreshToken, user: publicUser }
   }
 
   async logout(refreshToken: string | undefined): Promise<void> {
@@ -75,14 +77,15 @@ export class AuthService {
   }
 
   private async createSession(user: PublicUser): Promise<AuthResult> {
+    const publicUser = toPublicUser(user)
     const refreshToken = generateRefreshToken()
     await this.repository.createRefreshSession({
-      userId: user.id,
+      userId: publicUser.id,
       familyId: randomUUID(),
       tokenHash: hashRefreshToken(refreshToken),
       expiresAt: refreshSessionExpiry(),
     })
-    return { accessToken: this.signAccessToken(principal(user)), refreshToken, user }
+    return { accessToken: this.signAccessToken(principal(publicUser)), refreshToken, user: publicUser }
   }
 }
 
@@ -104,4 +107,13 @@ function isValidDisplayName(displayName: string): boolean {
 
 function principal(user: PublicUser): Pick<PublicUser, 'id' | 'email'> {
   return { id: user.id, email: user.email }
+}
+
+function toPublicUser(user: PublicUser): PublicUser {
+  return {
+    id: user.id,
+    email: user.email,
+    displayName: user.displayName,
+    timezone: user.timezone,
+  }
 }
