@@ -20,7 +20,7 @@ async function writeJson(path: string, value: unknown) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-async function createFixture({ invalid = false, corruptRuntime = false } = {}) {
+async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1' }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string } = {}) {
   const root = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
   fixtureRoots.push(root)
   const courseRoot = join(root, 'hsk1')
@@ -46,7 +46,7 @@ async function createFixture({ invalid = false, corruptRuntime = false } = {}) {
     { id: invalid ? 'hsk1-lesson-01-step-overview' : 'hsk1-lesson-01-step-assessment', type: 'ASSESSMENT', title: 'Assessment', questionIds: [questions[0].id] },
   ]
 
-  await writeJson(join(courseRoot, 'course.json'), { id: 'hsk1', version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-15', lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: [] })
+  await writeJson(join(courseRoot, 'course.json'), { id: documentCourseId, version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-15', lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: checkpointPath ? [{ id: 'hsk1-checkpoint-01', order: 1, path: checkpointPath }] : [] })
   await mkdir(join(courseRoot, 'lessons'))
   await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
   await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : 'media/runtime.mp3', sha256: sha256(audio) }] })
@@ -80,5 +80,17 @@ describe('course content loader', () => {
   it('reports validated lesson, checkpoint, source audio, and runtime audio counts', async () => {
     const fixtureRoot = await createFixture()
     await expect(validateCourseRoot(fixtureRoot)).resolves.toEqual({ courseId: 'hsk1', lessonCount: 1, checkpointCount: 0, sourceAudioCount: 1, runtimeAudioCount: 1 })
+  })
+
+  it('rejects a registered checkpoint whose file is missing', async () => {
+    const fixtureRoot = await createFixture({ checkpointPath: 'checkpoints/missing.json' })
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01.*could not be read/i)
+  })
+
+  it('rejects a traversal course ID even when the escaped course document matches it', async () => {
+    const fixtureRoot = await createFixture({ documentCourseId: '../hsk1' })
+
+    await expect(loadCourse(join(fixtureRoot, 'hsk1'), '../hsk1')).rejects.toThrow(/invalid course id/i)
   })
 })

@@ -96,7 +96,12 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
 
 async function validateCourse(root: string, courseId: string): Promise<ValidationResult> {
   const errors: string[] = []
-  const courseRoot = resolve(root, courseId)
+  const contentRoot = resolve(root)
+  if (isAbsolute(courseId) || courseId.includes('/') || courseId.includes('\\') || /^[a-z]:/i.test(courseId)) {
+    throw new CourseValidationError([`invalid course id: ${courseId}`])
+  }
+  const courseRoot = resolve(contentRoot, courseId)
+  if (!isWithin(contentRoot, courseRoot)) throw new CourseValidationError([`invalid course id: ${courseId}`])
   const document = await parseFile<CourseDocument>(resolve(courseRoot, 'course.json'), CourseDocumentSchema, `course ${courseId}`, errors)
   const media = await parseFile<MediaManifest>(resolve(courseRoot, 'media-manifest.json'), MediaManifestSchema, `media manifest for ${courseId}`, errors)
   if (!document || !media) throw new CourseValidationError(errors)
@@ -131,7 +136,13 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
     addUnique(ids, checkpoint.id, 'checkpoint', errors)
     if (checkpoints.has(checkpoint.id)) errors.push(`duplicate checkpoint id: ${checkpoint.id}`)
     checkpoints.add(checkpoint.id)
-    assetPath(courseRoot, checkpoint.path, `checkpoint ${checkpoint.id} path`, errors)
+    const checkpointPath = assetPath(courseRoot, checkpoint.path, `checkpoint ${checkpoint.id} path`, errors)
+    if (!checkpointPath) continue
+    try {
+      JSON.parse(await readFile(checkpointPath, 'utf8'))
+    } catch (error) {
+      errors.push(`checkpoint ${checkpoint.id} could not be read: ${error instanceof Error ? error.message : String(error)}`)
+    }
   }
   if (errors.length) throw new CourseValidationError(errors)
   const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: document.checkpoints }
