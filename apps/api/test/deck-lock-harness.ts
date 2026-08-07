@@ -1,7 +1,16 @@
 import { Client } from 'pg'
 
 export type TrackRequest = <T>(request: PromiseLike<T>) => Promise<T>
-export type StudyLockTable = 'User' | 'Deck' | 'StudySession' | 'Card' | 'ReviewState' | 'QuizQuestionSnapshot'
+export type StudyLockTable =
+  | 'User'
+  | 'Deck'
+  | 'StudySession'
+  | 'Card'
+  | 'ReviewState'
+  | 'QuizQuestionSnapshot'
+  | 'ExamAttempt'
+  | 'ExamAnswer'
+  | 'ExamMutation'
 
 export interface LockHarnessOptions {
   createClient?: () => Client
@@ -118,6 +127,7 @@ export function postgresSqlState(error: unknown): string | undefined {
 
 const studyLockTables: readonly StudyLockTable[] = [
   'User', 'Deck', 'StudySession', 'Card', 'ReviewState', 'QuizQuestionSnapshot',
+  'ExamAttempt', 'ExamAnswer', 'ExamMutation',
 ]
 const studyLockQueryPredicates = studyLockTables
   .map((table) => `activity.query LIKE '%"${table}"%'`)

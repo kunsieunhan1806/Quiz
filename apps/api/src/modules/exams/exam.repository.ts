@@ -8,28 +8,105 @@ export type ExamAttemptRecord = Prisma.ExamAttemptGetPayload<{
   include: typeof attemptWithAnswers
 }>
 
-export class ExamRepository {
-  constructor(private readonly client: PrismaClient) {}
+export type ExamTransactionRetryOptions = {
+  sleep?: (milliseconds: number) => Promise<void>
+}
 
-  transaction<T>(run: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-    return this.client.$transaction(run)
+const productionRetryDelays = [10, 25, 50] as const
+
+export class ExamRepository {
+  private readonly sleep: (milliseconds: number) => Promise<void>
+  private readonly retryDelays: readonly number[]
+
+  constructor(
+    private readonly client: PrismaClient,
+    options: ExamTransactionRetryOptions = {},
+  ) {
+    this.sleep = options.sleep ?? ((milliseconds) => new Promise((resolve) => setTimeout(resolve, milliseconds)))
+    this.retryDelays = productionRetryDelays
+  }
+
+  async transaction<T>(run: (transaction: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+    for (let attempt = 0; ; attempt += 1) {
+      try {
+        return await this.client.$transaction(run, {
+          isolationLevel: Prisma.TransactionIsolationLevel.Serializable,
+        })
+      } catch (error) {
+        if (!isRetryableTransactionConflict(error) || attempt >= this.retryDelays.length) throw error
+        await this.sleep(this.retryDelays[attempt])
+      }
+    }
   }
 
   async lockUser(transaction: Prisma.TransactionClient, userId: string): Promise<{ id: string } | null> {
-    const rows = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT id FROM "User" WHERE id = ${userId}::uuid FOR UPDATE
-    `)
+    const rows = await retryableRowLock(() => (
+      transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM "User" WHERE id = ${userId}::uuid FOR UPDATE
+      `)
+    ))
     return rows[0] ?? null
   }
 
-  findMutationByKey(
+  async lockMutationByKey(
     transaction: Prisma.TransactionClient,
     userId: string,
     idempotencyKey: string,
   ) {
+    await retryableRowLock(() => (
+      transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM "ExamMutation"
+        WHERE "userId" = ${userId}::uuid AND "idempotencyKey" = ${idempotencyKey}::uuid
+        FOR UPDATE
+      `)
+    ))
     return transaction.examMutation.findUnique({
       where: { userId_idempotencyKey: { userId, idempotencyKey } },
     })
+  }
+
+  async lockOwnedAttempt(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    attemptId: string,
+  ): Promise<{ id: string } | null> {
+    const rows = await retryableRowLock(() => (
+      transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM "ExamAttempt"
+        WHERE id = ${attemptId}::uuid AND "userId" = ${userId}::uuid
+        FOR UPDATE
+      `)
+    ))
+    return rows[0] ?? null
+  }
+
+  async lockAnswer(
+    transaction: Prisma.TransactionClient,
+    attemptId: string,
+    questionIndex: number,
+  ): Promise<{ id: string } | null> {
+    const rows = await retryableRowLock(() => (
+      transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM "ExamAnswer"
+        WHERE "attemptId" = ${attemptId}::uuid AND "questionIndex" = ${questionIndex}
+        FOR UPDATE
+      `)
+    ))
+    return rows[0] ?? null
+  }
+
+  async lockAnswers(
+    transaction: Prisma.TransactionClient,
+    attemptId: string,
+  ): Promise<Array<{ id: string }>> {
+    return retryableRowLock(() => (
+      transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+        SELECT id FROM "ExamAnswer"
+        WHERE "attemptId" = ${attemptId}::uuid
+        ORDER BY "questionIndex" ASC
+        FOR UPDATE
+      `)
+    ))
   }
 
   findOfficialHsk1Cards(transaction: Prisma.TransactionClient) {
@@ -137,12 +214,12 @@ export class ExamRepository {
       correctness: Array<{ questionIndex: number; isCorrect: boolean | null }>
     },
   ): Promise<ExamAttemptRecord> {
-    await Promise.all(input.correctness.map(({ questionIndex, isCorrect }) => (
-      transaction.examAnswer.update({
+    for (const { questionIndex, isCorrect } of input.correctness) {
+      await transaction.examAnswer.update({
         where: { attemptId_questionIndex: { attemptId, questionIndex } },
         data: { isCorrect },
       })
-    )))
+    }
     return transaction.examAttempt.update({
       where: { id: attemptId },
       data: {
@@ -155,4 +232,37 @@ export class ExamRepository {
       include: attemptWithAnswers,
     })
   }
+}
+
+function isRetryableTransactionConflict(error: unknown): boolean {
+  return error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2034'
+}
+
+async function retryableRowLock<T>(lock: () => Promise<T>): Promise<T> {
+  try {
+    return await lock()
+  } catch (error) {
+    if (!isRawSerializableConflict(error)) throw error
+    throw new Prisma.PrismaClientKnownRequestError(error.message, {
+      code: 'P2034',
+      clientVersion: error.clientVersion,
+      meta: error.meta,
+    })
+  }
+}
+
+function isRawSerializableConflict(
+  error: unknown,
+): error is Prisma.PrismaClientKnownRequestError & { meta: {
+  driverAdapterError: { cause: { originalCode: string; kind: string } }
+} } {
+  if (!(error instanceof Prisma.PrismaClientKnownRequestError) || error.code !== 'P2010') return false
+  const meta = error.meta
+  if (!meta || typeof meta !== 'object') return false
+  const driverAdapterError = (meta as Record<string, unknown>).driverAdapterError
+  if (!driverAdapterError || typeof driverAdapterError !== 'object') return false
+  const cause = (driverAdapterError as Record<string, unknown>).cause
+  if (!cause || typeof cause !== 'object') return false
+  return (cause as Record<string, unknown>).originalCode === '40001'
+    && (cause as Record<string, unknown>).kind === 'TransactionWriteConflict'
 }

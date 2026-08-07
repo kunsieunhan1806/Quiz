@@ -16,7 +16,10 @@ function fakeClient(query: (sql: string) => Promise<{ rows: unknown[] }> = async
 }
 
 describe('deck lock harness cleanup', () => {
-  it.each(['User', 'Deck', 'StudySession', 'Card', 'ReviewState', 'QuizQuestionSnapshot'] as const)(
+  it.each([
+    'User', 'Deck', 'StudySession', 'Card', 'ReviewState', 'QuizQuestionSnapshot',
+    'ExamAttempt', 'ExamAnswer', 'ExamMutation',
+  ] as const)(
     'can hold a deterministic %s row blocker using only an allowlisted identifier',
     async (table) => {
       const client = fakeClient(async (sql) => sql === 'SELECT pg_backend_pid() AS pid'
@@ -101,6 +104,9 @@ describe('deck lock harness cleanup', () => {
       expect(sql).toContain('"Card"')
       expect(sql).toContain('"ReviewState"')
       expect(sql).toContain('"QuizQuestionSnapshot"')
+      expect(sql).toContain('"ExamAttempt"')
+      expect(sql).toContain('"ExamAnswer"')
+      expect(sql).toContain('"ExamMutation"')
       return { rows: [{ pid: 91 }, { pid: 92 }] }
     })
 

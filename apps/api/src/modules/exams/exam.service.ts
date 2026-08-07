@@ -67,8 +67,8 @@ const recordedDomainErrors = {
   EXAM_FINALIZED: {
     status: 409, message: 'Exam attempt is already finalized', kinds: ['ANSWER', 'PLAY'],
   },
-  EXAM_EXPIRED: {
-    status: 409, message: 'Exam attempt has expired', kinds: ['ANSWER', 'PLAY'],
+  EXAM_FINISHED: {
+    status: 409, message: 'Exam attempt is finished', kinds: ['ANSWER', 'PLAY'],
   },
   EXAM_OPTION_INVALID: {
     status: 400, message: 'Selected option does not belong to this question', kinds: ['ANSWER'],
@@ -102,7 +102,7 @@ export class ExamService {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
 
-      const existing = await this.repository.findMutationByKey(transaction, userId, normalizedKey)
+      const existing = await this.repository.lockMutationByKey(transaction, userId, normalizedKey)
       if (existing) {
         if (existing.requestHash !== requestHash) idempotencyConflict()
         if (existing.kind !== 'START' || existing.canonicalStatus !== 201) internalError()
@@ -186,12 +186,15 @@ export class ExamService {
     const execution = await this.repository.transaction(async (transaction): Promise<MutationExecution<ExamAnswerCanonical>> => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
-      const existing = await this.repository.findMutationByKey(transaction, userId, normalizedKey)
+      const lockedAttempt = await this.repository.lockOwnedAttempt(transaction, userId, attemptId)
+      if (!lockedAttempt) examNotFound()
+      await this.repository.lockAnswer(transaction, attemptId, questionIndex)
+      const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
+      if (!attempt) internalError()
+      const existing = await this.repository.lockMutationByKey(transaction, userId, normalizedKey)
       if (existing) {
         if (existing.requestHash !== requestHash) idempotencyConflict()
         if (existing.kind !== 'ANSWER' || existing.questionIndex !== questionIndex) internalError()
-        const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
-        if (!attempt) internalError()
         const snapshot = validateAttempt(attempt)
         const replay = parseRecordedMutation(
           'ANSWER', existing.canonicalStatus, existing.canonicalOutcome, parseCanonicalAnswer,
@@ -202,8 +205,6 @@ export class ExamService {
         return replay
       }
 
-      const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
-      if (!attempt) examNotFound()
       const snapshot = validateAttempt(attempt)
       const question = snapshot[questionIndex]
       if (!question) return this.recordDomainError(transaction, {
@@ -212,9 +213,14 @@ export class ExamService {
       if (attempt.status !== 'IN_PROGRESS') return this.recordDomainError(transaction, {
         userId, attemptId, kind: 'ANSWER', questionIndex, normalizedKey, requestHash,
       }, 409, 'EXAM_FINALIZED', 'Exam attempt is already finalized')
-      if (this.clock.now().getTime() >= attempt.expiresAt.getTime()) return this.recordDomainError(transaction, {
-        userId, attemptId, kind: 'ANSWER', questionIndex, normalizedKey, requestHash,
-      }, 409, 'EXAM_EXPIRED', 'Exam attempt has expired')
+      const now = this.clock.now()
+      if (now.getTime() >= attempt.expiresAt.getTime()) return this.finalizeExpiredMutation(
+        transaction,
+        attempt,
+        snapshot,
+        { userId, attemptId, kind: 'ANSWER', questionIndex, normalizedKey, requestHash },
+        now,
+      )
       if (!question.options.some((option) => option.id === input.selectedOptionId)) {
         return this.recordDomainError(transaction, {
           userId, attemptId, kind: 'ANSWER', questionIndex, normalizedKey, requestHash,
@@ -233,7 +239,7 @@ export class ExamService {
         : await this.repository.updateAnswer(transaction, attemptId, questionIndex, {
           selectedOptionId: input.selectedOptionId,
           revision: input.revision,
-          answeredAt: this.clock.now(),
+          answeredAt: now,
         })
       if (!updated.answeredAt || !updated.selectedOptionId) internalError()
       const canonical: ExamAnswerCanonical = {
@@ -264,12 +270,15 @@ export class ExamService {
     const execution = await this.repository.transaction(async (transaction): Promise<MutationExecution<ExamPlayCanonical>> => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
-      const existing = await this.repository.findMutationByKey(transaction, userId, normalizedKey)
+      const lockedAttempt = await this.repository.lockOwnedAttempt(transaction, userId, attemptId)
+      if (!lockedAttempt) examNotFound()
+      await this.repository.lockAnswer(transaction, attemptId, questionIndex)
+      const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
+      if (!attempt) internalError()
+      const existing = await this.repository.lockMutationByKey(transaction, userId, normalizedKey)
       if (existing) {
         if (existing.requestHash !== requestHash) idempotencyConflict()
         if (existing.kind !== 'PLAY' || existing.questionIndex !== questionIndex) internalError()
-        const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
-        if (!attempt) internalError()
         const snapshot = validateAttempt(attempt)
         const replay = parseRecordedMutation(
           'PLAY', existing.canonicalStatus, existing.canonicalOutcome, parseCanonicalPlay,
@@ -280,8 +289,6 @@ export class ExamService {
         return replay
       }
 
-      const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
-      if (!attempt) examNotFound()
       const snapshot = validateAttempt(attempt)
       const question = snapshot[questionIndex]
       const record = { userId, attemptId, kind: 'PLAY' as const, questionIndex, normalizedKey, requestHash }
@@ -291,8 +298,9 @@ export class ExamService {
       if (attempt.status !== 'IN_PROGRESS') return this.recordDomainError(
         transaction, record, 409, 'EXAM_FINALIZED', 'Exam attempt is already finalized',
       )
-      if (this.clock.now().getTime() >= attempt.expiresAt.getTime()) return this.recordDomainError(
-        transaction, record, 409, 'EXAM_EXPIRED', 'Exam attempt has expired',
+      const now = this.clock.now()
+      if (now.getTime() >= attempt.expiresAt.getTime()) return this.finalizeExpiredMutation(
+        transaction, attempt, snapshot, record, now,
       )
       if (question.section !== 'LISTENING' || !question.speechText) return this.recordDomainError(
         transaction, record, 409, 'EXAM_QUESTION_NOT_LISTENING', 'Only listening questions can be played',
@@ -327,20 +335,21 @@ export class ExamService {
     const execution = await this.repository.transaction(async (transaction): Promise<MutationExecution<ExamResultCanonical>> => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
-      const existing = await this.repository.findMutationByKey(transaction, userId, normalizedKey)
+      const lockedAttempt = await this.repository.lockOwnedAttempt(transaction, userId, attemptId)
+      if (!lockedAttempt) examNotFound()
+      await this.repository.lockAnswers(transaction, attemptId)
+      let attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
+      if (!attempt) internalError()
+      const existing = await this.repository.lockMutationByKey(transaction, userId, normalizedKey)
       if (existing) {
         if (existing.requestHash !== requestHash) idempotencyConflict()
         if (existing.kind !== 'SUBMIT' || existing.questionIndex !== null || existing.canonicalStatus !== 200) internalError()
-        const attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
-        if (!attempt) internalError()
         const snapshot = validateAttempt(attempt)
         const canonical = parseCanonicalResult(existing.canonicalOutcome)
         if (canonicalJson(canonical) !== canonicalJson(presentResult(attempt, snapshot))) internalError()
         return { status: 200, outcome: canonical }
       }
 
-      let attempt = await this.repository.findOwnedAttemptInTransaction(transaction, userId, attemptId)
-      if (!attempt) examNotFound()
       const snapshot = validateAttempt(attempt)
       if (attempt.status === 'IN_PROGRESS') {
         const scores = calculateScores(attempt, snapshot)
@@ -375,6 +384,37 @@ export class ExamService {
     const snapshot = validateAttempt(attempt)
     if (attempt.status === 'IN_PROGRESS') resultUnavailable()
     return presentResult(attempt, snapshot)
+  }
+
+  private async finalizeExpiredMutation(
+    transaction: Prisma.TransactionClient,
+    attempt: ExamAttemptRecord,
+    snapshot: ExamQuestionSnapshot[],
+    record: {
+      userId: string
+      attemptId: string
+      kind: 'ANSWER' | 'PLAY'
+      questionIndex: number
+      normalizedKey: string
+      requestHash: string
+    },
+    now: Date,
+  ): Promise<MutationExecution<never>> {
+    const scores = calculateScores(attempt, snapshot)
+    await this.repository.finalizeAttempt(transaction, attempt.id, {
+      status: 'EXPIRED',
+      finalizedAt: now,
+      ...scores,
+      correctness: snapshot.map((question, questionIndex) => ({
+        questionIndex,
+        isCorrect: attempt.answers[questionIndex].selectedOptionId === null
+          ? null
+          : attempt.answers[questionIndex].selectedOptionId === question.correctOptionId,
+      })),
+    })
+    return this.recordDomainError(
+      transaction, record, 409, 'EXAM_FINISHED', 'Exam attempt is finished',
+    )
   }
 
   private async recordDomainError(
