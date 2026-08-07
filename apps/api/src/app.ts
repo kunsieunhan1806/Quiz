@@ -1,7 +1,10 @@
 import { cjkIdeographFormat, isCjkIdeograph } from '@hanzi/shared'
 import Fastify, { type FastifyInstance } from 'fastify'
+import { resolve } from 'node:path'
 import { registerAuthentication } from './auth.js'
 import { registerErrorHandler } from './errors.js'
+import type { CourseRepository } from './modules/courses/course.repository.js'
+import { InMemoryCourseContentProvider, type CourseContentProvider } from './modules/courses/course.service.js'
 import type { ExamRepository } from './modules/exams/exam.repository.js'
 import { SystemClock, type Clock } from './modules/study/clock.js'
 import { registerSecurity } from './plugins/security.js'
@@ -24,6 +27,8 @@ export async function buildApp(
     nodeEnv?: string
     clock?: Clock
     examRepository?: ExamRepository
+    courseRepository?: CourseRepository
+    courseContentProvider?: CourseContentProvider
   } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
@@ -76,6 +81,7 @@ export async function buildApp(
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('x-request-id', request.id)
     if (request.url.startsWith('/api/v1/exams')) reply.header('cache-control', 'no-store')
+    if (request.url.startsWith('/api/v1/courses')) reply.header('cache-control', 'private, no-store')
     return payload
   })
   app.get('/api/health', async () => {
@@ -86,13 +92,16 @@ export async function buildApp(
   if (jwtAccessSecret) {
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
-    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }, { registerWritingRoutes }, { registerExamRoutes }] = await Promise.all([
+    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }, { registerWritingRoutes }, { registerExamRoutes }, { registerCourseRoutes }, { CourseRepository }, { loadCourse }] = await Promise.all([
       import('./modules/auth/auth.routes.js'),
       import('./modules/users/user.routes.js'),
       import('./modules/decks/deck.routes.js'),
       import('./modules/study/study.routes.js'),
       import('./modules/writing/writing.routes.js'),
       import('./modules/exams/exam.routes.js'),
+      import('./modules/courses/course.routes.js'),
+      import('./modules/courses/course.repository.js'),
+      import('@hanzi/course-content'),
     ])
     await registerAuthRoutes(app, { nodeEnv })
     await registerUserRoutes(app)
@@ -106,6 +115,14 @@ export async function buildApp(
       jwtAccessSecret,
     })
     await registerExamRoutes(app, { clock, repository: options.examRepository })
+    const courseContent = options.courseContentProvider ?? new InMemoryCourseContentProvider([
+      await loadCourse(resolve(import.meta.dirname, '../../../content/courses'), 'hsk1'),
+    ])
+    await registerCourseRoutes(app, {
+      clock,
+      content: courseContent,
+      repository: options.courseRepository ?? new CourseRepository((await import('./db/prisma.js')).prisma),
+    })
   }
   return app
 }
