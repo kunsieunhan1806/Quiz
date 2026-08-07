@@ -84,6 +84,22 @@ test('returns an early stack startup failure and never starts Playwright', async
   assert.equal(playwrightStarts, 0)
 })
 
+test('fails closed when the stack exits successfully before verified health', async () => {
+  let playwrightStarts = 0
+  const reports: string[] = []
+  const result = await runManagedE2E({
+    startStack: () => ({ completion: Promise.resolve(outcome(0)), signal: () => undefined }),
+    waitHealthy: () => new Promise<void>(() => undefined),
+    startPlaywright: () => { playwrightStarts += 1; throw new Error('must not start') },
+    registerSignal: () => undefined,
+    reportFailure: (message) => { reports.push(message) },
+  })
+
+  assert.equal(result, 1)
+  assert.equal(playwrightStarts, 0)
+  assert.deepEqual(reports, ['Isolated E2E stack exited before becoming healthy'])
+})
+
 test('preserves a Playwright failure after exact stack cleanup', async () => {
   const events: string[] = []
   const stack = controllableProcess(events, 'stack', outcome(143))

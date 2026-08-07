@@ -10,6 +10,42 @@ export type LifecycleChild = {
 
 export type SignalRegistrar = (signal: SupportedSignal, handler: () => void) => void
 
+export type BufferedSignalRelay = Readonly<{
+  clear: () => void
+  receive: (signal: SupportedSignal) => void
+  register: SignalRegistrar
+}>
+
+export function createBufferedSignalRelay(): BufferedSignalRelay {
+  const handlers = new Map<SupportedSignal, () => void>()
+  let pending: SupportedSignal | undefined
+  let active = true
+
+  return {
+    clear: () => {
+      active = false
+      pending = undefined
+      handlers.clear()
+    },
+    receive: (signal) => {
+      if (!active) return
+      const handler = handlers.get(signal)
+      if (handler) handler()
+      else pending ??= signal
+    },
+    register: (signal, handler) => {
+      if (!active) return
+      handlers.set(signal, handler)
+      if (pending === signal) {
+        pending = undefined
+        queueMicrotask(() => {
+          if (active) handlers.get(signal)?.()
+        })
+      }
+    },
+  }
+}
+
 export type DockerPortContainer = {
   id: string
   name: string

@@ -31,6 +31,21 @@ const accounts = Object.freeze([
   }),
 ] satisfies E2ETestAccount[])
 
+const liveLoginLimit = 5
+const ciAttempts = 2
+const otherSuiteLogins = 1
+
+export function assertE2ELoginRetryBudget(realLoginsPerExamRun: number): number {
+  if (!Number.isSafeInteger(realLoginsPerExamRun) || realLoginsPerExamRun < 0) {
+    throw new Error('E2E login retry budget received an invalid login count')
+  }
+  const worstCaseLogins = realLoginsPerExamRun * ciAttempts + otherSuiteLogins
+  if (worstCaseLogins > liveLoginLimit) {
+    throw new Error('E2E login retry budget exceeds the live authentication limit')
+  }
+  return worstCaseLogins
+}
+
 const projectLabel = 'com.docker.compose.project=hanzi-e2e'
 const serviceLabel = 'com.docker.compose.service=api'
 const inspectFormat = '{{.Id}}|{{.State.Status}}|{{index .Config.Labels "com.docker.compose.project"}}|{{index .Config.Labels "com.docker.compose.service"}}'

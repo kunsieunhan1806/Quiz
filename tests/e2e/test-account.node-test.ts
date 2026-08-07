@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  assertE2ELoginRetryBudget,
   provisionExamTestAccounts,
   resolveExactE2EApiContainer,
   type DockerCommand,
@@ -8,6 +9,11 @@ import {
 } from './test-account.js'
 
 const apiId = 'a'.repeat(64)
+
+test('keeps one CI retry plus the other suite login within the live five-login limit', () => {
+  assert.equal(assertE2ELoginRetryBudget(2), 5)
+  assert.throws(() => assertE2ELoginRetryBudget(3), /login retry budget/u)
+})
 
 function result(stdout = '', status = 0, stderr = ''): DockerCommandResult {
   return { status, stdout, stderr }

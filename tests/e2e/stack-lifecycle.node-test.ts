@@ -1,7 +1,13 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import * as lifecycleModule from './stack-lifecycle.js'
-import { runManagedStack, signalExitCode, type LifecycleChild, type SignalRegistrar } from './stack-lifecycle.js'
+import {
+  createBufferedSignalRelay,
+  runManagedStack,
+  signalExitCode,
+  type LifecycleChild,
+  type SignalRegistrar,
+} from './stack-lifecycle.js'
 
 type DockerPortContainer = {
   id: string
@@ -132,6 +138,22 @@ for (const [signal, expectedExit] of [['SIGINT', 130], ['SIGTERM', 143]] as cons
     assert.equal(cleanups, 1)
   })
 }
+
+test('buffers an IPC shutdown until both stack signal handlers can be registered', async () => {
+  const relay = createBufferedSignalRelay()
+  const events: string[] = []
+
+  relay.receive('SIGTERM')
+  relay.register('SIGINT', () => { events.push('SIGINT') })
+  relay.register('SIGTERM', () => { events.push('SIGTERM') })
+
+  assert.deepEqual(events, [])
+  await Promise.resolve()
+  assert.deepEqual(events, ['SIGTERM'])
+
+  relay.receive('SIGINT')
+  assert.deepEqual(events, ['SIGTERM', 'SIGINT'])
+})
 
 for (const [childExit, expectedCleanups] of [[0, 0], [7, 1]] as const) {
   test(`preserves child exit ${childExit} and performs ${expectedCleanups} fallback cleanups`, async () => {

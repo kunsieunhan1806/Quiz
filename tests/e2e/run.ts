@@ -193,7 +193,13 @@ export async function runManagedE2E(options: ManagedE2EOptions): Promise<number>
       options.waitHealthy().then(() => ({ kind: 'healthy' as const })),
       stack.completion.then((result) => ({ kind: 'exit' as const, result })),
     ])
-    if (startup.kind === 'exit') firstExit = interrupted?.code ?? exitCode(startup.result)
+    if (startup.kind === 'exit') {
+      if (interrupted) firstExit = interrupted.code
+      else if (exitCode(startup.result) === 0) {
+        options.reportFailure?.('Isolated E2E stack exited before becoming healthy')
+        firstExit = 1
+      } else firstExit = exitCode(startup.result)
+    }
     else if (interrupted) firstExit = interrupted.code
     else {
       playwright = options.startPlaywright()
@@ -219,13 +225,31 @@ function childProcess(script: string, args: readonly string[], environment: Node
   })
   let settled = false
   let signalled = false
+  let shutdownSignal: NodeJS.Signals | null = null
+  let shutdownFallback: ReturnType<typeof setTimeout> | undefined
+  const clearShutdownFallback = (): void => {
+    if (shutdownFallback) clearTimeout(shutdownFallback)
+    shutdownFallback = undefined
+  }
+  if (ipc) {
+    child.on('message', (message: unknown) => {
+      if (
+        message
+        && typeof message === 'object'
+        && (message as { type?: unknown }).type === 'hanzi-e2e-stack-shutdown-ack'
+        && (message as { signal?: unknown }).signal === shutdownSignal
+      ) clearShutdownFallback()
+    })
+  }
   const completion = new Promise<ProcessOutcome>((resolveOutcome) => {
     child.once('error', (error) => {
       settled = true
+      clearShutdownFallback()
       resolveOutcome({ code: null, signal: null, error })
     })
     child.once('exit', (code, signal) => {
       settled = true
+      clearShutdownFallback()
       resolveOutcome({ code, signal })
     })
   })
@@ -235,6 +259,11 @@ function childProcess(script: string, args: readonly string[], environment: Node
       if (settled || signalled) return
       signalled = true
       if (ipc && child.connected) {
+        shutdownSignal = signal
+        shutdownFallback = setTimeout(() => {
+          if (!settled) child.kill(signal)
+        }, 5_000)
+        shutdownFallback.unref()
         child.send({ type: 'hanzi-e2e-stack-shutdown', signal }, (error) => {
           if (error && !settled) child.kill(signal)
         })

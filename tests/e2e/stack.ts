@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { createServer } from 'node:net'
 import {
+  createBufferedSignalRelay,
   inspectDevPortOwner,
   runManagedStack,
   runWithPortOwner,
@@ -52,6 +53,18 @@ async function devPortInUse(): Promise<boolean> {
   })
 }
 
+const ipcSignalRelay = createBufferedSignalRelay()
+const handleIpcMessage = (message: unknown): void => {
+  if (!message || typeof message !== 'object') return
+  const candidate = message as { type?: unknown; signal?: unknown }
+  if (
+    candidate.type !== 'hanzi-e2e-stack-shutdown'
+    || (candidate.signal !== 'SIGINT' && candidate.signal !== 'SIGTERM')
+  ) return
+  ipcSignalRelay.receive(candidate.signal)
+}
+process.on('message', handleIpcMessage)
+
 const owner = await inspectDevPortOwner({ portInUse: devPortInUse, docker })
 let postRunCleaned = false
 const cleanupAfterRun = (): void => {
@@ -59,17 +72,6 @@ const cleanupAfterRun = (): void => {
   postRunCleaned = true
   down()
 }
-
-const ipcSignalHandlers = new Map<NodeJS.Signals, () => void>()
-process.on('message', (message: unknown) => {
-  if (!message || typeof message !== 'object') return
-  const candidate = message as { type?: unknown; signal?: unknown }
-  if (
-    candidate.type !== 'hanzi-e2e-stack-shutdown'
-    || (candidate.signal !== 'SIGINT' && candidate.signal !== 'SIGTERM')
-  ) return
-  ipcSignalHandlers.get(candidate.signal)?.()
-})
 
 const exitCode = await runWithPortOwner({
   owner,
@@ -85,7 +87,10 @@ const exitCode = await runWithPortOwner({
       cleanup: cleanupAfterRun,
       registerSignal: (signal, handler) => {
         process.once(signal, handler)
-        ipcSignalHandlers.set(signal, handler)
+        ipcSignalRelay.register(signal, () => {
+          if (process.connected) process.send({ type: 'hanzi-e2e-stack-shutdown-ack', signal })
+          handler()
+        })
       },
     })
   },
@@ -94,6 +99,7 @@ const exitCode = await runWithPortOwner({
   startContainer: (id) => { startDockerContainerExact(id, docker) },
   waitHealthy: async (id) => { await waitForDockerContainerHealthy({ id, docker }) },
 })
-ipcSignalHandlers.clear()
+ipcSignalRelay.clear()
+process.removeListener('message', handleIpcMessage)
 if (process.connected) process.disconnect()
 process.exitCode = exitCode
