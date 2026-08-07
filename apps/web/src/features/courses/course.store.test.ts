@@ -62,4 +62,30 @@ describe('course store', () => {
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
     expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe(`/api/v1/study/sessions/${session.id}/complete`)
   })
+
+  it('sanitizes a malicious backend failure when starting a course session', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'Bearer secret /private/source', details: { token: 'secret' }, requestId: 'leak' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+
+    const error = await store.startCourseSession().catch((cause) => cause)
+
+    expect(error).toMatchObject({ code: 'COURSE_SESSION_START_FAILED', message: 'Không thể bắt đầu phiên học. Vui lòng thử lại.' })
+    expect(store.error).toBe('Không thể bắt đầu phiên học. Vui lòng thử lại.')
+    expect(error.message).not.toContain('secret')
+  })
+
+  it('sanitizes a malicious backend failure when completing a course session', async () => {
+    const session = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(session), { headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'Bearer secret /private/source', details: { token: 'secret' }, requestId: 'leak' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+    await store.startCourseSession()
+
+    const error = await store.completeCourseSession().catch((cause) => cause)
+
+    expect(error).toMatchObject({ code: 'COURSE_SESSION_COMPLETE_FAILED', message: 'Không thể kết thúc phiên học. Vui lòng thử lại.' })
+    expect(store.error).toBe('Không thể kết thúc phiên học. Vui lòng thử lại.')
+    expect(error.message).not.toContain('secret')
+  })
 })

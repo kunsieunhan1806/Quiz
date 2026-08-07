@@ -17,6 +17,14 @@ const questionToken = 'A'.repeat(43)
 const selectedOptionId = '50000000-0000-4000-8000-000000000001'
 const retryKey = '60000000-0000-4000-8000-000000000001'
 
+if (false) {
+  // @ts-expect-error COURSE sessions require an explicit null deckId
+  studyApi.startSession({ mode: 'COURSE' })
+  // @ts-expect-error COURSE sessions cannot target a deck
+  studyApi.startSession({ mode: 'COURSE', deckId })
+  studyApi.startSession({ mode: 'COURSE', deckId: null })
+}
+
 function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
@@ -57,7 +65,7 @@ describe('study API', () => {
     const [url, init] = requestAt()
     const headers = new Headers(init.headers)
     expect(url).toBe(path)
-    expect(init).toMatchObject({ method: 'POST', credentials: 'include', signal: controller.signal })
+    expect(init).toMatchObject({ method: 'POST', cache: 'no-store', credentials: 'include', signal: controller.signal })
     expect(headers.get('authorization')).toBe('Bearer study-token')
     expect(headers.get('content-type')).toBe('application/json')
     expect(headers.get('idempotency-key')).toBe(expectedKey ?? null)
@@ -72,7 +80,7 @@ describe('study API', () => {
 
     const [url, init] = requestAt()
     expect(url).toBe(`/api/v1/review/due?deckId=${deckId}&limit=25`)
-    expect(init).toMatchObject({ credentials: 'include', signal: controller.signal })
+    expect(init).toMatchObject({ cache: 'no-store', credentials: 'include', signal: controller.signal })
     expect(init.method).toBeUndefined()
     expect((init.headers as Headers).get('authorization')).toBe('Bearer study-token')
   })

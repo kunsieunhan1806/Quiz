@@ -11,6 +11,7 @@ import type {
   RateCardResult,
   RecordFlashcardAttemptInput,
   StartStudySessionInput,
+  StudyMode,
   StudyAttemptResult,
   StudySessionDto,
 } from '@hanzi/shared'
@@ -36,7 +37,11 @@ type RequestOptions = {
 
 type MutableAuthorization = { value: string | null }
 export type CourseStartStudySessionInput = { mode: 'COURSE'; deckId: null }
-type StartSessionInput = StartStudySessionInput | CourseStartStudySessionInput
+type StandardStartStudySessionInput = Omit<StartStudySessionInput, 'mode' | 'deckId'> & {
+  mode: Exclude<StudyMode, 'COURSE'>
+  deckId?: StartStudySessionInput['deckId']
+}
+type StartSessionInput = StandardStartStudySessionInput | CourseStartStudySessionInput
 
 export type AcceptedSessionCleanup = Readonly<{
   complete(completedItems: number): void
@@ -59,6 +64,7 @@ async function request<T>(
   try {
     response = await authorizedFetch(path, {
       ...init,
+      cache: 'no-store',
       keepalive: options.keepalive,
       signal,
     }, auth, options.onAuthorization)

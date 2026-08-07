@@ -10,7 +10,6 @@ import type {
   RateCardResult,
   RecordFlashcardAttemptInput,
   RecordWritingAttemptInput,
-  StartStudySessionInput,
   StudyAttemptResult,
   StudySessionDto,
 } from '@hanzi/shared'
@@ -151,7 +150,7 @@ export const useStudyStore = defineStore('study', () => {
   }
 
   async function startSession(
-    input: StartStudySessionInput,
+    input: Parameters<typeof studyApi.startSession>[0],
     signal?: AbortSignal,
     isPageCurrent?: () => boolean,
   ): Promise<StudySessionDto> {

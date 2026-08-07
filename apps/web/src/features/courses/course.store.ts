@@ -22,6 +22,14 @@ export class CourseContextInvalidated extends Error {
   constructor(readonly cause?: unknown) { super('COURSE_CONTEXT_INVALIDATED') }
 }
 
+export class CourseSessionError extends Error {
+  constructor(readonly code: 'COURSE_SESSION_START_FAILED' | 'COURSE_SESSION_COMPLETE_FAILED') {
+    super(code === 'COURSE_SESSION_START_FAILED'
+      ? 'Không thể bắt đầu phiên học. Vui lòng thử lại.'
+      : 'Không thể kết thúc phiên học. Vui lòng thử lại.')
+  }
+}
+
 type UserContext = { generation: number; userId: string }
 type Queue = ReturnType<typeof createCourseSyncQueue>
 
@@ -144,7 +152,11 @@ export const useCourseStore = defineStore('courses', () => {
   async function startCourseSession(signal?: AbortSignal): Promise<StudySessionDto> {
     if (courseSession.value && !sessionCompleted) return courseSession.value
     return run(async (requestSignal, value) => {
-      const result = await studyApi.startSession({ mode: 'COURSE', deckId: null }, requestSignal)
+      let result: StudySessionDto
+      try { result = await studyApi.startSession({ mode: 'COURSE', deckId: null }, requestSignal) } catch (cause) {
+        if (isAbort(cause)) throw cause
+        throw new CourseSessionError('COURSE_SESSION_START_FAILED')
+      }
       assertCurrent(value); courseSession.value = result; sessionCompleted = false; return result
     }, signal)
   }
@@ -153,7 +165,11 @@ export const useCourseStore = defineStore('courses', () => {
     if (sessionCompletion) return sessionCompletion
     const sessionId = courseSession.value.id
     const request = run(async (requestSignal, value) => {
-      const result = await studyApi.completeSession(sessionId, { completedItems: 0 }, requestSignal)
+      let result: StudySessionDto
+      try { result = await studyApi.completeSession(sessionId, { completedItems: 0 }, requestSignal) } catch (cause) {
+        if (isAbort(cause)) throw cause
+        throw new CourseSessionError('COURSE_SESSION_COMPLETE_FAILED')
+      }
       assertCurrent(value); sessionCompleted = true; courseSession.value = result; return result
     }, signal).finally(() => { if (sessionCompletion === request) sessionCompletion = null })
     sessionCompletion = request

@@ -30,13 +30,22 @@ export function courseProgressKey(userId: string, courseId: string): string {
 function record(value: unknown): value is Record<string, unknown> { return typeof value === 'object' && value !== null && !Array.isArray(value) }
 function exactKeys(value: Record<string, unknown>, keys: string[]): boolean { const actual = Object.keys(value).sort(); return actual.length === keys.length && actual.every((key, index) => key === [...keys].sort()[index]) }
 function validContentId(value: unknown): value is string { return typeof value === 'string' && /^[a-z0-9][a-z0-9-]{1,79}$/.test(value) }
-function validInstant(value: unknown): value is string { return typeof value === 'string' && Number.isFinite(Date.parse(value)) }
+function validInstant(value: unknown): value is string {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false
+  const instant = new Date(value)
+  return Number.isFinite(instant.getTime()) && instant.toISOString() === value
+}
 function validState(value: unknown): value is Record<string, unknown> {
-  return record(value) && Object.keys(value).length <= 50 && Object.entries(value).every(([key, item]) => (
-    key.length > 0 && key.length <= 80
-    && !/(token|password|secret|answer|correct|content|source|private)/i.test(key)
-    && (item === null || typeof item === 'string' || typeof item === 'number' || typeof item === 'boolean')
-  ))
+  if (!record(value)) return false
+  const entries = Object.entries(value)
+  if (entries.length > 4) return false
+  return entries.every(([key, item]) => {
+    if (key === 'tab') return item === 'overview' || item === 'vocab' || item === 'dialogue' || item === 'grammar' || item === 'pronunciation' || item === 'writing'
+    if (key === 'stepIndex') return Number.isInteger(item) && Number(item) >= 0 && Number(item) <= 99
+    if (key === 'scrollPercent') return Number.isInteger(item) && Number(item) >= 0 && Number(item) <= 100
+    if (key === 'audioEnabled') return typeof item === 'boolean'
+    return false
+  })
 }
 
 function parseOperation(value: unknown, courseId: string): CourseProgressOperation {
@@ -53,7 +62,8 @@ function parse(raw: string, courseId: string): CourseProgressOperation[] {
   try { value = JSON.parse(raw) } catch { throw new CourseSyncStorageError() }
   if (!record(value) || !exactKeys(value, ['version', 'operations']) || value.version !== VERSION || !Array.isArray(value.operations)) throw new CourseSyncStorageError()
   const operations = value.operations.map((operation) => parseOperation(operation, courseId))
-  return operations.sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+  if (new Set(operations.map((operation) => operation.idempotencyKey)).size !== operations.length) throw new CourseSyncStorageError()
+  return operations.sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.idempotencyKey.localeCompare(right.idempotencyKey))
 }
 
 export function createCourseSyncQueue(storage: Storage, userId: string, courseId: string) {
@@ -80,9 +90,10 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
     read(): CourseProgressOperation[] { return operations.map((entry) => ({ ...entry, body: { ...entry.body, state: { ...entry.body.state } } })) },
     enqueue(input: CourseProgressOperation): CourseProgressOperation {
       const entry = parseOperation({ ...input, idempotencyKey: input.idempotencyKey.toLowerCase() }, courseId)
-      operations = [...operations, entry].sort((left, right) => left.createdAt.localeCompare(right.createdAt))
+      if (operations.some((operation) => operation.idempotencyKey === entry.idempotencyKey)) throw new CourseSyncStorageError()
+      operations = [...operations, entry].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.idempotencyKey.localeCompare(right.idempotencyKey))
       persist()
-      return queue.read().at(-1)!
+      return queue.read().find((operation) => operation.idempotencyKey === entry.idempotencyKey)!
     },
     clear(): void { operations = []; storage.removeItem(key) },
     flush(send: (entry: CourseProgressOperation) => Promise<unknown>): Promise<{ sent: number; remaining: number }> {
@@ -95,7 +106,8 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
             if (cause instanceof CourseSyncConflict || (record(cause) && cause.code === 'COURSE_PROGRESS_STALE')) throw new CourseSyncConflict()
             throw cause
           }
-          operations = operations.filter((entry) => entry.idempotencyKey !== snapshot.idempotencyKey)
+          const acceptedIndex = operations.findIndex((entry) => entry.idempotencyKey === snapshot.idempotencyKey)
+          if (acceptedIndex >= 0) operations = [...operations.slice(0, acceptedIndex), ...operations.slice(acceptedIndex + 1)]
           persist(); sent += 1
         }
         return { sent, remaining: operations.length }
