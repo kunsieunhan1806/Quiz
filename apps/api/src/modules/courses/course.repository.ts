@@ -226,6 +226,12 @@ export class CourseRepository {
     })
   }
 
+  findAssessmentInTransaction(transaction: Prisma.TransactionClient, userId: string, id: string) {
+    return transaction.courseAssessmentAttempt.findFirst({
+      where: { id, userId }, include: { answers: { orderBy: { questionIndex: 'asc' } } },
+    })
+  }
+
   createAssessmentAttempt(transaction: Prisma.TransactionClient, data: Prisma.CourseAssessmentAttemptUncheckedCreateInput) {
     return transaction.courseAssessmentAttempt.create({ data, include: { answers: true } })
   }

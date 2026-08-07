@@ -56,26 +56,34 @@ export class CourseAssessmentService {
   ) {}
 
   async start(userId: string, courseId: string, lessonId: string, idempotencyKey: string): Promise<CourseAssessmentAttemptResponse> {
-    const { course, lesson } = this.requireLesson(courseId, lessonId)
-    const assessmentStepId = assessmentStep(lesson)
     const normalizedKey = idempotencyKey.toLowerCase()
     const requestHash = mutationHash('start', { userId, courseId, lessonId })
     const now = this.clock.now()
     const attemptId = randomUUID()
-    const snapshot = buildAssessmentSnapshot(attemptId, lesson)
 
     const canonical = await this.repository.transaction(async (transaction) => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
-      const enrollment = await this.repository.lockEnrollment(transaction, userId, courseId)
-      if (!enrollment) enrollmentNotFound()
-      const progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
-      if (!progress) courseLessonNotFound()
+      // Stored mutations remain replayable even when current content has changed or been removed.
       const existing = await this.repository.findAssessmentMutationByKey(transaction, userId, normalizedKey)
       if (existing) {
         if (existing.requestHash !== requestHash || existing.kind !== 'START') idempotencyConflict()
         return parseCanonicalAttempt(existing.canonicalOutcome)
       }
+      const { course, lesson } = this.requireLesson(courseId, lessonId)
+      const assessmentStepId = assessmentStep(lesson)
+      const enrollment = await this.repository.lockEnrollment(transaction, userId, courseId)
+      if (!enrollment) enrollmentNotFound()
+      const progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
+      if (!progress) courseLessonNotFound()
+      const [enrollmentState, progressState] = await Promise.all([
+        this.repository.findEnrollment(transaction, enrollment.id),
+        this.repository.findLessonProgress(transaction, progress.id),
+      ])
+      if (!enrollmentState || !progressState || enrollmentState.courseVersion !== course.version || progressState.courseVersion !== course.version) {
+        enrollmentNotFound()
+      }
+      const snapshot = buildAssessmentSnapshot(attemptId, lesson)
       const attempt = await this.repository.createAssessmentAttempt(transaction, {
         id: attemptId,
         userId,
@@ -160,16 +168,30 @@ export class CourseAssessmentService {
   }
 
   async submit(userId: string, attemptId: string, idempotencyKey: string): Promise<CourseAssessmentResultResponse> {
-    const hint = await this.repository.findAssessmentHint(userId, attemptId)
-    if (!hint || !hint.lessonId) assessmentNotFound()
-    const { course, lesson } = this.requireLesson(hint.courseId, hint.lessonId)
-    const stepId = assessmentStep(lesson)
     const normalizedKey = idempotencyKey.toLowerCase()
     const requestHash = mutationHash('submit', { userId, attemptId })
     const now = this.clock.now()
     const canonical = await this.repository.transaction(async (transaction) => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
+      const existing = await this.repository.findAssessmentMutationByKey(transaction, userId, normalizedKey)
+      if (existing) {
+        if (existing.requestHash !== requestHash || existing.attemptId !== attemptId || existing.kind !== 'SUBMIT') idempotencyConflict()
+        return parseCanonicalResult(existing.canonicalOutcome)
+      }
+      const replayAttempt = await this.repository.findAssessmentInTransaction(transaction, userId, attemptId)
+      if (!replayAttempt) assessmentNotFound()
+      if (replayAttempt.status === 'SUBMITTED') {
+        const stored = parseCanonicalResult(replayAttempt.resultSnapshot)
+        await this.repository.createAssessmentMutation(transaction, {
+          userId, attemptId, kind: 'SUBMIT', questionIndex: null, idempotencyKey: normalizedKey,
+          requestHash, canonicalStatus: 200, canonicalOutcome: stored as unknown as Prisma.InputJsonObject,
+        })
+        return stored
+      }
+      if (!replayAttempt.lessonId) assessmentNotFound()
+      const { course, lesson } = this.requireLesson(replayAttempt.courseId, replayAttempt.lessonId)
+      const stepId = assessmentStep(lesson)
       // Keep the assessment path's order stable: user, lesson progress, attempt, then answers.
       const progress = await this.repository.lockLessonProgress(transaction, userId, course.id, lesson.id)
       if (!progress) courseLessonNotFound()
@@ -178,11 +200,6 @@ export class CourseAssessmentService {
       const attempt = await this.repository.lockAssessmentAttempt(transaction, userId, attemptId)
       if (!attempt || attempt.courseId !== course.id || attempt.lessonId !== lesson.id || attempt.courseVersion !== course.version) assessmentNotFound()
       await this.repository.lockAssessmentAnswers(transaction, attempt.id)
-      const existing = await this.repository.findAssessmentMutationByKey(transaction, userId, normalizedKey)
-      if (existing) {
-        if (existing.requestHash !== requestHash || existing.attemptId !== attemptId || existing.kind !== 'SUBMIT') idempotencyConflict()
-        return parseCanonicalResult(existing.canonicalOutcome)
-      }
       if (attempt.status === 'SUBMITTED') {
         const stored = parseCanonicalResult(attempt.resultSnapshot)
         await this.repository.createAssessmentMutation(transaction, {
@@ -358,8 +375,18 @@ function withServerNow<T extends object>(value: T, now: Date): T & { serverNow: 
 function assertPublicAssessment(value: unknown, snapshot: PrivateQuestionSnapshot[]): void {
   // The randomized public option ID for the correct choice must be present so it can be selected;
   // the private source option ID and the fact that it is correct never leave this boundary.
-  const sensitive = snapshot.flatMap((question) => [question.explanation, question.sourceQuestionId, question.sourceCardId, ...question.options.map((option) => option.sourceOptionId)]).filter((value): value is string => value !== null)
-  if (privacyAudit(value, sensitive).length) internalError()
+  if (assessmentPrivacyFindings(value, snapshot).length) internalError()
+}
+
+export function assessmentPrivacyFindings(value: unknown, snapshot: PrivateQuestionSnapshot[]): string[] {
+  const sensitive = snapshot.flatMap((question) => [
+    question.explanation,
+    question.sourceQuestionId,
+    question.sourceDeckId,
+    question.sourceCardId,
+    ...question.options.map((option) => option.sourceOptionId),
+  ]).filter((item): item is string => item !== null)
+  return privacyAudit(value, sensitive)
 }
 
 function parseSnapshot(value: Prisma.JsonValue): PrivateQuestionSnapshot[] {

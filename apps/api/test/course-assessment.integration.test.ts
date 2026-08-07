@@ -186,6 +186,64 @@ describe('course assessment API', () => {
     expect(attempts).toHaveLength(4)
     expect(attempts[0]).toMatchObject({ deckId, cardId: sourceCardId, isCorrect: false, metadata: { courseId, lessonId, assessmentAttemptId: attempt.attemptId, questionId: attempt.questions[0].id } })
   })
+
+  it('replays a started assessment after the current lesson is removed', async () => {
+    const mutable = mutableCourse(2)
+    const instance = await app(mutable.provider)
+    const learner = await registerLearner(instance, 'assessment-start-replay-removed')
+    await enroll(instance, learner.accessToken)
+    const key = randomUUID()
+    const started = await start(instance, learner.accessToken, key)
+    expect(started.statusCode, started.body).toBe(201)
+    mutable.removeLesson()
+
+    const replay = await start(instance, learner.accessToken, key)
+    expect(replay.statusCode, replay.body).toBe(201)
+    expect(withoutServerNow(replay.json())).toEqual(withoutServerNow(started.json()))
+  })
+
+  it('rejects a new assessment start after the current content version diverges from persisted progress', async () => {
+    const mutable = mutableCourse(2)
+    const instance = await app(mutable.provider)
+    const learner = await registerLearner(instance, 'assessment-stale-course-version')
+    await enroll(instance, learner.accessToken)
+    mutable.setVersion(2)
+
+    expectError(await start(instance, learner.accessToken), 404, 'COURSE_ENROLLMENT_NOT_FOUND')
+  })
+
+  it('replays a submitted assessment after its current lesson is removed', async () => {
+    const mutable = mutableCourse(2)
+    const instance = await app(mutable.provider)
+    const learner = await registerLearner(instance, 'assessment-submit-replay-removed')
+    await enroll(instance, learner.accessToken)
+    const started = await start(instance, learner.accessToken)
+    const attempt = started.json() as { attemptId: string; revision: number; questions: Array<{ index: number; options: Array<{ id: string }> }> }
+    let revision = attempt.revision
+    for (const question of attempt.questions) {
+      const answer = await instance.inject({
+        method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${question.index}`,
+        headers: { ...auth(learner.accessToken), 'idempotency-key': randomUUID() },
+        payload: { expectedRevision: revision, selectedOptionId: question.options[0].id },
+      })
+      expect(answer.statusCode, answer.body).toBe(200)
+      revision = answer.json().revision as number
+    }
+    const key = randomUUID()
+    const submitted = await instance.inject({
+      method: 'POST', url: `/api/v1/course-assessments/${attempt.attemptId}/submit`,
+      headers: { ...auth(learner.accessToken), 'idempotency-key': key }, payload: {},
+    })
+    expect(submitted.statusCode, submitted.body).toBe(200)
+    mutable.removeLesson()
+
+    const replay = await instance.inject({
+      method: 'POST', url: `/api/v1/course-assessments/${attempt.attemptId}/submit`,
+      headers: { ...auth(learner.accessToken), 'idempotency-key': key }, payload: {},
+    })
+    expect(replay.statusCode, replay.body).toBe(200)
+    expect(withoutServerNow(replay.json())).toEqual(withoutServerNow(submitted.json()))
+  })
 })
 
 function courseWithQuestions(questionCount: number): CourseContentProvider {
@@ -208,6 +266,28 @@ function courseWithQuestions(questionCount: number): CourseContentProvider {
     getCourse: (id) => id === courseId ? course : null,
     getLesson: (id, lesson) => id === courseId && lesson === lessonId ? course.lessons[0] : null,
   } as CourseContentProvider
+}
+
+function mutableCourse(questionCount: number): {
+  provider: CourseContentProvider
+  removeLesson(): void
+  setVersion(version: number): void
+} {
+  const course = courseWithQuestions(questionCount)
+  let visible = true
+  return {
+    provider: {
+      listCourses: () => visible ? course.listCourses() : [],
+      getCourse: (id) => visible ? course.getCourse(id) : null,
+      getLesson: (id, lesson) => visible ? course.getLesson(id, lesson) : null,
+    },
+    removeLesson: () => { visible = false },
+    setVersion: (version) => {
+      const current = course.getCourse(courseId)
+      if (!current) throw new Error('course fixture missing')
+      current.version = version
+    },
+  }
 }
 
 function noPrivateAssessmentMaterial(value: unknown): boolean {

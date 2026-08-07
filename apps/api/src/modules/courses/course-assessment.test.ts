@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { buildAssessmentSnapshot, lessonStatusForAssessmentScore, presentAssessmentAttempt, privacyAudit } from './course-assessment.js'
+import { assessmentPrivacyFindings, buildAssessmentSnapshot, lessonStatusForAssessmentScore, presentAssessmentAttempt, privacyAudit } from './course-assessment.js'
 
 const lesson = {
   id: 'hsk1-lesson-01',
@@ -29,6 +29,16 @@ describe('course assessments', () => {
       answers: [],
     }, new Date('2026-08-08T00:00:00.000Z'))
     expect(privacyAudit(response)).toEqual([])
+  })
+
+  it('detects a source deck value hidden behind an innocuous public key', () => {
+    const snapshot = buildAssessmentSnapshot('10000000-0000-4000-8000-000000000001', {
+      ...lesson,
+      deck: { id: '10000000-0000-4000-8101-000000000001' },
+    })
+
+    expect(assessmentPrivacyFindings({ label: snapshot[0].sourceDeckId }, snapshot)).toEqual(['$.label'])
+    expect(privacyAudit({ sourceDeckId: 'safe-looking' })).toEqual(['$.sourceDeckId'])
   })
 
   it.each([
