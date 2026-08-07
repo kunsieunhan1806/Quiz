@@ -51,7 +51,10 @@ describe('course content API', () => {
       },
     })
     expect(response.statusCode, response.body).toBe(201)
-    return response.json().accessToken as string
+    return {
+      accessToken: response.json().accessToken as string,
+      userId: response.json().user.id as string,
+    }
   }
 
   it('requires authentication before exposing course content', async () => {
@@ -71,11 +74,11 @@ describe('course content API', () => {
 
   it('returns the public catalog, detail, and lesson projections without private content', async () => {
     const instance = await app()
-    const token = await registerLearner(instance)
+    const learner = await registerLearner(instance)
     const responses = await Promise.all([
-      instance.inject({ method: 'GET', url: '/api/v1/courses', headers: auth(token) }),
-      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1', headers: auth(token) }),
-      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1/lessons/hsk1-lesson-01', headers: auth(token) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses', headers: auth(learner.accessToken) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1', headers: auth(learner.accessToken) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1/lessons/hsk1-lesson-01', headers: auth(learner.accessToken) }),
     ])
 
     for (const response of responses) {
@@ -105,10 +108,10 @@ describe('course content API', () => {
 
   it('returns cache-safe, source-safe not-found errors', async () => {
     const instance = await app()
-    const token = await registerLearner(instance)
+    const learner = await registerLearner(instance)
     const responses = await Promise.all([
-      instance.inject({ method: 'GET', url: '/api/v1/courses/no-course', headers: auth(token) }),
-      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1/lessons/no-lesson', headers: auth(token) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses/no-course', headers: auth(learner.accessToken) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1/lessons/no-lesson', headers: auth(learner.accessToken) }),
     ])
 
     expect(responses[0].statusCode).toBe(404)
@@ -120,6 +123,24 @@ describe('course content API', () => {
       expect(response.body).not.toContain('content\\courses')
       expect(response.body).not.toContain('content/courses')
       expect(containsForbiddenPrivateKey(response.json())).toBe(false)
+    }
+  })
+
+  it('rejects a valid token after its user is deleted across course routes', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance)
+    await prisma.user.delete({ where: { id: learner.userId } })
+
+    const responses = await Promise.all([
+      instance.inject({ method: 'GET', url: '/api/v1/courses', headers: auth(learner.accessToken) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1', headers: auth(learner.accessToken) }),
+      instance.inject({ method: 'GET', url: '/api/v1/courses/hsk1/lessons/hsk1-lesson-01', headers: auth(learner.accessToken) }),
+    ])
+
+    for (const response of responses) {
+      expect(response.statusCode, response.body).toBe(401)
+      expect(response.headers['cache-control']).toBe('private, no-store')
+      expect(response.json().error.code).toBe('AUTH_REQUIRED')
     }
   })
 })
