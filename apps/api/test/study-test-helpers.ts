@@ -85,7 +85,7 @@ export async function createDeckFixture(input: {
 export async function startSession(
   app: FastifyInstance,
   accessToken: string,
-  mode: 'FLASHCARD' | 'QUIZ' | 'REVIEW' | 'WRITING',
+  mode: 'FLASHCARD' | 'QUIZ' | 'REVIEW' | 'WRITING' | 'COURSE',
   deckId: string | null | undefined,
 ) {
   return app.inject({

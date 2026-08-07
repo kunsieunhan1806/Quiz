@@ -1,7 +1,16 @@
-import type { CourseCatalogResponse, CourseDetailResponse, CourseLessonResponse } from '@hanzi/shared'
+import type {
+  CourseCatalogResponse,
+  CourseDetailResponse,
+  CourseLessonResponse,
+  CourseProgressResponse,
+  SaveLessonStepInput,
+} from '@hanzi/shared'
 import type { PrivateCourse, PrivateLesson } from '@hanzi/course-content'
+import { createHash } from 'node:crypto'
 import { AppError } from '../../errors.js'
+import { Prisma } from '../../generated/prisma/client.js'
 import type { Clock } from '../study/clock.js'
+import { canonicalJson } from '../study/study.service.js'
 import { presentCourseCatalog, presentCourseDetail, presentCourseLesson } from './course.presenter.js'
 import { CourseRepository } from './course.repository.js'
 
@@ -67,11 +76,222 @@ export class CourseService {
     return presentCourseLesson(course, lesson)
   }
 
+  async enroll(userId: string, courseId: string): Promise<CourseProgressResponse> {
+    const course = this.requireCourse(courseId)
+    const firstLesson = course.lessons[0]
+    const firstStep = firstLesson?.steps[0]
+    if (!firstLesson || !firstStep) courseNotFound()
+    const now = this.clock.now()
+    return this.repository.transaction(async (transaction) => {
+      const user = await this.repository.lockUser(transaction, userId)
+      if (!user) authRequired()
+      const locked = await this.repository.lockEnrollment(transaction, userId, courseId)
+      if (!locked) {
+        const enrollment = await this.repository.createEnrollment(transaction, {
+          userId,
+          courseId,
+          courseVersion: course.version,
+          status: 'IN_PROGRESS',
+          currentLessonId: firstLesson.id,
+          currentStepId: firstStep.id,
+          startedAt: now,
+          completedAt: null,
+        })
+        await this.repository.createLessonProgress(transaction, {
+          userId,
+          courseId,
+          courseVersion: course.version,
+          lessonId: firstLesson.id,
+          status: 'IN_PROGRESS',
+          currentStepId: firstStep.id,
+          startedAt: now,
+          completedAt: null,
+        })
+        const created = await this.repository.findProgressInTransaction(transaction, userId, courseId)
+        if (!created || created.id !== enrollment.id) internalError()
+        return presentProgress(created, now)
+      }
+      const existing = await this.repository.findProgressInTransaction(transaction, userId, courseId)
+      if (!existing || existing.courseVersion !== course.version) enrollmentNotFound()
+      return presentProgress(existing, now)
+    })
+  }
+
+  async getProgress(userId: string, courseId: string): Promise<CourseProgressResponse> {
+    const course = this.requireCourse(courseId)
+    await this.requireUser(userId)
+    const progress = await this.repository.findProgress(userId, courseId)
+    if (!progress || progress.courseVersion !== course.version) enrollmentNotFound()
+    return presentProgress(progress, this.clock.now())
+  }
+
+  async saveStep(
+    userId: string,
+    courseId: string,
+    lessonId: string,
+    stepId: string,
+    idempotencyKey: string,
+    input: SaveLessonStepInput,
+  ): Promise<CourseProgressResponse> {
+    const course = this.requireCourse(courseId)
+    const lesson = course.lessons.find((item) => item.id === lessonId)
+    if (!lesson) courseLessonNotFound()
+    const stepIndex = lesson.steps.findIndex((item) => item.id === stepId)
+    if (stepIndex < 0) courseStepNotFound()
+    const nextStepId = lesson.steps[Math.min(stepIndex + 1, lesson.steps.length - 1)].id
+    const normalizedKey = idempotencyKey.toLowerCase()
+    const requestHash = courseProgressRequestHash({ userId, courseId, lessonId, stepId, input })
+    const now = this.clock.now()
+
+    return this.repository.transaction(async (transaction) => {
+      const user = await this.repository.lockUser(transaction, userId)
+      if (!user) authRequired()
+      const enrollmentLock = await this.repository.lockEnrollment(transaction, userId, courseId)
+      if (!enrollmentLock) enrollmentNotFound()
+      const progressLock = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
+      if (!progressLock) courseLessonNotFound()
+      await this.repository.lockStepProgress(transaction, progressLock.id, stepId)
+      const existing = await this.repository.findMutationByKey(transaction, userId, normalizedKey)
+      if (existing) {
+        if (existing.requestHash !== requestHash) idempotencyConflict()
+        if (existing.lessonProgressId !== progressLock.id || existing.stepId !== stepId || existing.canonicalStatus !== 200) internalError()
+        return parseStoredProgress(existing.canonicalOutcome)
+      }
+      const enrollment = await this.repository.findEnrollment(transaction, enrollmentLock.id)
+      const progress = await this.repository.findLessonProgress(transaction, progressLock.id)
+      if (!enrollment || !progress || enrollment.courseVersion !== course.version || progress.courseVersion !== course.version) {
+        enrollmentNotFound()
+      }
+      if (input.expectedRevision !== progress.revision) courseProgressStale()
+
+      const nextRevision = progress.revision + 1
+      await this.repository.upsertStep(transaction, {
+        lessonProgressId: progress.id,
+        stepId,
+        completed: input.completed,
+        score: input.score ?? null,
+        state: input.state as Prisma.InputJsonObject,
+        now,
+      })
+      await this.repository.advanceProgress(transaction, progress.id, {
+        currentStepId: input.completed ? nextStepId : stepId,
+        revision: nextRevision,
+      })
+      await this.repository.advanceEnrollment(transaction, enrollment.id, {
+        currentLessonId: lessonId,
+        currentStepId: input.completed ? nextStepId : stepId,
+      })
+      const response = await this.repository.findProgressInTransaction(transaction, userId, courseId)
+      if (!response) internalError()
+      const canonical = presentProgress(response, now)
+      await this.repository.createMutation(transaction, {
+        userId,
+        lessonProgressId: progress.id,
+        stepId,
+        idempotencyKey: normalizedKey,
+        requestHash,
+        canonicalStatus: 200,
+        canonicalOutcome: canonical as unknown as Prisma.InputJsonObject,
+      })
+      return canonical
+    })
+  }
+
   private async requireUser(userId: string): Promise<void> {
     if (!await this.repository.findUser(userId)) {
       throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required')
     }
   }
+
+  private requireCourse(courseId: string): PrivateCourse {
+    const course = this.content.getCourse(courseId)
+    if (!course) courseNotFound()
+    return course
+  }
+}
+
+export function courseProgressRequestHash(value: {
+  userId: string
+  courseId: string
+  lessonId: string
+  stepId: string
+  input: SaveLessonStepInput
+}): string {
+  return createHash('sha256')
+    .update('hanzi-course-progress:v1\0PUT /api/v1/courses/:courseId/lessons/:lessonId/steps/:stepId/progress\0')
+    .update(`${value.userId}\0${value.courseId}\0${value.lessonId}\0${value.stepId}\0${value.input.expectedRevision}\0`)
+    .update(canonicalJson({ completed: value.input.completed, score: value.input.score ?? null, state: value.input.state }))
+    .digest('hex')
+}
+
+function presentProgress(progress: {
+  courseId: string
+  courseVersion: number
+  id: string
+  status: 'NOT_STARTED' | 'IN_PROGRESS' | 'COMPLETED'
+  currentLessonId: string | null
+  currentStepId: string | null
+  startedAt: Date
+  completedAt: Date | null
+  lessons: Array<{
+    lessonId: string
+    status: 'NOT_STARTED' | 'IN_PROGRESS' | 'NEEDS_REVIEW' | 'COMPLETED' | 'MASTERED'
+    currentStepId: string
+    latestScore: number | null
+    bestScore: number | null
+    attemptCount: number
+    studySeconds: number
+    revision: number
+    startedAt: Date
+    completedAt: Date | null
+    steps: Array<{
+      stepId: string
+      completed: boolean
+      score: number | null
+      state: Prisma.JsonValue
+      startedAt: Date
+      completedAt: Date | null
+    }>
+  }>
+}, now: Date): CourseProgressResponse {
+  return {
+    courseId: progress.courseId,
+    courseVersion: progress.courseVersion,
+    enrollment: {
+      id: progress.id,
+      status: progress.status,
+      currentLessonId: progress.currentLessonId,
+      currentStepId: progress.currentStepId,
+      startedAt: progress.startedAt.toISOString(),
+      completedAt: progress.completedAt?.toISOString() ?? null,
+    },
+    lessons: progress.lessons.map((lesson) => ({
+      lessonId: lesson.lessonId,
+      status: lesson.status,
+      currentStepId: lesson.currentStepId,
+      latestScore: lesson.latestScore,
+      bestScore: lesson.bestScore,
+      attemptCount: lesson.attemptCount,
+      studySeconds: lesson.studySeconds,
+      revision: lesson.revision,
+      startedAt: lesson.startedAt.toISOString(),
+      completedAt: lesson.completedAt?.toISOString() ?? null,
+      steps: lesson.steps.map((step) => ({
+        stepId: step.stepId,
+        completed: step.completed,
+        score: step.score,
+        state: step.state as CourseProgressResponse['lessons'][number]['steps'][number]['state'],
+        startedAt: step.startedAt.toISOString(),
+        completedAt: step.completedAt?.toISOString() ?? null,
+      })),
+    })),
+    serverNow: now.toISOString(),
+  }
+}
+
+function parseStoredProgress(value: Prisma.JsonValue): CourseProgressResponse {
+  if (!value || Array.isArray(value) || typeof value !== 'object') internalError()
+  return value as unknown as CourseProgressResponse
 }
 
 function courseNotFound(): never {
@@ -81,3 +301,9 @@ function courseNotFound(): never {
 function courseLessonNotFound(): never {
   throw new AppError(404, 'COURSE_LESSON_NOT_FOUND', 'Course lesson not found')
 }
+function courseStepNotFound(): never { throw new AppError(404, 'COURSE_STEP_NOT_FOUND', 'Course step not found') }
+function enrollmentNotFound(): never { throw new AppError(404, 'COURSE_ENROLLMENT_NOT_FOUND', 'Course enrollment not found') }
+function courseProgressStale(): never { throw new AppError(409, 'COURSE_PROGRESS_STALE', 'Course progress revision is stale') }
+function idempotencyConflict(): never { throw new AppError(409, 'IDEMPOTENCY_CONFLICT', 'Idempotency key was reused with a different request') }
+function authRequired(): never { throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required') }
+function internalError(): never { throw new AppError(500, 'INTERNAL_ERROR', 'An unexpected error occurred') }

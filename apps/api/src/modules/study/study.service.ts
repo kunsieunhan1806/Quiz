@@ -11,6 +11,7 @@ import {
   type RecordFlashcardAttemptInput,
   type StartStudySessionInput,
   type StudyAttemptResult,
+  type StudyMode,
   type StudySessionDto,
 } from '@hanzi/shared'
 import { createHash, randomBytes, randomUUID } from 'node:crypto'
@@ -53,7 +54,8 @@ export class StudyService {
 
   async startSession(userId: string, input: StartStudySessionInput): Promise<StudySessionDto> {
     const deckId = input.deckId ?? null
-    if (input.mode !== 'REVIEW' && deckId === null) validation('deckId')
+    const decklessModes: StudyMode[] = ['REVIEW', 'COURSE']
+    if (!decklessModes.includes(input.mode) && deckId === null) validation('deckId')
     const now = this.clock.now()
 
     const session = await this.repository.transaction(async (transaction) => {

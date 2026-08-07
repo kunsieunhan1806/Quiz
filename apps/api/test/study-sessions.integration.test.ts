@@ -70,6 +70,18 @@ describe('study session API', () => {
       expect(response.json()).toMatchObject({ mode: 'REVIEW', deckId: deckId ?? null })
     }
 
+    for (const deckId of [undefined, null]) {
+      const response = await startSession(instance, learner.accessToken, 'COURSE', deckId)
+      expect(response.statusCode, response.body).toBe(201)
+      expect(response.json()).toMatchObject({ mode: 'COURSE', deckId: null })
+      const complete = await instance.inject({
+        method: 'POST', url: `/api/v1/study/sessions/${response.json().id as string}/complete`,
+        headers: auth(learner.accessToken), payload: { completedItems: 1 },
+      })
+      expect(complete.statusCode, complete.body).toBe(200)
+      expect(complete.json()).toMatchObject({ mode: 'COURSE', deckId: null, completedItems: 1 })
+    }
+
     const hidden = await startSession(instance, learner.accessToken, 'FLASHCARD', privateForeign.id)
     expect(hidden.statusCode).toBe(404)
     expect(hidden.json().error).toMatchObject({ code: 'DECK_NOT_FOUND', details: null })
