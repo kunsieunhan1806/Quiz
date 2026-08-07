@@ -9,6 +9,7 @@ import { assertSafeTestDatabaseUrl } from './database.js'
 
 const CORE_LATEST_MIGRATION = '20260806080000_stable_cards_and_deck_versions'
 const STUDY_MIGRATION = '20260806090000_add_study_loop'
+const EXAM_MIGRATION = '20260806100000_add_practice_exams'
 const MIGRATIONS_ROOT = fileURLToPath(new URL('../../../prisma/migrations/', import.meta.url))
 const STABLE_OFFICIAL_CARD_IDS = Array.from(
   { length: 30 },
@@ -22,7 +23,7 @@ describe('study persistence migration', () => {
   it('applies the complete sorted migration chain to an empty public schema', async () => {
     const migrations = await migrationDirectories()
     expect(migrations.indexOf(STUDY_MIGRATION)).toBeGreaterThan(migrations.indexOf(CORE_LATEST_MIGRATION))
-    expect(migrations.at(-1)).toBe(STUDY_MIGRATION)
+    expect(migrations.indexOf(EXAM_MIGRATION)).toBeGreaterThan(migrations.indexOf(STUDY_MIGRATION))
 
     await recreatePublicSchema()
     await applyAllMigrationsInLexicalOrder()

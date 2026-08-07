@@ -21,6 +21,19 @@ enum HskLevel {
   HSK6
 }
 
+enum ExamStatus {
+  IN_PROGRESS
+  SUBMITTED
+  EXPIRED
+}
+
+enum ExamMutationKind {
+  START
+  ANSWER
+  PLAY
+  SUBMIT
+}
+
 enum StudyMode {
   FLASHCARD
   QUIZ
@@ -56,6 +69,8 @@ model User {
   studySessions   StudySession[]
   quizIssuances   QuizIssuance[]
   quizQuestions   QuizQuestionSnapshot[]
+  examAttempts    ExamAttempt[]
+  examMutations   ExamMutation[]
   createdAt       DateTime               @default(now())
   updatedAt       DateTime               @updatedAt
 }
@@ -224,4 +239,59 @@ model QuizQuestionSnapshot {
 
   @@unique([issuanceId, position])
   @@index([userId, expiresAt])
+}
+
+model ExamAttempt {
+  id               String         @id @default(uuid()) @db.Uuid
+  userId           String         @db.Uuid
+  hskLevel         HskLevel
+  questionCount    Int
+  status           ExamStatus     @default(IN_PROGRESS)
+  startedAt        DateTime
+  expiresAt        DateTime
+  finalizedAt      DateTime?
+  questionSnapshot Json
+  totalScore       Int?
+  listeningScore   Int?
+  readingScore     Int?
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers          ExamAnswer[]
+  mutations        ExamMutation[]
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@unique([userId, id])
+  @@index([userId, startedAt])
+}
+
+model ExamAnswer {
+  id               String      @id @default(uuid()) @db.Uuid
+  attemptId        String      @db.Uuid
+  questionIndex    Int
+  selectedOptionId String?     @db.Uuid
+  revision         Int         @default(0)
+  isCorrect        Boolean?
+  answeredAt       DateTime?
+  playCount        Int         @default(0)
+  attempt          ExamAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+
+  @@unique([attemptId, questionIndex])
+}
+
+model ExamMutation {
+  id               String           @id @default(uuid()) @db.Uuid
+  userId           String           @db.Uuid
+  attemptId        String           @db.Uuid
+  kind             ExamMutationKind
+  questionIndex    Int?
+  idempotencyKey   String           @db.Uuid
+  requestHash      String           @db.Char(64)
+  canonicalStatus  Int
+  canonicalOutcome Json
+  user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attempt          ExamAttempt      @relation(fields: [userId, attemptId], references: [userId, id], onDelete: Cascade)
+  createdAt        DateTime         @default(now())
+
+  @@unique([userId, idempotencyKey])
+  @@index([attemptId, createdAt])
 }
