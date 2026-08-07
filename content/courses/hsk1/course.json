@@ -3,6 +3,17 @@
   "version": 1,
   "title": "HSK 1",
   "completionLessonId": "hsk1-lesson-15",
+  "stages": [
+    { "id": "hsk1-foundations", "order": 1, "titleVi": "Làm quen", "lessons": [
+      { "id": "hsk1-lesson-01", "order": 1, "titleZh": "你好", "titleVi": "Xin chào" }, { "id": "hsk1-lesson-02", "order": 2, "titleZh": "你忙吗", "titleVi": "Gia đình" }, { "id": "hsk1-lesson-03", "order": 3, "titleZh": "她是谁", "titleVi": "Họ và tên" }, { "id": "hsk1-lesson-04", "order": 4, "titleZh": "你做什么工作", "titleVi": "Bạn làm gì?" }, { "id": "hsk1-lesson-05", "order": 5, "titleZh": "我喜欢中国", "titleVi": "Gia đình tôi" }
+    ] },
+    { "id": "hsk1-daily-life", "order": 2, "titleVi": "Giao tiếp hằng ngày", "lessons": [
+      { "id": "hsk1-lesson-06", "order": 6, "titleZh": "今天几号", "titleVi": "Buổi sáng tốt lành" }, { "id": "hsk1-lesson-07", "order": 7, "titleZh": "你吃什么", "titleVi": "Bạn ăn gì?" }, { "id": "hsk1-lesson-08", "order": 8, "titleZh": "多少钱", "titleVi": "Mua sắm" }, { "id": "hsk1-lesson-09", "order": 9, "titleZh": "现在几点", "titleVi": "Thời gian" }, { "id": "hsk1-lesson-10", "order": 10, "titleZh": "你住在哪儿", "titleVi": "Ở đâu?" }
+    ] },
+    { "id": "hsk1-consolidation", "order": 3, "titleVi": "Củng cố HSK 1", "lessons": [
+      { "id": "hsk1-lesson-11", "order": 11, "titleZh": "学校", "titleVi": "Trường học" }, { "id": "hsk1-lesson-12", "order": 12, "titleZh": "天气", "titleVi": "Thời tiết" }, { "id": "hsk1-lesson-13", "order": 13, "titleZh": "怎么去", "titleVi": "Đi lại" }, { "id": "hsk1-lesson-14", "order": 14, "titleZh": "身体", "titleVi": "Cơ thể" }, { "id": "hsk1-lesson-15", "order": 15, "titleZh": "复习", "titleVi": "Ôn tập HSK 1" }
+    ] }
+  ],
   "lessons": [
     {
       "id": "hsk1-lesson-01",

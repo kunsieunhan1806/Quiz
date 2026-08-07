@@ -30,8 +30,16 @@ export const PrivateLessonSchema = Type.Object({
   steps: Type.Array(PrivateStepSchema, { minItems: 1 }),
   assessment: Type.Object({ questions: Type.Array(PrivateAssessmentQuestionSchema) }, { additionalProperties: false }),
 }, { additionalProperties: false })
+export const PlannedLessonSlotSchema = Type.Object({
+  id: Id, order: Type.Integer({ minimum: 1 }), titleZh: Text, titleVi: Text,
+}, { additionalProperties: false })
+export const CourseStageSchema = Type.Object({
+  id: Id, order: Type.Integer({ minimum: 1 }), titleVi: Text,
+  lessons: Type.Array(PlannedLessonSlotSchema, { minItems: 1 }),
+}, { additionalProperties: false })
 export const CourseDocumentSchema = Type.Object({
   id: Id, version: Type.Integer({ minimum: 1 }), title: Text, completionLessonId: Id,
+  stages: Type.Array(CourseStageSchema, { minItems: 1 }),
   lessons: Type.Array(Type.Object({ id: Id, order: Type.Integer({ minimum: 1 }), path: Text }, { additionalProperties: false })),
   checkpoints: Type.Array(Type.Object({ id: Id, order: Type.Integer({ minimum: 1 }), path: Text }, { additionalProperties: false })),
 }, { additionalProperties: false })
@@ -41,7 +49,9 @@ export type PrivateStep = Static<typeof PrivateStepSchema>
 export type PrivateAssessmentQuestion = Static<typeof PrivateAssessmentQuestionSchema>
 export type OfficialDeckSeed = Static<typeof OfficialDeckSeedSchema>
 export type PrivateLesson = Static<typeof PrivateLessonSchema>
+export type PlannedLessonSlot = Static<typeof PlannedLessonSlotSchema>
+export type CourseStage = Static<typeof CourseStageSchema>
 export type CourseDocument = Static<typeof CourseDocumentSchema>
 export type MediaManifest = Static<typeof MediaManifestSchema>
-export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; lessons: PrivateLesson[]; checkpoints: Array<{ id: string; order: number; path: string }> }
+export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; stages: CourseStage[]; lessons: PrivateLesson[]; checkpoints: Array<{ id: string; order: number; path: string }> }
 export type CourseValidationReport = { courseId: string; lessonCount: number; checkpointCount: number; sourceAudioCount: number; runtimeAudioCount: number }

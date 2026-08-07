@@ -92,6 +92,10 @@ describe('course content API', () => {
     expect(responses[1].json()).toMatchObject({
       courseId: 'hsk1', version: 1, title: 'HSK 1',
       lessons: [{ id: 'hsk1-lesson-01', order: 1 }], checkpoints: [],
+      stages: [{ id: 'hsk1-foundations', order: 1, lessons: [
+        { id: 'hsk1-lesson-01', order: 1, available: true },
+        { id: 'hsk1-lesson-02', order: 2, available: false },
+      ] }],
     })
     expect(responses[2].json()).toMatchObject({
       courseId: 'hsk1', courseVersion: 1,

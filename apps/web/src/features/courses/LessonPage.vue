@@ -28,6 +28,7 @@ onBeforeUnmount(() => { alive = false; controller?.abort() })
 
 <template>
   <main class="lesson" aria-labelledby="lesson-title" :aria-busy="store.loading || undefined">
+    <h1 id="lesson-title">{{ store.lesson?.lesson.titleVi ?? 'Bài học HSK 1' }}</h1>
     <RouterLink class="lesson__back" :to="{ name: 'course-overview', params: { courseId } }">← Quay lại lộ trình</RouterLink>
     <p v-if="store.loading" class="lesson__status" role="status">Đang tải bài học…</p>
     <section v-else-if="pageError" class="lesson__message" role="alert">
@@ -36,7 +37,6 @@ onBeforeUnmount(() => { alive = false; controller?.abort() })
     <template v-else-if="store.lesson">
       <header class="lesson__header">
         <p class="lesson__eyebrow">Bài {{ store.lesson.lesson.order }}</p>
-        <h1 id="lesson-title">{{ store.lesson.lesson.titleVi }}</h1>
         <p>{{ store.lesson.lesson.description }}</p>
       </header>
       <section class="lesson__shell" aria-label="Các bước của bài học">

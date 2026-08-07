@@ -55,6 +55,8 @@ export const useCourseStore = defineStore('courses', () => {
   let onlineListener: (() => void) | null = null
   let sessionCompletion: Promise<StudySessionDto> | null = null
   let sessionCompleted = false
+  let progressRequestVersion = 0
+  let progressController: AbortController | null = null
   const controllers = new Set<AbortController>()
 
   function context(): UserContext {
@@ -80,6 +82,9 @@ export const useCourseStore = defineStore('courses', () => {
   }
   function reset(): void {
     generation += 1
+    progressRequestVersion += 1
+    progressController?.abort(new CourseContextInvalidated())
+    progressController = null
     for (const controller of controllers) controller.abort(new CourseContextInvalidated())
     controllers.clear()
     removeOnlineListener()
@@ -140,9 +145,21 @@ export const useCourseStore = defineStore('courses', () => {
     }, signal)
   }
   async function loadProgress(courseId: string, signal?: AbortSignal): Promise<CourseProgressResponse> {
+    const requestVersion = ++progressRequestVersion
+    progressController?.abort(new CourseContextInvalidated())
+    const requestController = new AbortController()
+    progressController = requestController
+    const abort = (): void => requestController.abort(signal?.reason)
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
     return run(async (requestSignal, value) => {
-      const result = await courseApi.progress(courseId, requestSignal); assertCurrent(value); progress.value = result; ensureQueue(courseId, value); return result
-    }, signal)
+      const result = await courseApi.progress(courseId, requestSignal); assertCurrent(value)
+      if (requestVersion !== progressRequestVersion || progressController !== requestController) throw new CourseContextInvalidated()
+      progress.value = result; ensureQueue(courseId, value); return result
+    }, requestController.signal).finally(() => {
+      signal?.removeEventListener('abort', abort)
+      if (progressController === requestController) progressController = null
+    })
   }
   async function loadLesson(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseLessonResponse> {
     return run(async (requestSignal, value) => {

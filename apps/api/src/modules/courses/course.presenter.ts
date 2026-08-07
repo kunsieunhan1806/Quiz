@@ -17,6 +17,15 @@ export function presentCourseDetail(course: PrivateCourse): CourseDetailResponse
     version: course.version,
     title: course.title,
     lessons: course.lessons.map(({ id, order, titleZh, titleVi, description }) => ({ id, order, titleZh, titleVi, description })),
+    stages: course.stages.map((stage) => ({
+      id: stage.id,
+      order: stage.order,
+      titleVi: stage.titleVi,
+      lessons: stage.lessons.map((lesson) => ({
+        ...lesson,
+        available: course.lessons.some((available) => available.id === lesson.id),
+      })),
+    })),
     checkpoints: course.checkpoints.map(({ id, order }) => ({ id, order })),
   }
 }

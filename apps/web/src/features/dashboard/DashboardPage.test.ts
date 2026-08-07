@@ -167,6 +167,18 @@ describe('learning dashboard', () => {
     expect(wrapper.find('[data-testid="continue-course"]').exists()).toBe(false)
   })
 
+  it('aborts its owned progress request on unmount', async () => {
+    const pendingProgress = deferred<Response>()
+    vi.mocked(fetch).mockResolvedValueOnce(json(stats)).mockReturnValueOnce(pendingProgress.promise)
+    const { wrapper } = await mountPage()
+    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(2))
+    const signal = vi.mocked(fetch).mock.calls[1]?.[1]?.signal
+
+    wrapper.unmount()
+
+    expect(signal?.aborted).toBe(true)
+  })
+
   it('discards a pending stats response after logout instead of rendering the prior account data', async () => {
     const pendingA = deferred<Response>()
     vi.mocked(fetch)

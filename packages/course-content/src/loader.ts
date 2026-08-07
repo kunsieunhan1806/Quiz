@@ -121,6 +121,21 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
   const ids = new Set<string>()
   addUnique(ids, document.id, 'course', errors)
   if (document.id !== courseId) errors.push(`course id ${document.id} does not match directory ${courseId}`)
+  const stageIds = new Set<string>(); const stageOrders = new Set<number>(); const plannedLessonIds = new Set<string>(); const plannedLessonOrders = new Set<number>(); const plannedLessons = new Map<string, number>()
+  for (const stage of document.stages) {
+    if (stageIds.has(stage.id)) errors.push(`duplicate stage id: ${stage.id}`)
+    stageIds.add(stage.id)
+    if (stageOrders.has(stage.order)) errors.push(`duplicate stage order: ${stage.order}`)
+    stageOrders.add(stage.order)
+    for (const lesson of stage.lessons) {
+      if (plannedLessonIds.has(lesson.id)) errors.push(`duplicate planned lesson id: ${lesson.id}`)
+      plannedLessonIds.add(lesson.id)
+      plannedLessons.set(lesson.id, lesson.order)
+      if (plannedLessonOrders.has(lesson.order)) errors.push(`duplicate planned lesson order: ${lesson.order}`)
+      plannedLessonOrders.add(lesson.order)
+    }
+  }
+  if (!plannedLessonIds.has(document.completionLessonId)) errors.push(`completion lesson ${document.completionLessonId} is not a planned lesson`)
   const assetIds = new Set<string>()
   for (const asset of media.assets) {
     if (assetIds.has(asset.id)) errors.push(`duplicate audio asset id: ${asset.id}`)
@@ -129,6 +144,9 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
   const lessons: PrivateLesson[] = []
   const lessonPaths = new Set<string>()
   for (const registration of document.lessons) {
+    const plannedOrder = plannedLessons.get(registration.id)
+    if (plannedOrder === undefined) errors.push(`registered lesson ${registration.id} is not a planned lesson`)
+    else if (plannedOrder !== registration.order) errors.push(`registered lesson ${registration.id} order does not match planned lesson`)
     if (lessonPaths.has(registration.path)) errors.push(`duplicate lesson path: ${registration.path}`)
     lessonPaths.add(registration.path)
     const lessonPath = assetPath(courseRoot, registration.path, `lesson ${registration.id} path`, errors)
@@ -159,7 +177,7 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
     }
   }
   if (errors.length) throw new CourseValidationError(errors)
-  const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: document.checkpoints }
+  const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, stages: document.stages.map((stage) => ({ ...stage, lessons: [...stage.lessons].sort((left, right) => left.order - right.order) })).sort((left, right) => left.order - right.order), lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: document.checkpoints }
   return { course, report: { courseId: course.id, lessonCount: lessons.length, checkpointCount: document.checkpoints.length, sourceAudioCount: media.assets.filter((asset) => asset.sourcePath.length > 0).length, runtimeAudioCount: media.assets.filter((asset) => asset.runtimePath.length > 0).length } }
 }
 

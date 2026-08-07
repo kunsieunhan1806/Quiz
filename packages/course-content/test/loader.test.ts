@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -52,7 +52,7 @@ async function createFixture({ invalid = false, corruptRuntime = false, checkpoi
     { id: invalid ? 'hsk1-lesson-01-step-overview' : 'hsk1-lesson-01-step-assessment', type: 'ASSESSMENT', title: 'Assessment', questionIds: [questions[0].id] },
   ]
 
-  await writeJson(join(courseRoot, 'course.json'), { id: documentCourseId, version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-15', lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: checkpointPath ? [{ id: 'hsk1-checkpoint-01', order: 1, path: checkpointPath }] : [] })
+  await writeJson(join(courseRoot, 'course.json'), { id: documentCourseId, version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-01', stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }] }], lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: checkpointPath ? [{ id: 'hsk1-checkpoint-01', order: 1, path: checkpointPath }] : [] })
   await mkdir(join(courseRoot, 'lessons'))
   await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
   await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : runtimePath, sha256: sha256(audio) }] })
@@ -69,6 +69,7 @@ describe('course content loader', () => {
     const course = await loadCourse(fixtureRoot, 'hsk1')
     expect(course.lessons).toHaveLength(1)
     expect(course.lessons[0]?.id).toBe('hsk1-lesson-01')
+    expect(course.stages).toEqual([{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }] }])
     expect(course.lessons[0]?.assessment.questions.every((question) => question.options.some((option) => option.id === question.correctOptionId))).toBe(true)
     expect(officialDeckSeeds(course)).toEqual([{ id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards: expect.arrayContaining([expect.objectContaining({ id: 'hsk1-lesson-01-card-01', hanzi: '你' })]) }])
   })
@@ -86,6 +87,21 @@ describe('course content loader', () => {
   it('rejects duplicate IDs and missing media', async () => {
     const invalidFixtureRoot = await createFixture({ invalid: true })
     await expect(validateCourseRoot(invalidFixtureRoot)).rejects.toThrow(/duplicate step id.*missing audio asset/i)
+  })
+
+  it('rejects duplicate stage or slot metadata, unplanned registrations, and an unplanned completion lesson', async () => {
+    const fixtureRoot = await createFixture()
+    const coursePath = join(fixtureRoot, 'hsk1', 'course.json')
+    const document = JSON.parse(await readFile(coursePath, 'utf8')) as Record<string, unknown>
+    document.stages = [
+      { id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }] },
+      { id: 'foundation', order: 1, titleVi: 'Trùng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Trùng' }] },
+    ]
+    document.completionLessonId = 'missing-completion'
+    document.lessons = [{ id: 'unplanned-lesson', order: 1, path: 'lessons/01-ni-hao.json' }]
+    await writeJson(coursePath, document)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/duplicate stage id.*duplicate stage order.*duplicate planned lesson id.*completion lesson.*registered lesson unplanned-lesson is not a planned lesson/i)
   })
 
   it('rejects a runtime asset whose bytes do not match its SHA-256', async () => {

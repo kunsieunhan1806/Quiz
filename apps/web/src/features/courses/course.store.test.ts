@@ -61,6 +61,22 @@ describe('course store', () => {
     expect(store.progress).toBeNull()
   })
 
+  it('publishes only the newest same-user progress response when requests resolve inverted', async () => {
+    const older = deferred<Response>(); const newer = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+    const store = useCourseStore()
+    const first = store.loadProgress('hsk1').catch(() => undefined)
+    const second = store.loadProgress('hsk1')
+    const response = (lessonId: string) => new Response(JSON.stringify({ courseId: 'hsk1', courseVersion: 1, enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: lessonId, currentStepId: null, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [], serverNow: '2026-08-08T00:00:00.000Z' }), { headers: { 'content-type': 'application/json' } })
+
+    newer.resolve(response('hsk1-lesson-02'))
+    await second
+    older.resolve(response('hsk1-lesson-01'))
+    await first
+
+    expect(store.progress?.enrollment.currentLessonId).toBe('hsk1-lesson-02')
+  })
+
   it('completes an owned course session once when save-and-rest is requested concurrently', async () => {
     const session = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
     const completed = { ...session, endedAt: '2026-08-08T00:01:00.000Z' }

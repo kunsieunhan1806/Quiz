@@ -6,6 +6,7 @@ const privateCourse = {
   version: 1,
   title: 'HSK 1',
   completionLessonId: 'hsk1-lesson-01',
+  stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }, { id: 'hsk1-lesson-02', order: 2, titleZh: '谢谢', titleVi: 'Cảm ơn' }] }],
   lessons: [{
     id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'Greeting basics',
     deck: {
@@ -38,6 +39,15 @@ function service() {
 }
 
 describe('CourseService', () => {
+  it('projects versioned stage slots and derives availability from loaded lessons', async () => {
+    const detail = await service().getCourse('learner-id', 'hsk1')
+
+    expect(detail.stages).toEqual([{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [
+      { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', available: true },
+      { id: 'hsk1-lesson-02', order: 2, titleZh: '谢谢', titleVi: 'Cảm ơn', available: false },
+    ] }])
+  })
+
   it('projects a private lesson without answer or source keys', async () => {
     const lesson = await service().getLesson('learner-id', 'hsk1', 'hsk1-lesson-01')
 

@@ -16,6 +16,7 @@ const error = ref<string | null>(null)
 let generation = 0
 let alive = true
 let controller: AbortController | null = null
+let progressController: AbortController | null = null
 
 const authContext = computed(() => auth.user && auth.accessToken
   ? JSON.stringify([auth.refreshEpoch, auth.user.id, auth.user.timezone])
@@ -59,7 +60,12 @@ async function load(): Promise<void> {
     const result = await dashboardApi.loadStats(requestController.signal)
     if (!alive || expectedGeneration !== generation || authContext.value !== expectedAuthContext) return
     stats.value = result
-    void courses.loadProgress('hsk1', requestController.signal).catch(() => undefined)
+    progressController?.abort(new DOMException('Dashboard progress refreshed', 'AbortError'))
+    const courseRequest = new AbortController()
+    progressController = courseRequest
+    void courses.loadProgress('hsk1', courseRequest.signal)
+      .catch(() => undefined)
+      .finally(() => { if (progressController === courseRequest) progressController = null })
   } catch (cause) {
     if (
       !alive
@@ -80,6 +86,8 @@ watch(authContext, (context) => {
   generation += 1
   controller?.abort(new DOMException('Authenticated dashboard context changed', 'AbortError'))
   controller = null
+  progressController?.abort(new DOMException('Authenticated dashboard context changed', 'AbortError'))
+  progressController = null
   stats.value = null
   error.value = null
   loading.value = Boolean(context)
@@ -90,6 +98,7 @@ onBeforeUnmount(() => {
   alive = false
   generation += 1
   controller?.abort(new DOMException('Dashboard unmounted', 'AbortError'))
+  progressController?.abort(new DOMException('Dashboard unmounted', 'AbortError'))
 })
 
 </script>

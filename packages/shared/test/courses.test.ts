@@ -74,7 +74,7 @@ describe('course public response contracts', () => {
 
   it('accepts catalog, detail, and progress data without undeclared fields', () => {
     const catalog = { courses: [{ id: 'hsk1', version: 1, title: 'HSK 1', lessonCount: 1 }] }
-    const detail = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.' }], checkpoints: [] }
+    const detail = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.' }], stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', available: true }], }], checkpoints: [] }
     const progress = { courseId: 'hsk1', courseVersion: 1, enrollment: { id: attemptId, status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: 'hsk1-lesson-01-step-overview', startedAt: instant, completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-01-step-overview', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: instant, completedAt: null, steps: [] }], serverNow: instant }
     expect(Value.Check(CourseCatalogResponse, catalog)).toBe(true)
     expect(Value.Check(CourseDetailResponse, detail)).toBe(true)

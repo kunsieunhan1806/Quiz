@@ -149,6 +149,21 @@ const CourseAssessmentSummary = Type.Object({
   kinds: Type.Array(CourseAssessmentQuestionKind, { minItems: 1, maxItems: 50 }),
 }, { additionalProperties: false })
 
+const CourseRoadmapLesson = Type.Object({
+  id: ContentId,
+  order: Type.Integer({ minimum: 1 }),
+  titleZh: Type.String({ minLength: 1, maxLength: 300 }),
+  titleVi: Type.String({ minLength: 1, maxLength: 300 }),
+  available: Type.Boolean(),
+}, { additionalProperties: false })
+
+const CourseRoadmapStage = Type.Object({
+  id: ContentId,
+  order: Type.Integer({ minimum: 1 }),
+  titleVi: Type.String({ minLength: 1, maxLength: 300 }),
+  lessons: Type.Array(CourseRoadmapLesson, { minItems: 1, maxItems: 500 }),
+}, { additionalProperties: false })
+
 const CourseLesson = Type.Object({
   ...CourseLessonSummary.properties,
   deck: CourseDeck,
@@ -170,6 +185,7 @@ export const CourseDetailResponse = Type.Object({
   version: Type.Integer({ minimum: 1 }),
   title: Type.String({ minLength: 1, maxLength: 300 }),
   lessons: Type.Array(CourseLessonSummary, { maxItems: 500 }),
+  stages: Type.Array(CourseRoadmapStage, { minItems: 1, maxItems: 100 }),
   checkpoints: Type.Array(Type.Object({
     id: ContentId,
     order: Type.Integer({ minimum: 1 }),
