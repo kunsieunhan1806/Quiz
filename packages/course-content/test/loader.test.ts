@@ -64,6 +64,15 @@ afterEach(async () => {
 })
 
 describe('course content loader', () => {
+  it('keeps the production HSK 1 roadmap at exactly three stages and fifteen ordered slots', async () => {
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    const plannedLessons = course.stages.flatMap((stage) => stage.lessons)
+
+    expect(course.stages).toHaveLength(3)
+    expect(plannedLessons.map((lesson) => lesson.order)).toEqual(Array.from({ length: 15 }, (_, index) => index + 1))
+    expect(plannedLessons.map((lesson) => lesson.id)).toEqual(Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`))
+  })
+
   it('loads one exact private lesson with validated assessment references', async () => {
     const fixtureRoot = await createFixture()
     const course = await loadCourse(fixtureRoot, 'hsk1')
