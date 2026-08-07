@@ -98,7 +98,12 @@ async function submit(): Promise<void> {
   }
 }
 watch([courseId, lessonId], () => { if (alive) void load() })
-watch(() => auth.user?.id ?? null, (userId) => { workspaceKey.value += 1; if (ownedSessionId) { store.abandonCourseSession(ownedSessionId); ownedSessionId = null }; if (alive && userId) void load() }, { flush: 'sync' })
+watch(() => auth.authenticatedSessionGeneration, () => {
+  workspaceKey.value += 1
+  controller?.abort()
+  if (ownedSessionId) { store.abandonCourseSession(ownedSessionId); ownedSessionId = null }
+  if (alive && auth.user && auth.accessToken) void load()
+}, { flush: 'post' })
 onMounted(() => { void load() })
 onBeforeUnmount(() => { alive = false; controller?.abort(); if (ownedSessionId) store.abandonCourseSession(ownedSessionId) })
 </script>

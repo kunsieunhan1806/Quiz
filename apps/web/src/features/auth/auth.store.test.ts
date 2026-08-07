@@ -1,5 +1,6 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { watch } from 'vue'
 import { authorizedFetch } from './auth.api'
 import { useAuthStore } from './auth.store'
 
@@ -73,6 +74,36 @@ describe('auth store', () => {
     expect(localStorage.getItem('accessToken')).toBeNull()
     expect(sessionStorage.getItem('accessToken')).toBeNull()
     expect(fetchMock).toHaveBeenCalledWith('/api/v1/auth/login', expect.objectContaining({ credentials: 'include' }))
+  })
+
+  it('notifies a new authenticated-session generation only after user and token are coherent', async () => {
+    const userB = { ...user, id: '53e0f3ae-2fd6-4a80-b785-2d7795f58a8e', email: 'lan@example.com' }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'token-b', user: userB }))
+      .mockResolvedValueOnce(jsonResponse({ accessToken: 'token-b-refreshed', user: userB }))
+      .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    const store = useAuthStore()
+    store.user = user
+    store.accessToken = 'token-a'
+    const snapshots: Array<{ userId: string | undefined; accessToken: string | null }> = []
+    watch(
+      () => store.authenticatedSessionGeneration,
+      () => { snapshots.push({ userId: store.user?.id, accessToken: store.accessToken }) },
+      { flush: 'sync' },
+    )
+
+    await store.login({ email: userB.email, password: 'correct-password' })
+
+    expect(snapshots).toEqual([{ userId: userB.id, accessToken: 'token-b' }])
+    await store.refresh()
+    expect(store.accessToken).toBe('token-b-refreshed')
+    expect(snapshots).toHaveLength(1)
+
+    await store.logout()
+    expect(snapshots).toEqual([
+      { userId: userB.id, accessToken: 'token-b' },
+      { userId: undefined, accessToken: null },
+    ])
   })
 
   it('bootstraps an authenticated session by refreshing its credentialed cookie once', async () => {

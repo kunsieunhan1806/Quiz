@@ -1,4 +1,4 @@
-import { computed, ref, watch } from 'vue'
+import { computed, readonly, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { authApi, type RefreshingSession } from './auth.api'
 import type { AuthResponse, AuthUser, LoginInput, RegisterInput, UpdateUserInput } from './auth.types'
@@ -39,21 +39,23 @@ export const useAuthStore = defineStore('auth', () => {
   function applySession(session: AuthResponse, beginsAuthenticatedSession = false): void {
     const changedUser = user.value?.id !== session.user.id
     const wasAuthenticated = Boolean(user.value && accessToken.value)
-    if (beginsAuthenticatedSession || changedUser || !wasAuthenticated) {
+    const beginsNewIdentity = beginsAuthenticatedSession || changedUser || !wasAuthenticated
+    if (beginsNewIdentity) {
       invalidateProfileMutationQueue()
-      authenticatedSessionGeneration.value += 1
       timezoneAttempt = null
     }
-    user.value = session.user
     accessToken.value = session.accessToken
+    user.value = session.user
+    if (beginsNewIdentity) authenticatedSessionGeneration.value += 1
   }
 
   function clearSession(): void {
     invalidateProfileMutationQueue()
-    if (user.value || accessToken.value) authenticatedSessionGeneration.value += 1
+    const hadSession = Boolean(user.value || accessToken.value)
     timezoneAttempt = null
-    user.value = null
     accessToken.value = null
+    user.value = null
+    if (hadSession) authenticatedSessionGeneration.value += 1
   }
 
   function establishSession(session: AuthResponse): void {
@@ -381,6 +383,7 @@ export const useAuthStore = defineStore('auth', () => {
     accessToken,
     isAuthenticated,
     isBootstrapped,
+    authenticatedSessionGeneration: readonly(authenticatedSessionGeneration),
     refreshEpoch,
     canRefresh,
     login,

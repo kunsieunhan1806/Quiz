@@ -181,30 +181,42 @@ describe('LessonPage', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
-  it('does not publish a deferred user-A assessment when user B reloads the same lesson', async () => {
+  it('uses only token B when public login reloads B and discards user A deferred work', async () => {
     const pendingSubmit = deferred<Response>()
+    const workspaceRequests: Array<{ path: string; authorization: string | null }> = []
     let lessonLoads = 0
     let progressLoads = 0
-    vi.mocked(fetch).mockImplementation(async (input) => {
+    let sessionStarts = 0
+    let switchingToB = false
+    vi.mocked(fetch).mockImplementation(async (input, init) => {
       const path = String(input)
+      if (switchingToB && (path.startsWith('/api/v1/courses/') || path.startsWith('/api/v1/study/'))) {
+        workspaceRequests.push({ path, authorization: new Headers(init?.headers).get('authorization') })
+      }
+      if (path === '/api/v1/auth/login') { switchingToB = true; return json({ accessToken: 'token-b', user: userB }) }
+      if (path === '/api/v1/auth/refresh') return json({ accessToken: 'token-b-refreshed', user: userB })
       if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', ++lessonLoads === 1 ? 'User A lesson' : 'User B lesson', lessonLoads === 1 ? 'ASSESSMENT' : 'OVERVIEW'))
       if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', ++progressLoads))
       if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return json(attempt('course-a', 'lesson-a'))
       if (path === `/api/v1/course-assessments/${attemptAId}/submit`) return pendingSubmit.promise
-      if (path === '/api/v1/study/sessions') { const current = useAuthStore().user!; return json(session(current.id === userB.id ? sessionBId : sessionAId, current.id)) }
+      if (path === '/api/v1/study/sessions') { const current = useAuthStore().user!; return json(session(++sessionStarts === 1 ? sessionAId : sessionBId, current.id)) }
       if (path.endsWith('/complete')) throw new Error(`stale completion: ${path}`)
       throw new Error(`Unhandled request: ${path}`)
     })
+    useAuthStore().accessToken = 'token-a'
     const { router, wrapper, store } = await mountLesson('/courses/course-a/lessons/lesson-a')
     wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
     await flushPromises()
     wrapper.findComponent(LessonAssessmentStep).vm.$emit('submit')
 
     const auth = useAuthStore()
-    auth.user = userB
-    auth.accessToken = 'token-b'
+    await auth.login({ email: userB.email, password: 'correct-password' })
     await flushPromises()
     expect(store.courseSession?.id).toBe(sessionBId)
+    await auth.refresh()
+    await flushPromises()
+    expect(auth.accessToken).toBe('token-b-refreshed')
+    expect(workspaceRequests).toHaveLength(3)
     pendingSubmit.resolve(json(result()))
     await flushPromises()
 
@@ -214,6 +226,14 @@ describe('LessonPage', () => {
     expect(store.courseSession?.id).toBe(sessionBId)
     expect(store.assessment).toBeNull()
     expect(store.assessmentResult).toBeNull()
+    expect(workspaceRequests).toHaveLength(3)
+    expect(workspaceRequests.map(({ path }) => path)).toEqual([
+      '/api/v1/courses/course-a/lessons/lesson-a',
+      '/api/v1/courses/course-a/progress',
+      '/api/v1/study/sessions',
+    ])
+    expect(workspaceRequests.every(({ authorization }) => authorization === 'Bearer token-b')).toBe(true)
+    expect(workspaceRequests.some(({ authorization }) => authorization === 'Bearer token-a')).toBe(false)
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
