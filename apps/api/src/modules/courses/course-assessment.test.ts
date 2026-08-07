@@ -1,0 +1,42 @@
+import { describe, expect, it } from 'vitest'
+import { buildAssessmentSnapshot, lessonStatusForAssessmentScore, presentAssessmentAttempt, privacyAudit } from './course-assessment.js'
+
+const lesson = {
+  id: 'hsk1-lesson-01',
+  assessment: {
+    questions: [{
+      id: 'hsk1-question-01', kind: 'GRAMMAR' as const, prompt: 'Choose the greeting.',
+      options: [{ id: 'hsk1-option-a', text: 'Hello' }, { id: 'hsk1-option-b', text: 'Goodbye' }],
+      correctOptionId: 'hsk1-option-a', explanation: 'Hello is correct.', sourceCardId: '10000000-0000-4000-8201-000000000001',
+    }],
+  },
+}
+
+describe('course assessments', () => {
+  it('derives repeatable UUID snapshots and removes private answer material before submission', () => {
+    const first = buildAssessmentSnapshot('10000000-0000-4000-8000-000000000001', lesson)
+    const second = buildAssessmentSnapshot('10000000-0000-4000-8000-000000000001', lesson)
+    const other = buildAssessmentSnapshot('20000000-0000-4000-8000-000000000001', lesson)
+
+    expect(first).toEqual(second)
+    expect(first[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
+    expect(first[0].id).not.toBe(other[0].id)
+
+    const response = presentAssessmentAttempt({
+      id: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1,
+      lessonId: 'hsk1-lesson-01', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
+      startedAt: new Date('2026-08-08T00:00:00.000Z'), submittedAt: null, questionSnapshot: first,
+      answers: [],
+    }, new Date('2026-08-08T00:00:00.000Z'))
+    expect(privacyAudit(response)).toEqual([])
+  })
+
+  it.each([
+    [69, 'NEEDS_REVIEW'],
+    [70, 'COMPLETED'],
+    [79, 'COMPLETED'],
+    [80, 'MASTERED'],
+  ] as const)('maps %i to %s', (score, status) => {
+    expect(lessonStatusForAssessmentScore(score)).toBe(status)
+  })
+})

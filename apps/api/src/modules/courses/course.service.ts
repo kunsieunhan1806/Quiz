@@ -1,9 +1,13 @@
 import type {
   CourseCatalogResponse,
+  CourseAssessmentAnswerResponse,
+  CourseAssessmentAttemptResponse,
+  CourseAssessmentResultResponse,
   CourseDetailResponse,
   CourseLessonResponse,
   CourseProgressResponse,
   SaveLessonStepInput,
+  SaveCourseAssessmentAnswerInput,
 } from '@hanzi/shared'
 import type { PrivateCourse, PrivateLesson } from '@hanzi/course-content'
 import { createHash } from 'node:crypto'
@@ -13,6 +17,7 @@ import type { Clock } from '../study/clock.js'
 import { canonicalJson } from '../study/study.service.js'
 import { presentCourseCatalog, presentCourseDetail, presentCourseLesson } from './course.presenter.js'
 import { CourseRepository } from './course.repository.js'
+import { CourseAssessmentService } from './course-assessment.js'
 
 export type CourseCatalogItem = {
   id: string
@@ -49,11 +54,15 @@ export class InMemoryCourseContentProvider implements CourseContentProvider {
 }
 
 export class CourseService {
+  private readonly assessments: CourseAssessmentService
+
   constructor(
     private readonly content: CourseContentProvider,
     private readonly repository: CourseRepository,
     private readonly clock: Clock,
-  ) {}
+  ) {
+    this.assessments = new CourseAssessmentService(content, repository, clock)
+  }
 
   async listCourses(userId: string): Promise<CourseCatalogResponse> {
     await this.requireUser(userId)
@@ -195,6 +204,28 @@ export class CourseService {
       })
       return canonical
     })
+  }
+
+  startAssessment(userId: string, courseId: string, lessonId: string, idempotencyKey: string): Promise<CourseAssessmentAttemptResponse> {
+    return this.assessments.start(userId, courseId, lessonId, idempotencyKey)
+  }
+
+  saveAssessmentAnswer(
+    userId: string,
+    attemptId: string,
+    questionIndex: number,
+    idempotencyKey: string,
+    input: SaveCourseAssessmentAnswerInput,
+  ): Promise<CourseAssessmentAnswerResponse> {
+    return this.assessments.answer(userId, attemptId, questionIndex, idempotencyKey, input)
+  }
+
+  submitAssessment(userId: string, attemptId: string, idempotencyKey: string): Promise<CourseAssessmentResultResponse> {
+    return this.assessments.submit(userId, attemptId, idempotencyKey)
+  }
+
+  getAssessmentResult(userId: string, attemptId: string): Promise<CourseAssessmentResultResponse> {
+    return this.assessments.result(userId, attemptId)
   }
 
   private async requireUser(userId: string): Promise<void> {

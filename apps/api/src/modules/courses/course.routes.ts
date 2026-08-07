@@ -1,5 +1,8 @@
 import {
   ContentId,
+  CourseAssessmentAnswerResponse,
+  CourseAssessmentAttemptResponse,
+  CourseAssessmentResultResponse,
   CourseCatalogResponse,
   CourseDetailResponse,
   CourseLessonResponse,
@@ -7,6 +10,9 @@ import {
   EnrollCourseInput,
   IdempotencyHeaders,
   SaveLessonStepInput,
+  SaveCourseAssessmentAnswerInput,
+  StartCourseAssessmentInput,
+  Uuid,
 } from '@hanzi/shared'
 import { Type } from '@sinclair/typebox'
 import type { FastifyInstance } from 'fastify'
@@ -17,6 +23,8 @@ import { CourseService, type CourseContentProvider } from './course.service.js'
 const courseParams = Type.Object({ courseId: ContentId }, { additionalProperties: false })
 const lessonParams = Type.Object({ courseId: ContentId, lessonId: ContentId }, { additionalProperties: false })
 const progressParams = Type.Object({ courseId: ContentId, lessonId: ContentId, stepId: ContentId }, { additionalProperties: false })
+const assessmentParams = Type.Object({ attemptId: Uuid }, { additionalProperties: false })
+const assessmentAnswerParams = Type.Object({ attemptId: Uuid, questionIndex: Type.Integer({ minimum: 0, maximum: 49 }) }, { additionalProperties: false })
 
 export async function registerCourseRoutes(
   app: FastifyInstance,
@@ -76,4 +84,51 @@ export async function registerCourseRoutes(
       request.body as typeof SaveLessonStepInput.static,
     )
   })
+
+  app.post('/api/v1/courses/:courseId/lessons/:lessonId/assessments', {
+    onRequest: [app.authenticate],
+    schema: {
+      params: lessonParams, headers: IdempotencyHeaders, body: StartCourseAssessmentInput,
+      response: { 201: CourseAssessmentAttemptResponse },
+    },
+  }, async (request, reply) => {
+    const params = request.params as typeof lessonParams.static
+    return reply.code(201).send(await service.startAssessment(
+      request.user.id, params.courseId, params.lessonId,
+      (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
+    ))
+  })
+
+  app.put('/api/v1/course-assessments/:attemptId/answers/:questionIndex', {
+    onRequest: [app.authenticate],
+    schema: {
+      params: assessmentAnswerParams, headers: IdempotencyHeaders, body: SaveCourseAssessmentAnswerInput,
+      response: { 200: CourseAssessmentAnswerResponse },
+    },
+  }, async (request) => {
+    const params = request.params as typeof assessmentAnswerParams.static
+    return service.saveAssessmentAnswer(
+      request.user.id, params.attemptId, params.questionIndex,
+      (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
+      request.body as typeof SaveCourseAssessmentAnswerInput.static,
+    )
+  })
+
+  app.post('/api/v1/course-assessments/:attemptId/submit', {
+    onRequest: [app.authenticate],
+    schema: {
+      params: assessmentParams, headers: IdempotencyHeaders, body: StartCourseAssessmentInput,
+      response: { 200: CourseAssessmentResultResponse },
+    },
+  }, async (request) => service.submitAssessment(
+    request.user.id, (request.params as typeof assessmentParams.static).attemptId,
+    (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
+  ))
+
+  app.get('/api/v1/course-assessments/:attemptId/result', {
+    onRequest: [app.authenticate],
+    schema: { params: assessmentParams, response: { 200: CourseAssessmentResultResponse } },
+  }, async (request) => service.getAssessmentResult(
+    request.user.id, (request.params as typeof assessmentParams.static).attemptId,
+  ))
 }

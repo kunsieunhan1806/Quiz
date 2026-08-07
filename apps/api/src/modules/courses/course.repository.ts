@@ -25,9 +25,14 @@ export class CourseRepository {
     })
   }
 
-  async lockUser(transaction: Prisma.TransactionClient, userId: string): Promise<{ id: string } | null> {
-    const rows = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
-      SELECT id FROM "User" WHERE id = ${userId}::uuid FOR UPDATE
+  async lockUser(transaction: Prisma.TransactionClient, userId: string): Promise<{
+    id: string; timezone: string; currentStreak: number; lastStudyDate: Date | null
+  } | null> {
+    const rows = await transaction.$queryRaw<Array<{
+      id: string; timezone: string; currentStreak: number; lastStudyDate: Date | null
+    }>>(Prisma.sql`
+      SELECT id, timezone, "currentStreak", "lastStudyDate"
+      FROM "User" WHERE id = ${userId}::uuid FOR UPDATE
     `)
     return rows[0] ?? null
   }
@@ -184,6 +189,149 @@ export class CourseRepository {
     data: Prisma.CourseProgressMutationUncheckedCreateInput,
   ) {
     return transaction.courseProgressMutation.create({ data })
+  }
+
+  findAssessmentHint(userId: string, id: string) {
+    return this.client.courseAssessmentAttempt.findFirst({
+      where: { id, userId },
+      select: { id: true, courseId: true, lessonId: true },
+    })
+  }
+
+  async lockAssessmentAttempt(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    id: string,
+  ): Promise<Prisma.CourseAssessmentAttemptGetPayload<{ include: { answers: true } }> | null> {
+    const rows = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM "CourseAssessmentAttempt"
+      WHERE id = ${id}::uuid AND "userId" = ${userId}::uuid FOR UPDATE
+    `)
+    if (!rows[0]) return null
+    return transaction.courseAssessmentAttempt.findUnique({
+      where: { id }, include: { answers: { orderBy: { questionIndex: 'asc' } } },
+    })
+  }
+
+  lockAssessmentAnswers(transaction: Prisma.TransactionClient, attemptId: string) {
+    return transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM "CourseAssessmentAnswer" WHERE "attemptId" = ${attemptId}::uuid
+      ORDER BY "questionIndex" ASC FOR UPDATE
+    `)
+  }
+
+  findAssessmentById(userId: string, id: string) {
+    return this.client.courseAssessmentAttempt.findFirst({
+      where: { id, userId }, include: { answers: { orderBy: { questionIndex: 'asc' } } },
+    })
+  }
+
+  createAssessmentAttempt(transaction: Prisma.TransactionClient, data: Prisma.CourseAssessmentAttemptUncheckedCreateInput) {
+    return transaction.courseAssessmentAttempt.create({ data, include: { answers: true } })
+  }
+
+  updateAssessmentAttempt(
+    transaction: Prisma.TransactionClient,
+    id: string,
+    data: Prisma.CourseAssessmentAttemptUpdateInput,
+  ) {
+    return transaction.courseAssessmentAttempt.update({ where: { id }, data, include: { answers: { orderBy: { questionIndex: 'asc' } } } })
+  }
+
+  upsertAssessmentAnswer(transaction: Prisma.TransactionClient, data: {
+    attemptId: string
+    questionIndex: number
+    selectedOptionId: string
+    revision: number
+    answeredAt: Date
+  }) {
+    return transaction.courseAssessmentAnswer.upsert({
+      where: { attemptId_questionIndex: { attemptId: data.attemptId, questionIndex: data.questionIndex } },
+      create: data,
+      update: {
+        selectedOptionId: data.selectedOptionId,
+        revision: data.revision,
+        answeredAt: data.answeredAt,
+      },
+    })
+  }
+
+  updateAssessmentAnswerCorrectness(
+    transaction: Prisma.TransactionClient,
+    attemptId: string,
+    questionIndex: number,
+    isCorrect: boolean,
+  ) {
+    return transaction.courseAssessmentAnswer.update({
+      where: { attemptId_questionIndex: { attemptId, questionIndex } }, data: { isCorrect },
+    })
+  }
+
+  findAssessmentMutationByKey(transaction: Prisma.TransactionClient, userId: string, idempotencyKey: string) {
+    return transaction.courseAssessmentMutation.findUnique({
+      where: { userId_idempotencyKey: { userId, idempotencyKey } },
+    })
+  }
+
+  createAssessmentMutation(
+    transaction: Prisma.TransactionClient,
+    data: Prisma.CourseAssessmentMutationUncheckedCreateInput,
+  ) {
+    return transaction.courseAssessmentMutation.create({ data })
+  }
+
+  updateAssessmentLessonProgress(transaction: Prisma.TransactionClient, id: string, data: {
+    status: 'NEEDS_REVIEW' | 'COMPLETED' | 'MASTERED'
+    latestScore: number
+    bestScore: number
+    attemptCount: number
+    revision: number
+    currentStepId: string
+    completedAt: Date
+  }) {
+    return transaction.lessonProgress.update({ where: { id }, data })
+  }
+
+  findCourseSourceCards(transaction: Prisma.TransactionClient, deckId: string, cardIds: string[]) {
+    return transaction.card.findMany({
+      where: { deckId, id: { in: cardIds } }, select: { id: true, deckId: true },
+    })
+  }
+
+  upsertDueReviewWithoutPostponingEarlier(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    cardId: string,
+    dueAt: Date,
+  ) {
+    return transaction.$executeRaw(Prisma.sql`
+      INSERT INTO "ReviewState" (id, "userId", "cardId", "dueAt", "intervalDays", "easeFactor", repetitions, lapses, "createdAt", "updatedAt")
+      VALUES (gen_random_uuid(), ${userId}::uuid, ${cardId}::uuid, ${dueAt}, 0, 2.5, 0, 0, ${dueAt}, ${dueAt})
+      ON CONFLICT ("userId", "cardId") DO UPDATE
+      SET "dueAt" = LEAST("ReviewState"."dueAt", EXCLUDED."dueAt"), "updatedAt" = EXCLUDED."updatedAt"
+    `)
+  }
+
+  createCourseStudyAttempts(transaction: Prisma.TransactionClient, data: Prisma.StudyAttemptCreateManyInput[]) {
+    if (!data.length) return Promise.resolve({ count: 0 })
+    return transaction.studyAttempt.createMany({ data, skipDuplicates: true })
+  }
+
+  updateUserStreak(transaction: Prisma.TransactionClient, userId: string, data: { currentStreak: number; lastStudyDate: Date }) {
+    return transaction.user.update({ where: { id: userId }, data })
+  }
+
+  findEnrollmentForCourse(transaction: Prisma.TransactionClient, userId: string, courseId: string) {
+    return transaction.courseEnrollment.findUnique({ where: { userId_courseId: { userId, courseId } } })
+  }
+
+  updateEnrollmentForAssessment(transaction: Prisma.TransactionClient, id: string, data: {
+    status: 'IN_PROGRESS' | 'COMPLETED'
+    currentLessonId: string
+    currentStepId: string
+    completedAt: Date | null
+  }) {
+    return transaction.courseEnrollment.update({ where: { id }, data })
   }
 }
 
