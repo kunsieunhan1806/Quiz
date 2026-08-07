@@ -215,12 +215,13 @@ export function assertExamSnapshot(value: unknown): asserts value is ExamQuestio
   }
 
   const globallyUsedIds = new Set<string>()
+  const sourceCardIds = collectSourceCardIds(value)
   const expectedKinds = buildKindSequence(value.length)
   for (const [index, rawQuestion] of value.entries()) {
     if (!isRecord(rawQuestion) || rawQuestion.kind !== expectedKinds[index]) {
       invalidSnapshot(`question ${index} breaks the balanced kind sequence`)
     }
-    validateSnapshotQuestion(rawQuestion, index, globallyUsedIds)
+    validateSnapshotQuestion(rawQuestion, index, globallyUsedIds, sourceCardIds)
   }
 }
 
@@ -256,9 +257,9 @@ export function assertExamQuestionPublic(value: unknown): asserts value is ExamQ
   if (!isExamSection(question.section) || !isExamQuestionKind(question.kind)) {
     invalidPublicQuestion('invalid section or kind')
   }
-  validatePublicCompatibility(question.section, question.kind)
+  validatePublicCompatibility(question.section, question.kind, invalidPublicQuestion)
   if (!isNonEmptyText(question.promptVi)) invalidPublicQuestion('invalid prompt')
-  const optionIds = validateOptions(question.options, 'public question')
+  const optionIds = validateOptions(question.options, 'public question', invalidPublicQuestion)
   if (optionIds.includes(question.id as string)) invalidPublicQuestion('question and option ids must be unique')
   if (question.selectedOptionId !== null && (
     !isUuid(question.selectedOptionId) || !optionIds.includes(question.selectedOptionId)
@@ -339,19 +340,20 @@ function deterministicUuid(domain: string, parts: readonly string[]): string {
 }
 
 function assertExamSnapshotQuestion(value: unknown): asserts value is ExamQuestionSnapshot {
-  validateSnapshotQuestion(value, 0, new Set<string>())
+  validateSnapshotQuestion(value, 0, new Set<string>(), collectSourceCardIds([value]))
 }
 
 function validateSnapshotQuestion(
   rawQuestion: unknown,
   index: number,
   globallyUsedIds: Set<string>,
+  sourceCardIds: ReadonlySet<string>,
 ): void {
   if (!isRecord(rawQuestion) || !hasExactKeys(rawQuestion, internalSnapshotKeys)) {
     invalidSnapshot(`question ${index} has an invalid shape`)
   }
   const question = rawQuestion as Record<string, unknown>
-  if (!isUuid(question.id) || globallyUsedIds.has(question.id)) {
+  if (!isUuid(question.id) || globallyUsedIds.has(question.id) || sourceCardIds.has(question.id)) {
     invalidSnapshot(`question ${index} has an invalid or duplicate id`)
   }
   globallyUsedIds.add(question.id as string)
@@ -367,7 +369,9 @@ function validateSnapshotQuestion(
   validateCompatibility(index, question.section, question.kind, question.speechText)
   const optionIds = validateOptions(question.options, `question ${index}`)
   for (const optionId of optionIds) {
-    if (globallyUsedIds.has(optionId)) invalidSnapshot(`question ${index} reuses an opaque id`)
+    if (globallyUsedIds.has(optionId) || sourceCardIds.has(optionId)) {
+      invalidSnapshot(`question ${index} reuses a reserved or opaque id`)
+    }
     globallyUsedIds.add(optionId)
   }
   if (!isUuid(question.correctOptionId) || optionIds.filter((id) => id === question.correctOptionId).length !== 1) {
@@ -375,17 +379,32 @@ function validateSnapshotQuestion(
   }
 }
 
-function validateOptions(value: unknown, label: string): string[] {
-  if (!Array.isArray(value) || value.length !== 4) invalidSnapshot(`${label} must have four options`)
+function collectSourceCardIds(questions: readonly unknown[]): Set<string> {
+  const sourceCardIds = new Set<string>()
+  for (const [index, question] of questions.entries()) {
+    if (!isRecord(question) || !isUuid(question.sourceCardId)) {
+      invalidSnapshot(`question ${index} has an invalid source card id`)
+    }
+    sourceCardIds.add(question.sourceCardId)
+  }
+  return sourceCardIds
+}
+
+function validateOptions(
+  value: unknown,
+  label: string,
+  invalid: (detail: string) => never = invalidSnapshot,
+): string[] {
+  if (!Array.isArray(value) || value.length !== 4) invalid(`${label} must have four options`)
   const ids: string[] = []
   const texts = new Set<string>()
   for (const [index, rawOption] of value.entries()) {
     if (!isRecord(rawOption) || !hasExactKeys(rawOption, optionKeys) || !isUuid(rawOption.id) || !isNonEmptyText(rawOption.text)) {
-      invalidSnapshot(`${label} option ${index} is invalid`)
+      invalid(`${label} option ${index} is invalid`)
     }
     const id = rawOption.id as string
     const text = normalize(rawOption.text as string)
-    if (ids.includes(id) || texts.has(text)) invalidSnapshot(`${label} option ids and text must be unique`)
+    if (ids.includes(id) || texts.has(text)) invalid(`${label} option ids and text must be unique`)
     ids.push(id)
     texts.add(text)
   }
@@ -407,9 +426,13 @@ function validateCompatibility(
   }
 }
 
-function validatePublicCompatibility(section: unknown, kind: unknown): void {
+function validatePublicCompatibility(
+  section: unknown,
+  kind: unknown,
+  invalid: (detail: string) => never = invalidSnapshot,
+): void {
   const descriptor = isExamQuestionKind(kind) ? descriptorByKind.get(kind) : undefined
-  if (!descriptor || descriptor.section !== section) invalidSnapshot('section and kind are incompatible')
+  if (!descriptor || descriptor.section !== section) invalid('section and kind are incompatible')
 }
 
 function hasExactKeys(record: Record<string, unknown>, expected: readonly string[]): boolean {

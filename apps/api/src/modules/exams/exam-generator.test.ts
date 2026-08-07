@@ -218,6 +218,34 @@ describe('exam snapshot/public DTO validation', () => {
     })
   })
 
+  it('rejects opaque question/option IDs that collide with any source-card UUID', () => {
+    const questionCollision = structuredClone(generateExamSnapshot(hsk1Starter, { attemptId, questionCount: 10 }))
+    questionCollision[0].id = questionCollision[0].sourceCardId
+    expect(() => assertExamSnapshot(questionCollision)).toThrow(TypeError)
+    expect(() => toPublicQuestion(questionCollision[0], 0, emptyProgress())).toThrow(TypeError)
+
+    const optionCollision = structuredClone(generateExamSnapshot(hsk1Starter, { attemptId, questionCount: 10 }))
+    const originalOptionId = optionCollision[0].options[0].id
+    optionCollision[0].options[0].id = optionCollision[0].sourceCardId
+    if (optionCollision[0].correctOptionId === originalOptionId) {
+      optionCollision[0].correctOptionId = optionCollision[0].sourceCardId
+    }
+    expect(() => assertExamSnapshot(optionCollision)).toThrow(TypeError)
+    expect(() => toPublicQuestion(optionCollision[0], 0, emptyProgress())).toThrow(TypeError)
+
+    const crossQuestionCollision = structuredClone(generateExamSnapshot(hsk1Starter, { attemptId, questionCount: 10 }))
+    crossQuestionCollision[0].id = crossQuestionCollision[1].sourceCardId
+    expect(() => assertExamSnapshot(crossQuestionCollision)).toThrow(TypeError)
+
+    const crossOptionCollision = structuredClone(generateExamSnapshot(hsk1Starter, { attemptId, questionCount: 10 }))
+    const originalCrossOptionId = crossOptionCollision[0].options[0].id
+    crossOptionCollision[0].options[0].id = crossOptionCollision[1].sourceCardId
+    if (crossOptionCollision[0].correctOptionId === originalCrossOptionId) {
+      crossOptionCollision[0].correctOptionId = crossOptionCollision[1].sourceCardId
+    }
+    expect(() => assertExamSnapshot(crossOptionCollision)).toThrow(TypeError)
+  })
+
   it('rejects corrupted public DTO state at runtime', () => {
     const [snapshot] = generateExamSnapshot(hsk1Starter, { attemptId, questionCount: 10 })
     const publicQuestion = toPublicQuestion(snapshot, 0, {
@@ -246,10 +274,30 @@ describe('exam snapshot/public DTO validation', () => {
       playCount: 0,
     })).toThrow(TypeError)
   })
+
+  it.each([
+    ['option corruption', (question: ReturnType<typeof toPublicQuestion>) => {
+      question.options[1].text = question.options[0].text
+    }],
+    ['section/kind corruption', (question: ReturnType<typeof toPublicQuestion>) => {
+      question.kind = 'READING_MEANING'
+    }],
+  ])('labels %s as an invalid public question', (_label, corrupt) => {
+    const [snapshot] = generateExamSnapshot(hsk1Starter, { attemptId, questionCount: 10 })
+    const publicQuestion = toPublicQuestion(snapshot, 0, emptyProgress())
+    corrupt(publicQuestion)
+
+    expect(() => assertExamQuestionPublic(publicQuestion))
+      .toThrowError(/^Invalid public exam question:/)
+  })
 })
 
 function cloneCards(cards: readonly ExamSourceCard[]): ExamSourceCard[] {
   return cards.map((card) => ({ ...card }))
+}
+
+function emptyProgress() {
+  return { selectedOptionId: null, revision: 0, playCount: 0 }
 }
 
 function orderingWithoutOpaqueIds(snapshot: readonly ExamQuestionSnapshot[]) {
