@@ -126,6 +126,7 @@ function createAcceptedSessionCleanup(
         headers,
         body: JSON.stringify({ completedItems }),
         credentials: 'omit',
+        cache: 'no-store',
         keepalive: true,
       }
       void fetch(

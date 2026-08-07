@@ -218,7 +218,7 @@ describe('study API', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
     const [url, init] = requestAt(1)
     expect(url).toBe(`/api/v1/study/sessions/${sessionId}/complete`)
-    expect(init).toMatchObject({ method: 'POST', credentials: 'omit', keepalive: true })
+    expect(init).toMatchObject({ method: 'POST', cache: 'no-store', credentials: 'omit', keepalive: true })
     expect(new Headers(init.headers).get('authorization')).toBe('Bearer study-token')
     expect(JSON.parse(String(init.body))).toEqual({ completedItems: 3 })
     resolveCleanup(new Response(null, { status: 401 }))
