@@ -755,7 +755,7 @@ function presentSession(session: LockedStudySession | {
   id: string
   userId: string
   deckId: string | null
-  mode: 'FLASHCARD' | 'QUIZ' | 'REVIEW' | 'WRITING'
+  mode: 'FLASHCARD' | 'QUIZ' | 'REVIEW' | 'WRITING' | 'COURSE'
   startedAt: Date
   endedAt: Date | null
   durationSeconds: number | null

@@ -39,6 +39,37 @@ enum StudyMode {
   QUIZ
   REVIEW
   WRITING
+  COURSE
+}
+
+enum CourseEnrollmentStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  COMPLETED
+}
+
+enum LessonProgressStatus {
+  NOT_STARTED
+  IN_PROGRESS
+  NEEDS_REVIEW
+  COMPLETED
+  MASTERED
+}
+
+enum CourseAssessmentKind {
+  LESSON
+  CHECKPOINT
+}
+
+enum CourseAssessmentStatus {
+  IN_PROGRESS
+  SUBMITTED
+}
+
+enum CourseAssessmentMutationKind {
+  START
+  ANSWER
+  SUBMIT
 }
 
 enum ReviewRating {
@@ -55,24 +86,29 @@ enum QuizQuestionType {
 }
 
 model User {
-  id              String                 @id @default(uuid()) @db.Uuid
-  email           String                 @unique
-  passwordHash    String
-  displayName     String
-  timezone        String                 @default("Asia/Bangkok")
-  currentStreak   Int                    @default(0)
-  lastStudyDate   DateTime?
-  refreshSessions RefreshSession[]
-  decks           Deck[]
-  reviewStates    ReviewState[]
-  studyAttempts   StudyAttempt[]
-  studySessions   StudySession[]
-  quizIssuances   QuizIssuance[]
-  quizQuestions   QuizQuestionSnapshot[]
-  examAttempts    ExamAttempt[]
-  examMutations   ExamMutation[]
-  createdAt       DateTime               @default(now())
-  updatedAt       DateTime               @updatedAt
+  id                        String                     @id @default(uuid()) @db.Uuid
+  email                     String                     @unique
+  passwordHash              String
+  displayName               String
+  timezone                  String                     @default("Asia/Bangkok")
+  currentStreak             Int                        @default(0)
+  lastStudyDate             DateTime?
+  refreshSessions           RefreshSession[]
+  decks                     Deck[]
+  reviewStates              ReviewState[]
+  studyAttempts             StudyAttempt[]
+  studySessions             StudySession[]
+  quizIssuances             QuizIssuance[]
+  quizQuestions             QuizQuestionSnapshot[]
+  examAttempts              ExamAttempt[]
+  examMutations             ExamMutation[]
+  courseEnrollments         CourseEnrollment[]
+  lessonProgresses          LessonProgress[]
+  courseProgressMutations   CourseProgressMutation[]
+  courseAssessmentAttempts  CourseAssessmentAttempt[]
+  courseAssessmentMutations CourseAssessmentMutation[]
+  createdAt                 DateTime                   @default(now())
+  updatedAt                 DateTime                   @updatedAt
 }
 
 model RefreshSession {
@@ -291,6 +327,139 @@ model ExamMutation {
   user             User             @relation(fields: [userId], references: [id], onDelete: Cascade)
   attempt          ExamAttempt      @relation(fields: [userId, attemptId], references: [userId, id], onDelete: Cascade)
   createdAt        DateTime         @default(now())
+
+  @@unique([userId, idempotencyKey])
+  @@index([attemptId, createdAt])
+}
+
+model CourseEnrollment {
+  id              String                 @id @default(uuid()) @db.Uuid
+  userId          String                 @db.Uuid
+  courseId        String
+  courseVersion   Int
+  status          CourseEnrollmentStatus @default(IN_PROGRESS)
+  currentLessonId String?
+  currentStepId   String?
+  startedAt       DateTime
+  completedAt     DateTime?
+  user            User                   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  createdAt       DateTime               @default(now())
+  updatedAt       DateTime               @updatedAt
+
+  @@unique([userId, courseId])
+}
+
+model LessonProgress {
+  id            String                   @id @default(uuid()) @db.Uuid
+  userId        String                   @db.Uuid
+  courseId      String
+  courseVersion Int
+  lessonId      String
+  status        LessonProgressStatus     @default(IN_PROGRESS)
+  currentStepId String
+  latestScore   Int?
+  bestScore     Int?
+  attemptCount  Int                      @default(0)
+  studySeconds  Int                      @default(0)
+  revision      Int                      @default(0)
+  startedAt     DateTime
+  completedAt   DateTime?
+  user          User                     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  steps         LessonStepProgress[]
+  mutations     CourseProgressMutation[]
+  createdAt     DateTime                 @default(now())
+  updatedAt     DateTime                 @updatedAt
+
+  @@unique([userId, courseId, lessonId])
+  @@unique([userId, id])
+}
+
+model LessonStepProgress {
+  id               String         @id @default(uuid()) @db.Uuid
+  lessonProgressId String         @db.Uuid
+  stepId           String
+  completed        Boolean        @default(false)
+  score            Int?
+  state            Json           @default("{}")
+  startedAt        DateTime
+  completedAt      DateTime?
+  lessonProgress   LessonProgress @relation(fields: [lessonProgressId], references: [id], onDelete: Cascade)
+  createdAt        DateTime       @default(now())
+  updatedAt        DateTime       @updatedAt
+
+  @@unique([lessonProgressId, stepId])
+}
+
+model CourseProgressMutation {
+  id               String         @id @default(uuid()) @db.Uuid
+  userId           String         @db.Uuid
+  lessonProgressId String         @db.Uuid
+  stepId           String
+  idempotencyKey   String         @db.Uuid
+  requestHash      String         @db.Char(64)
+  canonicalStatus  Int
+  canonicalOutcome Json
+  user             User           @relation(fields: [userId], references: [id], onDelete: Cascade)
+  lessonProgress   LessonProgress @relation(fields: [userId, lessonProgressId], references: [userId, id], onDelete: Cascade)
+  createdAt        DateTime       @default(now())
+
+  @@unique([userId, idempotencyKey])
+  @@index([lessonProgressId, createdAt])
+}
+
+model CourseAssessmentAttempt {
+  id               String                     @id @default(uuid()) @db.Uuid
+  userId           String                     @db.Uuid
+  courseId         String
+  courseVersion    Int
+  lessonId         String?
+  checkpointId     String?
+  kind             CourseAssessmentKind
+  status           CourseAssessmentStatus     @default(IN_PROGRESS)
+  questionSnapshot Json
+  resultSnapshot   Json?
+  score            Int?
+  revision         Int                        @default(0)
+  startedAt        DateTime
+  submittedAt      DateTime?
+  user             User                       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  answers          CourseAssessmentAnswer[]
+  mutations        CourseAssessmentMutation[]
+  createdAt        DateTime                   @default(now())
+  updatedAt        DateTime                   @updatedAt
+
+  @@unique([userId, id])
+  @@index([userId, startedAt])
+}
+
+model CourseAssessmentAnswer {
+  id               String                  @id @default(uuid()) @db.Uuid
+  attemptId        String                  @db.Uuid
+  questionIndex    Int
+  selectedOptionId String?                 @db.Uuid
+  revision         Int                     @default(0)
+  isCorrect        Boolean?
+  answeredAt       DateTime?
+  attempt          CourseAssessmentAttempt @relation(fields: [attemptId], references: [id], onDelete: Cascade)
+  createdAt        DateTime                @default(now())
+  updatedAt        DateTime                @updatedAt
+
+  @@unique([attemptId, questionIndex])
+}
+
+model CourseAssessmentMutation {
+  id               String                       @id @default(uuid()) @db.Uuid
+  userId           String                       @db.Uuid
+  attemptId        String                       @db.Uuid
+  kind             CourseAssessmentMutationKind
+  questionIndex    Int?
+  idempotencyKey   String                       @db.Uuid
+  requestHash      String                       @db.Char(64)
+  canonicalStatus  Int
+  canonicalOutcome Json
+  user             User                         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  attempt          CourseAssessmentAttempt      @relation(fields: [userId, attemptId], references: [userId, id], onDelete: Cascade)
+  createdAt        DateTime                     @default(now())
 
   @@unique([userId, idempotencyKey])
   @@index([attemptId, createdAt])

@@ -38,6 +38,7 @@ const session = {
 describe('study request contracts', () => {
   it.each([
     [StartStudySessionInput, { mode: 'REVIEW', deckId: null }],
+    [StartStudySessionInput, { mode: 'COURSE', deckId: null }],
     [CompleteStudySessionInput, { completedItems: 500 }],
     [RecordFlashcardAttemptInput, {
       sessionId: '00000000-0000-4000-8000-000000000001',
@@ -51,7 +52,7 @@ describe('study request contracts', () => {
     expect(Value.Check(schema, { ...value, retryId: crypto.randomUUID() })).toBe(false)
   })
 
-  it('enforces request bounds and the four exact modes and ratings', () => {
+  it('enforces request bounds and rejects unsupported modes and ratings', () => {
     expect(Value.Check(CompleteStudySessionInput, { completedItems: 501 })).toBe(false)
     expect(Value.Check(DueReviewQuery, { limit: 0 })).toBe(false)
     expect(Value.Check(StartStudySessionInput, { mode: 'EXAM' })).toBe(false)

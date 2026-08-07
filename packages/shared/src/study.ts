@@ -6,6 +6,7 @@ export const StudyMode = Type.Union([
   Type.Literal('QUIZ'),
   Type.Literal('REVIEW'),
   Type.Literal('WRITING'),
+  Type.Literal('COURSE'),
 ])
 
 export const ReviewRating = Type.Union([
