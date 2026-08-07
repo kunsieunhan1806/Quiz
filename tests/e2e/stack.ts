@@ -60,7 +60,18 @@ const cleanupAfterRun = (): void => {
   down()
 }
 
-process.exitCode = await runWithPortOwner({
+const ipcSignalHandlers = new Map<NodeJS.Signals, () => void>()
+process.on('message', (message: unknown) => {
+  if (!message || typeof message !== 'object') return
+  const candidate = message as { type?: unknown; signal?: unknown }
+  if (
+    candidate.type !== 'hanzi-e2e-stack-shutdown'
+    || (candidate.signal !== 'SIGINT' && candidate.signal !== 'SIGTERM')
+  ) return
+  ipcSignalHandlers.get(candidate.signal)?.()
+})
+
+const exitCode = await runWithPortOwner({
   owner,
   run: async () => {
     down()
@@ -72,7 +83,10 @@ process.exitCode = await runWithPortOwner({
     return runManagedStack({
       child: stack,
       cleanup: cleanupAfterRun,
-      registerSignal: (signal, handler) => { process.once(signal, handler) },
+      registerSignal: (signal, handler) => {
+        process.once(signal, handler)
+        ipcSignalHandlers.set(signal, handler)
+      },
     })
   },
   cleanup: cleanupAfterRun,
@@ -80,3 +94,6 @@ process.exitCode = await runWithPortOwner({
   startContainer: (id) => { startDockerContainerExact(id, docker) },
   waitHealthy: async (id) => { await waitForDockerContainerHealthy({ id, docker }) },
 })
+ipcSignalHandlers.clear()
+if (process.connected) process.disconnect()
+process.exitCode = exitCode

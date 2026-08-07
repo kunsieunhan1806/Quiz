@@ -1,32 +1,31 @@
 import { expect, test, type BrowserContext, type Page, type Route } from '@playwright/test'
-import type { ExamAttemptResponse, ExamResultResponse } from '@hanzi/shared'
-import { randomUUID } from 'node:crypto'
-import { testClockFetch } from './test-clock.js'
+import type { AuthResponse, ExamAttemptResponse, ExamPlayResponse, ExamResultResponse } from '@hanzi/shared'
+import { hsk1Starter } from '../../prisma/seed/hsk1-starter.js'
+import { hasResidualSpeechTextInHtml } from './exam-privacy.js'
+import { provisionExamTestAccounts, type E2ETestAccount } from './test-account.js'
+import { testClockFetch, testClockHeaders } from './test-clock.js'
 
 test.describe.configure({ mode: 'serial' })
 
 const appOrigin = process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8080'
-const password = 'Hanzi-e2e-exam-password-2026'
 const standardStartKey = '71000000-0000-4000-8000-000000000001'
 const offlineStartKey = '71000000-0000-4000-8000-000000000002'
 const expiryStartKey = '71000000-0000-4000-8000-000000000003'
 const lifecycleStartKey = '71000000-0000-4000-8000-000000000004'
-const testClockSecret = 'hanzi-e2e-clock-gate-2026-isolated-only-8f4d2c'
 const hiddenQuestionFields = ['correctOptionId', 'explanation', 'isCorrect', 'sourceCardId', 'speechText'] as const
-
-type AuthResponse = {
-  accessToken: string
-  user: { id: string; email: string; displayName: string }
-}
+const sourceCardIds = hsk1Starter.map((card) => card.id)
 
 type SpeechEvent =
-  | { kind: 'play-response'; ordinal: number; playCount: number; key: string }
+  | { kind: 'play-response'; ordinal: number; playCount: number; speechText: string; key: string }
   | { kind: 'speech'; text: string; lang: string; rate: number }
   | { kind: 'cancel' }
 
 let context: BrowserContext
 let page: Page
 let learner: AuthResponse
+let primaryAccount: E2ETestAccount
+let secondAccount: E2ETestAccount
+let authBridge: AuthRefreshBridge
 let externalRequests: string[] = []
 
 function bearer(accessToken: string): Record<string, string> {
@@ -37,22 +36,228 @@ function parseJson<T>(raw: string): T {
   return JSON.parse(raw) as T
 }
 
-function assertNoHiddenFields(value: unknown, path = '$'): void {
+type AuthRefreshBridge = Readonly<{
+  acceptValidatedLogin: (session: AuthResponse, account: E2ETestAccount) => void
+  clear: () => void
+  install: (target: BrowserContext) => Promise<void>
+  mark: () => number
+  statusesSince: (mark: number) => readonly number[]
+  assertNoBackendRefresh: () => void
+}>
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value)
+}
+
+function validatedLoginResponse(raw: string, account: E2ETestAccount): AuthResponse {
+  let candidate: unknown
+  try { candidate = parseJson<unknown>(raw) } catch { throw new Error('Real E2E login returned invalid JSON') }
+  if (!isRecord(candidate) || Object.keys(candidate).sort().join(',') !== 'accessToken,user') {
+    throw new Error('Real E2E login returned an invalid session shape')
+  }
+  if (typeof candidate.accessToken !== 'string' || candidate.accessToken.length === 0 || !isRecord(candidate.user)) {
+    throw new Error('Real E2E login returned an invalid session shape')
+  }
+  if (Object.keys(candidate.user).sort().join(',') !== 'displayName,email,id,timezone') {
+    throw new Error('Real E2E login returned an invalid user shape')
+  }
+  if (
+    candidate.user.id !== account.id
+    || candidate.user.email !== account.email
+    || candidate.user.displayName !== account.displayName
+    || typeof candidate.user.timezone !== 'string'
+    || candidate.user.timezone.length === 0
+  ) {
+    throw new Error('Real E2E login returned the wrong account')
+  }
+  return candidate as AuthResponse
+}
+
+function createAuthRefreshBridge(allowedAccounts: readonly E2ETestAccount[]): AuthRefreshBridge {
+  const refreshUrl = new URL('/api/v1/auth/refresh', appOrigin).href
+  const allowedAccountIds = new Set(allowedAccounts.map((account) => account.id))
+  const statuses: number[] = []
+  let activeSession: AuthResponse | null = null
+  let refreshRequests = 0
+  let bridgedRefreshRequests = 0
+  let unexpectedRefreshRequests = 0
+
+  return {
+    acceptValidatedLogin: (session, account) => {
+      if (!allowedAccountIds.has(account.id) || session.user.id !== account.id || session.user.email !== account.email) {
+        throw new Error('Refusing an unvalidated E2E login session')
+      }
+      activeSession = session
+    },
+    clear: () => { activeSession = null },
+    install: async (target) => {
+      await target.route(refreshUrl, async (route) => {
+        const request = route.request()
+        if (request.url() !== refreshUrl || request.method() !== 'POST') {
+          unexpectedRefreshRequests += 1
+          await route.abort('blockedbyclient')
+          return
+        }
+        refreshRequests += 1
+        const session = activeSession
+        const status = session ? 200 : 401
+        statuses.push(status)
+        await route.fulfill({
+          status,
+          contentType: 'application/json',
+          headers: { 'x-hanzi-e2e-auth-bridge': '1' },
+          body: JSON.stringify(session ?? {
+            error: {
+              code: 'AUTH_REQUIRED',
+              message: 'Authentication is required',
+              details: null,
+              requestId: '74000000-0000-4000-8000-000000000401',
+            },
+          }),
+        })
+        bridgedRefreshRequests += 1
+      })
+    },
+    mark: () => statuses.length,
+    statusesSince: (mark) => statuses.slice(mark),
+    assertNoBackendRefresh: () => {
+      expect(unexpectedRefreshRequests).toBe(0)
+      expect(refreshRequests - bridgedRefreshRequests).toBe(0)
+    },
+  }
+}
+
+async function expectBridgedStatuses(
+  bridge: AuthRefreshBridge,
+  mark: number,
+  expected: readonly number[],
+): Promise<void> {
+  await expect.poll(() => bridge.statusesSince(mark)).toEqual(expected)
+}
+
+function parseNestedJson(value: string): unknown | undefined {
+  const trimmed = value.trim()
+  if (!trimmed.startsWith('{') && !trimmed.startsWith('[')) return undefined
+  try { return parseJson<unknown>(trimmed) } catch { return undefined }
+}
+
+function assertNoHiddenFields(value: unknown, path = '$', allowed = new Set<string>()): void {
   if (Array.isArray(value)) {
-    value.forEach((entry, index) => { assertNoHiddenFields(entry, `${path}[${index}]`) })
+    value.forEach((entry, index) => { assertNoHiddenFields(entry, `${path}[${index}]`, allowed) })
+    return
+  }
+  if (typeof value === 'string') {
+    const nested = parseNestedJson(value)
+    if (nested !== undefined) assertNoHiddenFields(nested, `${path}<json>`, allowed)
     return
   }
   if (typeof value !== 'object' || value === null) return
   for (const [key, entry] of Object.entries(value)) {
-    expect(hiddenQuestionFields, `hidden exam field at ${path}.${key}`).not.toContain(key)
-    assertNoHiddenFields(entry, `${path}.${key}`)
+    if (!allowed.has(key)) expect(hiddenQuestionFields, `hidden exam field at ${path}.${key}`).not.toContain(key)
+    assertNoHiddenFields(entry, `${path}.${key}`, allowed)
   }
 }
 
 function assertRawPreSubmitSafe(rawPayloads: readonly string[], html: string): void {
-  for (const raw of rawPayloads) assertNoHiddenFields(parseJson<unknown>(raw))
+  for (const raw of rawPayloads) {
+    assertNoHiddenFields(parseJson<unknown>(raw))
+    for (const field of hiddenQuestionFields) expect(raw, `pre-submit response must not contain ${field}`).not.toContain(field)
+  }
   for (const field of hiddenQuestionFields) {
     expect(html, `pre-submit HTML must not contain ${field}`).not.toContain(field)
+  }
+}
+
+function collectScalarPaths(value: unknown, target: string, path = '$', output: string[] = []): string[] {
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => { collectScalarPaths(entry, target, `${path}[${index}]`, output) })
+  } else if (typeof value === 'string') {
+    if (value === target) output.push(path)
+    const nested = parseNestedJson(value)
+    if (nested !== undefined) collectScalarPaths(nested, target, `${path}<json>`, output)
+  } else if (typeof value === 'object' && value !== null) {
+    for (const [key, entry] of Object.entries(value)) collectScalarPaths(entry, target, `${path}.${key}`, output)
+  }
+  return output
+}
+
+type StringOccurrence = Readonly<{ path: string; value: string }>
+
+function collectContainingStringOccurrences(
+  value: unknown,
+  target: string,
+  path = '$',
+  output: StringOccurrence[] = [],
+): StringOccurrence[] {
+  if (Array.isArray(value)) {
+    value.forEach((entry, index) => { collectContainingStringOccurrences(entry, target, `${path}[${index}]`, output) })
+  } else if (typeof value === 'string') {
+    const nested = parseNestedJson(value)
+    if (nested !== undefined) collectContainingStringOccurrences(nested, target, `${path}<json>`, output)
+    else if (value.includes(target)) output.push({ path, value })
+  } else if (typeof value === 'object' && value !== null) {
+    for (const [key, entry] of Object.entries(value)) {
+      collectContainingStringOccurrences(entry, target, `${path}.${key}`, output)
+    }
+  }
+  return output
+}
+
+function assertRevealedValuesWerePrivate(
+  rawPayloads: readonly string[],
+  html: string,
+  result: ExamResultResponse,
+): void {
+  const parsed = rawPayloads.map((raw) => parseJson<unknown>(raw))
+  const alwaysPrivateValues = new Set([
+    ...sourceCardIds,
+    ...result.questions.map((question) => question.explanation),
+  ])
+  for (const value of alwaysPrivateValues) {
+    for (const payload of parsed) {
+      expect(collectScalarPaths(payload, value), `hidden value ${JSON.stringify(value)} leaked before submit`).toEqual([])
+    }
+    expect(html, `hidden value ${JSON.stringify(value)} leaked into pre-submit HTML`).not.toContain(value)
+  }
+
+  // A listening source can independently be a public distractor in another
+  // question. Its lexical text may therefore occur, but only in a public
+  // prompt/option slot—not in a transcript-bearing or serialized hidden field.
+  // A short source can also be contained in a longer public option (for example,
+  // 有 inside 没有), so containment must be checked with the same path rules.
+  for (const speechText of new Set(result.questions.flatMap((question) => question.speechText ? [question.speechText] : []))) {
+    const publicFragments = new Set<string>()
+    for (const payload of parsed) {
+      const occurrences = collectContainingStringOccurrences(payload, speechText)
+      expect(occurrences.every(({ path }) => (
+        /\.questions\[\d+\]\.options\[\d+\]\.text$/u.test(path)
+        || /\.questions\[\d+\]\.promptVi$/u.test(path)
+      )), `speech text acquired a private pre-submit path: ${occurrences.map(({ path }) => path).join(', ')}`).toBe(true)
+      for (const occurrence of occurrences) publicFragments.add(occurrence.value)
+    }
+    if (!publicFragments.has(speechText)) {
+      expect(
+        hasResidualSpeechTextInHtml(
+          html,
+          speechText,
+          [...publicFragments].filter((fragment) => fragment.length > speechText.length),
+        ),
+        `hidden speech text ${JSON.stringify(speechText)} leaked into HTML`,
+      ).toBe(false)
+    }
+  }
+
+  // Correct option UUIDs are necessarily present as opaque public option IDs (and
+  // sometimes as the learner's selectedOptionId). They must never acquire a
+  // correctness-bearing path before finalization, including in nested JSON strings.
+  for (const correctOptionId of new Set(result.questions.map((question) => question.correctOptionId))) {
+    for (const payload of parsed) {
+      const occurrences = collectScalarPaths(payload, correctOptionId)
+      expect(occurrences.every((path) => (
+        /\.questions\[\d+\]\.options\[\d+\]\.id$/u.test(path)
+        || /\.selectedOptionId$/u.test(path)
+      )), `correct option acquired a semantic pre-submit path: ${occurrences.join(', ')}`).toBe(true)
+    }
   }
 }
 
@@ -96,8 +301,30 @@ function observeLocalRequests(target: Page): void {
       await route.abort('blockedbyclient')
       return
     }
-    await route.continue()
+    await route.fallback()
   })
+}
+
+async function loginThroughPage(
+  target: Page,
+  account: E2ETestAccount,
+  bridge: AuthRefreshBridge,
+): Promise<AuthResponse> {
+  const loginUrl = new URL('/api/v1/auth/login', appOrigin).href
+  const responsePromise = target.waitForResponse((response) => (
+    response.url() === loginUrl
+    && response.request().method() === 'POST'
+  ))
+  await target.getByLabel('Email').fill(account.email)
+  await target.getByLabel('Mật khẩu').fill(account.password)
+  await target.getByRole('button', { name: 'Đăng nhập', exact: true }).click()
+  const response = await responsePromise
+  const raw = await response.text()
+  expect(response.status()).toBe(200)
+  expect(response.headers()['x-hanzi-e2e-auth-bridge']).toBeUndefined()
+  const session = validatedLoginResponse(raw, account)
+  bridge.acceptValidatedLogin(session, account)
+  return session
 }
 
 async function seedStartOperation(startKey: string, questionCount: 10 | 20): Promise<void> {
@@ -118,7 +345,9 @@ async function startExam(startKey: string, questionCount: 10 | 20 = 10): Promise
   attempt: ExamAttemptResponse
   raw: string
 }> {
+  const refreshMark = authBridge.mark()
   await page.goto('/exams')
+  await expectBridgedStatuses(authBridge, refreshMark, [200])
   await expect(page.getByTestId('exam-setup-page')).toBeVisible()
   await seedStartOperation(startKey, questionCount)
   if (questionCount === 20) await page.getByLabel('20 câu · 20 phút').check()
@@ -152,29 +381,33 @@ async function answerCurrentQuestion(questionIndex: number): Promise<string> {
 }
 
 test.beforeAll(async ({ browser }) => {
+  const [provisionedPrimary, alternateAccount] = provisionExamTestAccounts()
+  primaryAccount = provisionedPrimary
+  secondAccount = alternateAccount
   context = await browser.newContext({ baseURL: appOrigin })
+  authBridge = createAuthRefreshBridge([primaryAccount, secondAccount])
+  await authBridge.install(context)
   await installSpeechStub(context)
-  const suffix = randomUUID().slice(0, 12)
-  const response = await context.request.post('/api/v1/auth/register', {
-    data: {
-      displayName: `Exam learner ${suffix}`,
-      email: `exam-${suffix}@example.test`,
-      password,
-    },
-  })
-  const raw = await response.text()
-  expect(response.status(), raw).toBe(201)
-  learner = parseJson<AuthResponse>(raw)
   page = await context.newPage()
   observeLocalRequests(page)
+  const refreshMark = authBridge.mark()
+  await page.goto('/login')
+  await expectBridgedStatuses(authBridge, refreshMark, [401])
+  await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible()
+  learner = await loginThroughPage(page, primaryAccount, authBridge)
 })
 
 test.afterAll(async () => {
-  await context?.close()
+  try {
+    authBridge?.assertNoBackendRefresh()
+  } finally {
+    await context?.close()
+  }
 })
 
 test('completes a private HSK1 exam with idempotent two-play speech and exact scores', async () => {
   const preSubmitRaw: string[] = []
+  const playRaw: string[] = []
   const { attempt, raw: startRaw } = await startExam(standardStartKey)
   preSubmitRaw.push(startRaw)
 
@@ -193,15 +426,18 @@ test('completes a private HSK1 exam with idempotent two-play speech and exact sc
     playKeys.push(key)
     const response = await route.fetch()
     const body = await response.text()
-    const playCount = (parseJson<{ playCount?: unknown }>(body)).playCount
+    const playResponse = parseJson<ExamPlayResponse>(body)
+    const { playCount, speechText } = playResponse
     expect(response.status(), body).toBe(200)
-    expect(typeof playCount).toBe('number')
-    await page.evaluate(({ ordinal, count, idempotencyKey }) => {
+    expect(playCount).toBeGreaterThanOrEqual(1)
+    expect(speechText.length).toBeGreaterThan(0)
+    playRaw.push(body)
+    await page.evaluate(({ ordinal, count, text, idempotencyKey }) => {
       const target = window as Window & typeof globalThis & { __examSpeechEvents: SpeechEvent[] }
       target.__examSpeechEvents.push({
-        kind: 'play-response', ordinal, playCount: count as number, key: idempotencyKey,
+        kind: 'play-response', ordinal, playCount: count, speechText: text, key: idempotencyKey,
       })
-    }, { ordinal: playOrdinal, count: playCount, idempotencyKey: key })
+    }, { ordinal: playOrdinal, count: playCount, text: speechText, idempotencyKey: key })
     if (playOrdinal === 1) await route.abort('connectionfailed')
     else await route.fulfill({ response, body })
   })
@@ -224,10 +460,18 @@ test('completes a private HSK1 exam with idempotent two-play speech and exact sc
     'play-response', 'play-response', 'speech', 'play-response', 'speech',
   ])
   expect(ordered.filter((event) => event.kind === 'play-response').map((event) => event.playCount)).toEqual([1, 1, 2])
-  expect(ordered.filter((event) => event.kind === 'speech')).toEqual([
+  const successfulPlayResponses = ordered.filter((event): event is Extract<SpeechEvent, { kind: 'play-response' }> => (
+    event.kind === 'play-response' && event.ordinal > 1
+  ))
+  const spoken = ordered.filter((event): event is Extract<SpeechEvent, { kind: 'speech' }> => event.kind === 'speech')
+  expect(spoken).toEqual([
     expect.objectContaining({ lang: 'zh-CN', rate: 0.85 }),
     expect.objectContaining({ lang: 'zh-CN', rate: 0.85 }),
   ])
+  expect(spoken.map((event) => event.text)).toEqual(successfulPlayResponses.map((event) => event.speechText))
+  expect(successfulPlayResponses[0]!.key).toBe(playKeys[1])
+  expect(successfulPlayResponses[1]!.key).toBe(playKeys[2])
+  expect(ordered[0]).toMatchObject({ kind: 'play-response', speechText: successfulPlayResponses[0]!.speechText })
 
   const speechCountBeforeRejectedThird = ordered.filter((event) => event.kind === 'speech').length
   const rejectedThird = await context.request.post(
@@ -254,6 +498,7 @@ test('completes a private HSK1 exam with idempotent two-play speech and exact sc
   }
   const preSubmitHtml = await page.content()
   assertRawPreSubmitSafe(preSubmitRaw, preSubmitHtml)
+  for (const raw of playRaw) assertNoHiddenFields(parseJson<unknown>(raw), '$play', new Set(['speechText']))
 
   const submitPromise = page.waitForResponse((response) => (
     new URL(response.url()).pathname === `/api/v1/exams/${attempt.attemptId}/submit`
@@ -270,8 +515,13 @@ test('completes a private HSK1 exam with idempotent two-play speech and exact sc
   const listening = result.questions.filter((question) => question.section === 'LISTENING')
   const reading = result.questions.filter((question) => question.section === 'READING')
   const percent = (questions: typeof result.questions): number => (
-    Math.round((questions.filter((question) => question.isCorrect).length / questions.length) * 100)
+    Math.round((questions.filter((question) => question.selectedOptionId === question.correctOptionId).length / questions.length) * 100)
   )
+  for (const question of result.questions) {
+    expect(question.isCorrect, `question ${question.index} correctness`).toBe(
+      question.selectedOptionId === question.correctOptionId,
+    )
+  }
   expect(result).toMatchObject({
     attemptId: attempt.attemptId,
     status: 'SUBMITTED',
@@ -282,10 +532,7 @@ test('completes a private HSK1 exam with idempotent two-play speech and exact sc
   expect(listening).toHaveLength(5)
   expect(reading).toHaveLength(5)
   expect(result.questions.every((question) => question.explanation.trim().length > 0)).toBe(true)
-  for (const explanation of new Set(result.questions.map((question) => question.explanation))) {
-    for (const rawPayload of preSubmitRaw) expect(rawPayload).not.toContain(explanation)
-    expect(preSubmitHtml).not.toContain(explanation)
-  }
+  assertRevealedValuesWerePrivate(preSubmitRaw, preSubmitHtml, result)
   await expect(page.getByTestId('result-total-score')).toHaveText(`${result.totalScore}%`)
   await expect(page.getByTestId('result-listening-score')).toHaveText(`${result.listeningScore}%`)
   await expect(page.getByTestId('result-reading-score')).toHaveText(`${result.readingScore}%`)
@@ -364,15 +611,27 @@ test('coalesces a secret-free offline queue, reloads it for the same account, an
     expect(storedBeforeReload!.toLowerCase()).not.toContain('authorization')
     expect(storedBeforeReload!.toLowerCase()).not.toContain('bearer')
     expect(storedBeforeReload).not.toContain(learner.accessToken)
-    expect(storedBeforeReload).not.toContain(password)
+    expect(storedBeforeReload).not.toContain(primaryAccount.password)
 
     const resumePromise = page.waitForResponse((response) => (
       new URL(response.url()).pathname === `/api/v1/exams/${attempt.attemptId}`
       && response.request().method() === 'GET'
     ))
+    authBridge.clear()
+    const refreshMark = authBridge.mark()
     await page.reload()
+    await expectBridgedStatuses(authBridge, refreshMark, [401])
+    const loginHeading = page.getByRole('heading', { name: 'Đăng nhập', exact: true })
+    await expect(loginHeading).toBeVisible()
+    const loginUrl = new URL(page.url())
+    expect(loginUrl.pathname).toBe('/login')
+    expect([...loginUrl.searchParams.keys()]).toEqual(['redirect'])
+    expect(loginUrl.searchParams.get('redirect')).toBe(`/exams/${attempt.attemptId}`)
+    learner = await loginThroughPage(page, primaryAccount, authBridge)
     const resumeResponse = await resumePromise
     expect(resumeResponse.status(), await resumeResponse.text()).toBe(200)
+    expect(new URL(page.url()).pathname).toBe(`/exams/${attempt.attemptId}`)
+    expect(new URL(page.url()).search).toBe('')
     await expect(page.getByTestId('exam-content')).toBeVisible()
     await expect(page.getByTestId('question-option-1')).toHaveAttribute('aria-checked', 'true')
     await expect(page.getByTestId('question-status')).toContainText('2 câu chưa đồng bộ')
@@ -412,7 +671,7 @@ test('coalesces a secret-free offline queue, reloads it for the same account, an
     await expect(page).toHaveURL(new RegExp(`/exams/${attempt.attemptId}/result$`))
     expect(externalRequests, 'offline exam E2E must not request any external origin').toEqual([])
   } finally {
-    await page.unroute(`**/api/v1/exams/${attempt.attemptId}/answers/*`, answerRoute)
+    if (!page.isClosed()) await page.unroute(`**/api/v1/exams/${attempt.attemptId}/answers/*`, answerRoute)
   }
 })
 
@@ -430,11 +689,7 @@ test('expires once from a request-scoped clock and replays the canonical submit 
   }> = []
   const clockRoute = async (route: Route): Promise<void> => {
     const requestNow = browserNow
-    const headers = {
-      ...route.request().headers(),
-      'x-hanzi-test-now': requestNow,
-      'x-hanzi-test-clock-secret': testClockSecret,
-    }
+    const headers = testClockHeaders(requestNow, route.request().headers())
     const response = await route.fetch({ headers })
     const raw = await response.text()
     let body: unknown = null
@@ -468,7 +723,9 @@ test('expires once from a request-scoped clock and replays the canonical submit 
     await expect(page.getByLabel('Thời gian còn lại')).toHaveText('10:00')
 
     browserNow = attempt.expiresAt
+    const refreshMark = authBridge.mark()
     await page.reload()
+    await expectBridgedStatuses(authBridge, refreshMark, [200])
     await expect(page).toHaveURL(new RegExp(`/exams/${attempt.attemptId}/result$`))
     await expect(page.getByTestId('exam-result-page')).toBeVisible()
     await expect(page.getByText('Hết giờ', { exact: false })).toBeVisible()
@@ -533,7 +790,6 @@ test('expires once from a request-scoped clock and replays the canonical submit 
 test('blocks no-speech starts and isolates queued state across route, logout, and account scopes', async ({ browser }) => {
   const { attempt } = await startExam(lifecycleStartKey)
   const currentOption = attempt.questions[0]!.options[0]!.id
-  const foreignOption = attempt.questions[0]!.options[3]!.id
   const answerPattern = `**/api/v1/exams/${attempt.attemptId}/answers/*`
   const abortAnswer = async (route: Route): Promise<void> => { await route.abort('connectionfailed') }
   await page.route(answerPattern, abortAnswer)
@@ -545,22 +801,8 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
   }
 
   const realQueueKey = `hanzi:exam-queue:${learner.user.id}:${attempt.attemptId}`
-  const foreignUserId = '72000000-0000-4000-8000-000000000001'
-  const foreignQueueKey = `hanzi:exam-queue:${foreignUserId}:${attempt.attemptId}`
-  const foreignQueue = JSON.stringify({
-    version: 1,
-    entries: [{
-      questionIndex: 0,
-      selectedOptionId: foreignOption,
-      revision: 99,
-      idempotencyKey: '72000000-0000-4000-8000-000000000002',
-      queuedAt: '2026-08-07T02:30:00.000Z',
-    }],
-  })
-  await page.evaluate(({ key, value }) => localStorage.setItem(key, value), {
-    key: foreignQueueKey,
-    value: foreignQueue,
-  })
+  const primaryQueue = await page.evaluate((key) => localStorage.getItem(key), realQueueKey)
+  expect(primaryQueue).not.toBeNull()
 
   const cancellationsBeforeRoute = await page.evaluate(() => (
     (window as Window & typeof globalThis & { __examSpeechEvents: SpeechEvent[] })
@@ -578,17 +820,20 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
     new URL(response.url()).pathname === `/api/v1/exams/${attempt.attemptId}`
     && response.request().method() === 'GET'
   ))
+  const primaryResumeMark = authBridge.mark()
   await page.goto(`/exams/${attempt.attemptId}`)
+  await expectBridgedStatuses(authBridge, primaryResumeMark, [200])
   const resumeResponse = await resumePromise
   expect(resumeResponse.status(), await resumeResponse.text()).toBe(200)
   await expect(page.getByTestId('exam-content')).toBeVisible()
   await expect(page.getByTestId('question-option-0')).toHaveAttribute('aria-checked', 'true')
   await expect(page.getByTestId('question-option-3')).toHaveAttribute('aria-checked', 'false')
   await expect(page.getByTestId('question-status')).toContainText('1 câu chưa đồng bộ')
-  expect(await page.evaluate((key) => localStorage.getItem(key), foreignQueueKey)).toBe(foreignQueue)
+  expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toBe(primaryQueue)
 
-  const authenticatedState = await context.storageState()
-  const noSpeechContext = await browser.newContext({ baseURL: appOrigin, storageState: authenticatedState })
+  const noSpeechContext = await browser.newContext({ baseURL: appOrigin })
+  const noSpeechAuthBridge = createAuthRefreshBridge([primaryAccount, secondAccount])
+  await noSpeechAuthBridge.install(noSpeechContext)
   await noSpeechContext.addInitScript(() => {
     Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: undefined })
     Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: undefined })
@@ -607,10 +852,17 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
       await route.abort('blockedbyclient')
       return
     }
-    await route.continue()
+    await route.fallback()
   })
   try {
+    const signedOutMark = noSpeechAuthBridge.mark()
+    await noSpeechPage.goto('/login')
+    await expectBridgedStatuses(noSpeechAuthBridge, signedOutMark, [401])
+    await expect(noSpeechPage.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible()
+    await loginThroughPage(noSpeechPage, primaryAccount, noSpeechAuthBridge)
+    const signedInMark = noSpeechAuthBridge.mark()
     await noSpeechPage.goto('/exams')
+    await expectBridgedStatuses(noSpeechAuthBridge, signedInMark, [200])
     await expect(noSpeechPage.getByTestId('speech-unavailable')).toContainText('Cần trình duyệt hỗ trợ')
     await expect(noSpeechPage.getByTestId('start-exam')).toBeDisabled()
     await noSpeechPage.getByTestId('start-exam').evaluate((button: HTMLButtonElement) => button.click())
@@ -618,19 +870,78 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
     expect(startRequests).toEqual([])
     expect(noSpeechExternal, 'no-speech exam E2E must not request any external origin').toEqual([])
   } finally {
+    noSpeechAuthBridge.assertNoBackendRefresh()
     await noSpeechContext.close()
   }
 
-  await page.getByRole('button', { name: 'Đăng xuất' }).click()
-  await expect(page).toHaveURL(/\/login$/)
-  await expect(page.getByTestId('exam-page')).toHaveCount(0)
-  expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toContain(currentOption)
-  expect(await page.evaluate((key) => localStorage.getItem(key), foreignQueueKey)).toBe(foreignQueue)
+  let releasePendingPlay = (): void => undefined
+  let markPendingPlay = (): void => undefined
+  const pendingPlaySeen = new Promise<void>((resolve) => { markPendingPlay = resolve })
+  const pendingPlayGate = new Promise<void>((resolve) => { releasePendingPlay = resolve })
+  const pendingPlayRoute = async (route: Route): Promise<void> => {
+    markPendingPlay()
+    await pendingPlayGate
+    try { await route.continue() } catch { /* The account transition must abort this request. */ }
+  }
+  const pendingPlayPattern = `**/api/v1/exams/${attempt.attemptId}/questions/0/play`
+  await page.route(pendingPlayPattern, pendingPlayRoute)
+  const speechBeforeAccountSwitch = await page.evaluate(() => (
+    (window as Window & typeof globalThis & { __examSpeechEvents: SpeechEvent[] })
+      .__examSpeechEvents.filter((event) => event.kind === 'speech').length
+  ))
+  await page.getByTestId('play-question').click()
+  await pendingPlaySeen
 
+  try {
+    authBridge.clear()
+    await page.getByRole('button', { name: 'Đăng xuất' }).click()
+    await expect(page).toHaveURL(/\/login$/)
+    await expect(page.getByTestId('exam-page')).toHaveCount(0)
+    expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toBe(primaryQueue)
+
+    await loginThroughPage(page, secondAccount, authBridge)
+    await expect(page).toHaveURL(/\/app$/)
+    await expect(page.getByTestId('layout-user')).toContainText(secondAccount.displayName)
+  } finally {
+    releasePendingPlay()
+    await page.unroute(pendingPlayPattern, pendingPlayRoute)
+  }
+
+  await expect.poll(async () => page.evaluate(() => (
+    (window as Window & typeof globalThis & { __examSpeechEvents: SpeechEvent[] })
+      .__examSpeechEvents.filter((event) => event.kind === 'speech').length
+  ))).toBe(speechBeforeAccountSwitch)
+  expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toBe(primaryQueue)
+
+  const secondAccountSetupMark = authBridge.mark()
+  await page.goto('/exams')
+  await expectBridgedStatuses(authBridge, secondAccountSetupMark, [200])
+  await expect(page.getByTestId('exam-setup-page')).toBeVisible()
+  await expect(page.getByTestId('exam-content')).toHaveCount(0)
+  expect(await page.content()).not.toContain(attempt.attemptId)
+  expect(await page.content()).not.toContain(currentOption)
+  expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toBe(primaryQueue)
+
+  const foreignAttemptResponse = page.waitForResponse((response) => (
+    new URL(response.url()).pathname === `/api/v1/exams/${attempt.attemptId}`
+    && response.request().method() === 'GET'
+  ))
+  const foreignAttemptMark = authBridge.mark()
+  await page.goto(`/exams/${attempt.attemptId}`)
+  await expectBridgedStatuses(authBridge, foreignAttemptMark, [200])
+  expect((await foreignAttemptResponse).status()).toBe(404)
+  await expect(page.getByTestId('exam-content')).toHaveCount(0)
+  expect(await page.content()).not.toContain(currentOption)
+  expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toBe(primaryQueue)
+
+  authBridge.clear()
+  await page.getByRole('button', { name: 'Đăng xuất' }).click()
+  const signedOutMark = authBridge.mark()
   await page.goto(`/exams/${attempt.attemptId}?resume=e2e#question-1`)
+  await expectBridgedStatuses(authBridge, signedOutMark, [401])
   await expect(page).toHaveURL(/\/login\?/)
   const loginUrl = new URL(page.url())
   expect(loginUrl.searchParams.get('redirect')).toBe(`/exams/${attempt.attemptId}?resume=e2e#question-1`)
-  await page.evaluate((key) => localStorage.removeItem(key), foreignQueueKey)
+  await page.evaluate((key) => localStorage.removeItem(key), realQueueKey)
   expect(externalRequests, 'lifecycle exam E2E must not request any external origin').toEqual([])
 })
