@@ -129,6 +129,44 @@ describe('course public response contracts', () => {
     expect(Value.Check(CourseAssessmentResultResponse, result)).toBe(true)
     expect(Value.Check(CourseAssessmentResultResponse, { ...result, questions: [{ ...result.questions[0], sourceCardId: 'hsk1-card-01' }] })).toBe(false)
   })
+
+  it.each([
+    [69, 'NEEDS_REVIEW'],
+    [70, 'COMPLETED'],
+    [79, 'COMPLETED'],
+    [80, 'MASTERED'],
+  ] as const)('accepts the submitted result outcome %i → %s', (score, lessonStatus) => {
+    const result = {
+      attemptId,
+      status: 'SUBMITTED',
+      score,
+      lessonStatus,
+      submittedAt: instant,
+      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
+      serverNow: instant,
+    }
+    expect(Value.Check(CourseAssessmentResultResponse, result)).toBe(true)
+  })
+
+  it.each([
+    [69, 'COMPLETED'],
+    [70, 'NEEDS_REVIEW'],
+    [79, 'MASTERED'],
+    [80, 'COMPLETED'],
+    [80, 'IN_PROGRESS'],
+    [80, 'NOT_STARTED'],
+  ] as const)('rejects score %i with inconsistent result status %s', (score, lessonStatus) => {
+    const result = {
+      attemptId,
+      status: 'SUBMITTED',
+      score,
+      lessonStatus,
+      submittedAt: instant,
+      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
+      serverNow: instant,
+    }
+    expect(Value.Check(CourseAssessmentResultResponse, result)).toBe(false)
+  })
 })
 
 describe('lesson score mapping', () => {

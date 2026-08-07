@@ -284,15 +284,31 @@ const CourseAssessmentResultQuestion = Type.Object({
   isCorrect: Type.Boolean(),
 }, { additionalProperties: false })
 
-export const CourseAssessmentResultResponse = Type.Object({
+const courseAssessmentResultProperties = {
   attemptId: Uuid,
   status: Type.Literal('SUBMITTED'),
-  score: Type.Integer({ minimum: 0, maximum: 100 }),
-  lessonStatus: LessonProgressStatus,
   submittedAt: Instant,
   questions: Type.Array(CourseAssessmentResultQuestion, { minItems: 1, maxItems: 50 }),
   serverNow: Instant,
-}, { additionalProperties: false })
+} as const
+
+export const CourseAssessmentResultResponse = Type.Union([
+  Type.Object({
+    ...courseAssessmentResultProperties,
+    score: Type.Integer({ minimum: 0, maximum: 69 }),
+    lessonStatus: Type.Literal('NEEDS_REVIEW'),
+  }, { additionalProperties: false }),
+  Type.Object({
+    ...courseAssessmentResultProperties,
+    score: Type.Integer({ minimum: 70, maximum: 79 }),
+    lessonStatus: Type.Literal('COMPLETED'),
+  }, { additionalProperties: false }),
+  Type.Object({
+    ...courseAssessmentResultProperties,
+    score: Type.Integer({ minimum: 80, maximum: 100 }),
+    lessonStatus: Type.Literal('MASTERED'),
+  }, { additionalProperties: false }),
+])
 
 export function lessonStatusForScore(score: number): LessonProgressStatus {
   if (score < 70) return 'NEEDS_REVIEW'
