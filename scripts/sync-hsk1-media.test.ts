@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { execFile } from 'node:child_process'
-import { readdir, readFile, stat } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
@@ -10,13 +11,13 @@ const sourceRoot = resolve(process.cwd(), '..', '..', 'HSK1')
 const runtimeRoot = resolve(process.cwd(), 'apps', 'web', 'public', 'course-media', 'hsk1')
 const execFileAsync = promisify(execFile)
 
-async function snapshotTree(root: string): Promise<Array<{ path: string; size: number; sha256: string }>> {
+async function snapshotTree(root: string, sourceRoot = root): Promise<Array<{ path: string; size: number; sha256: string }>> {
   const entries = await readdir(root, { withFileTypes: true })
   const snapshots = await Promise.all(entries.flatMap(async (entry) => {
     const path = join(root, entry.name)
-    if (entry.isDirectory()) return snapshotTree(path)
+    if (entry.isDirectory()) return snapshotTree(path, sourceRoot)
     const content = await readFile(path)
-    return [{ path: relative(root, path).replaceAll('\\', '/'), size: (await stat(path)).size, sha256: createHash('sha256').update(content).digest('hex') }]
+    return [{ path: relative(sourceRoot, path).replaceAll('\\', '/'), size: (await stat(path)).size, sha256: createHash('sha256').update(content).digest('hex') }]
   }))
   return snapshots.flat().sort((left, right) => left.path.localeCompare(right.path))
 }
@@ -35,6 +36,25 @@ describe('HSK 1 media sync', () => {
       'workbook/01-04.mp3', 'workbook/01-05.mp3',
     ])
     expect(await snapshotTree(sourceRoot)).toEqual(before)
+  })
+
+  it('keeps duplicate basenames distinct across source directories', async () => {
+    const fixtureRoot = await mkdtemp(join(tmpdir(), 'hanzi-hsk1-snapshot-'))
+    try {
+      await mkdir(join(fixtureRoot, 'course'), { recursive: true })
+      await mkdir(join(fixtureRoot, 'workbook'), { recursive: true })
+      await Promise.all([
+        writeFile(join(fixtureRoot, 'course', '01-01.mp3'), 'same bytes'),
+        writeFile(join(fixtureRoot, 'workbook', '01-01.mp3'), 'same bytes'),
+      ])
+
+      expect((await snapshotTree(fixtureRoot)).map((item) => item.path)).toEqual([
+        'course/01-01.mp3',
+        'workbook/01-01.mp3',
+      ])
+    } finally {
+      await rm(fixtureRoot, { recursive: true, force: true })
+    }
   })
 
   it('runs its CLI when invoked through the TypeScript runtime', async () => {
