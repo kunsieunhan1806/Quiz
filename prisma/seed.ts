@@ -7,6 +7,8 @@ import { hsk1Starter } from './seed/hsk1-starter.js'
 const SYSTEM_OWNER_ID = '00000000-0000-4000-8000-000000000000'
 const OFFICIAL_DECK_ID = '00000000-0000-4000-8000-000000000001'
 const INACCESSIBLE_SEED_PASSWORD_HASH = '$argon2id$v=19$m=65536,p=4,t=3$6lNhub8FY4EPGo4MANEbyA$HvI6ZzhylJNSZnesppgugLtA7uG2o9KtrdCssGgAXBc'
+const INT32_MIN = -2_147_483_648
+const INT32_MAX = 2_147_483_647
 
 function validateStarterData(): void {
   const uniqueHanzi = new Set(hsk1Starter.map((card) => card.hanzi))
@@ -16,6 +18,32 @@ function validateStarterData(): void {
 
   if (hsk1Starter.length !== 30 || uniqueHanzi.size !== 30 || hasEmptyField) {
     throw new Error('HSK 1 starter data must contain 30 unique, complete cards')
+  }
+}
+
+async function moveCardsToVacantPositions(transaction: Pick<PrismaClient, 'card'>, deckId: string): Promise<void> {
+  const cards = await transaction.card.findMany({
+    where: { deckId },
+    select: { id: true, position: true },
+    orderBy: { id: 'asc' },
+  })
+  const occupiedPositions = new Set(cards.map((card) => card.position))
+  const temporaryPositions: number[] = []
+  let candidate = INT32_MIN
+
+  while (temporaryPositions.length < cards.length) {
+    if (!occupiedPositions.has(candidate)) {
+      temporaryPositions.push(candidate)
+      occupiedPositions.add(candidate)
+    }
+    if (candidate === INT32_MAX) break
+    candidate += 1
+  }
+  if (temporaryPositions.length !== cards.length) {
+    throw new Error(`No vacant signed 32-bit positions are available for deck ${deckId}`)
+  }
+  for (const [index, card] of cards.entries()) {
+    await transaction.card.update({ where: { id: card.id }, data: { position: temporaryPositions[index] } })
   }
 }
 
@@ -40,12 +68,33 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
       },
     })
 
-    const existingLessonOneDeck = await transaction.deck.findUnique({
+    const starterCardIds = hsk1Starter.map((card) => card.id)
+    const lessonOneCardIds = lessonOneDeck.cards.map((card) => card.id)
+    const [existingStarterDeck, existingLessonOneDeck, cardCollisions] = await Promise.all([
+      transaction.deck.findUnique({
+        where: { id: OFFICIAL_DECK_ID },
+        select: { ownerId: true, isOfficialSeed: true },
+      }),
+      transaction.deck.findUnique({
       where: { id: lessonOneDeck.id },
       select: { ownerId: true, isOfficialSeed: true },
-    })
+      }),
+      transaction.card.findMany({
+        where: { id: { in: [...starterCardIds, ...lessonOneCardIds] } },
+        select: { id: true, deckId: true },
+      }),
+    ])
+    if (existingStarterDeck && (existingStarterDeck.ownerId !== owner.id || !existingStarterDeck.isOfficialSeed)) {
+      throw new Error('Official starter deck already belongs to another owner or is not an official seed deck')
+    }
     if (existingLessonOneDeck && (existingLessonOneDeck.ownerId !== owner.id || !existingLessonOneDeck.isOfficialSeed)) {
       throw new Error('Official Lesson 1 deck already belongs to another owner or is not an official seed deck')
+    }
+    if (cardCollisions.some((card) => starterCardIds.includes(card.id) && card.deckId !== OFFICIAL_DECK_ID)) {
+      throw new Error('Official starter card IDs are already assigned to another deck')
+    }
+    if (cardCollisions.some((card) => lessonOneCardIds.includes(card.id) && card.deckId !== lessonOneDeck.id)) {
+      throw new Error('Official Lesson 1 card IDs are already assigned to another deck')
     }
 
     await transaction.deck.upsert({
@@ -71,10 +120,10 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
       },
     })
 
-    await transaction.card.updateMany({
-      where: { deckId: OFFICIAL_DECK_ID },
-      data: { position: { increment: 1000 } },
+    await transaction.card.deleteMany({
+      where: { deckId: OFFICIAL_DECK_ID, id: { notIn: starterCardIds } },
     })
+    await moveCardsToVacantPositions(transaction, OFFICIAL_DECK_ID)
     for (const [index, card] of hsk1Starter.entries()) {
       await transaction.card.upsert({
         where: { id: card.id },
@@ -82,19 +131,6 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
         create: { ...card, deckId: OFFICIAL_DECK_ID, position: index + 1 },
       })
     }
-    await transaction.card.deleteMany({
-      where: { deckId: OFFICIAL_DECK_ID, id: { notIn: hsk1Starter.map((card) => card.id) } },
-    })
-
-    const lessonOneCardIds = lessonOneDeck.cards.map((card) => card.id)
-    const cardCollisions = await transaction.card.findMany({
-      where: { id: { in: lessonOneCardIds }, deckId: { not: lessonOneDeck.id } },
-      select: { id: true },
-    })
-    if (cardCollisions.length > 0) {
-      throw new Error('Official Lesson 1 card IDs are already assigned to another deck')
-    }
-
     await transaction.deck.upsert({
       where: { id: lessonOneDeck.id },
       update: {
@@ -120,22 +156,7 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
     await transaction.card.deleteMany({
       where: { deckId: lessonOneDeck.id, id: { notIn: lessonOneCardIds } },
     })
-    const existingLessonOneCards = await transaction.card.findMany({
-      where: { deckId: lessonOneDeck.id },
-      select: { id: true, position: true },
-      orderBy: { id: 'asc' },
-    })
-    const occupiedPositions = new Set(existingLessonOneCards.map((card) => card.position))
-    let temporaryPosition = -1
-    for (const card of existingLessonOneCards) {
-      while (occupiedPositions.has(temporaryPosition)) temporaryPosition -= 1
-      await transaction.card.update({
-        where: { id: card.id },
-        data: { position: temporaryPosition },
-      })
-      occupiedPositions.add(temporaryPosition)
-      temporaryPosition -= 1
-    }
+    await moveCardsToVacantPositions(transaction, lessonOneDeck.id)
     for (const [index, card] of lessonOneDeck.cards.entries()) {
       await transaction.card.upsert({
         where: { id: card.id },

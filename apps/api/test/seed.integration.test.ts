@@ -12,6 +12,11 @@ const LESSON_ONE_CARD_IDS = [
   '10000000-0000-4000-8201-000000000005',
   '10000000-0000-4000-8201-000000000006',
 ] as const
+const STARTER_DECK_ID = '00000000-0000-4000-8000-000000000001'
+const STARTER_CARD_IDS = Array.from(
+  { length: 30 },
+  (_, index) => `00000000-0000-4000-8100-${String(index + 1).padStart(12, '0')}`,
+)
 
 async function lessonOneSnapshot() {
   const deck = await prisma.deck.findUniqueOrThrow({
@@ -134,6 +139,61 @@ describe('seedDatabase', () => {
     })
     await expect(prisma.card.findUniqueOrThrow({ where: { id: '10000000-0000-4000-8201-000000000101' } })).resolves.toMatchObject({ deckId: LESSON_ONE_DECK_ID, hanzi: '私' })
     await expect(prisma.deck.findUnique({ where: { id: '00000000-0000-4000-8000-000000000001' } })).resolves.toBeNull()
+  })
+
+  it('rolls back without overwriting a user deck that collides with the starter deck ID', async () => {
+    const user = await prisma.user.create({ data: {
+      id: '10000000-0000-4000-8000-000000000103', email: 'starter-deck-owner@example.test', passwordHash: 'hash', displayName: 'Starter deck owner',
+    } })
+    await prisma.deck.create({ data: {
+      id: STARTER_DECK_ID, ownerId: user.id, title: 'Private starter collision', description: 'Must survive', visibility: 'PRIVATE', tags: ['private'],
+    } })
+    await prisma.card.create({ data: {
+      id: '10000000-0000-4000-8100-000000000101', deckId: STARTER_DECK_ID, hanzi: '私', pinyin: 'sī', meaningVi: 'riêng tư', position: 1,
+    } })
+
+    await expect(seedDatabase(prisma)).rejects.toThrow(/starter deck already belongs to another owner/i)
+
+    await expect(prisma.deck.findUniqueOrThrow({ where: { id: STARTER_DECK_ID } })).resolves.toMatchObject({
+      ownerId: user.id, title: 'Private starter collision', visibility: 'PRIVATE', tags: ['private'],
+    })
+    await expect(prisma.card.findUniqueOrThrow({ where: { id: '10000000-0000-4000-8100-000000000101' } })).resolves.toMatchObject({ deckId: STARTER_DECK_ID, hanzi: '私' })
+    await expect(prisma.deck.findUnique({ where: { id: LESSON_ONE_DECK_ID } })).resolves.toBeNull()
+  })
+
+  it('rolls back without moving a user card that collides with a starter card ID', async () => {
+    const user = await prisma.user.create({ data: {
+      id: '10000000-0000-4000-8000-000000000104', email: 'starter-card-owner@example.test', passwordHash: 'hash', displayName: 'Starter card owner',
+    } })
+    const userDeck = await prisma.deck.create({ data: { ownerId: user.id, title: 'User starter collision' } })
+    await prisma.card.create({ data: {
+      id: STARTER_CARD_IDS[0], deckId: userDeck.id, hanzi: '私', pinyin: 'sī', meaningVi: 'riêng tư', position: 1,
+    } })
+
+    await expect(seedDatabase(prisma)).rejects.toThrow(/starter card IDs are already assigned to another deck/i)
+
+    await expect(prisma.card.findUniqueOrThrow({ where: { id: STARTER_CARD_IDS[0] } })).resolves.toMatchObject({ deckId: userDeck.id, hanzi: '私' })
+    await expect(prisma.deck.findUnique({ where: { id: STARTER_DECK_ID } })).resolves.toBeNull()
+    await expect(prisma.deck.findUnique({ where: { id: LESSON_ONE_DECK_ID } })).resolves.toBeNull()
+  })
+
+  it('normalizes canonical cards from signed 32-bit position boundaries', async () => {
+    await seedDatabase(prisma)
+    await prisma.card.update({ where: { id: STARTER_CARD_IDS[0] }, data: { position: 2_147_483_647 } })
+    await prisma.card.update({ where: { id: LESSON_ONE_CARD_IDS[0] }, data: { position: -2_147_483_648 } })
+    await prisma.card.create({ data: {
+      id: '10000000-0000-4000-8201-000000000098', deckId: LESSON_ONE_DECK_ID, hanzi: '旧', pinyin: 'jiù', meaningVi: 'cũ', position: -999,
+    } })
+
+    await seedDatabase(prisma)
+
+    const starter = await prisma.deck.findUniqueOrThrow({
+      where: { id: STARTER_DECK_ID }, include: { cards: { orderBy: { position: 'asc' } } },
+    })
+    expect(starter.cards.map((card) => card.id)).toEqual(STARTER_CARD_IDS)
+    expect(starter.cards.map((card) => card.position)).toEqual(Array.from({ length: 30 }, (_, index) => index + 1))
+    expect((await lessonOneSnapshot()).cards.map((card) => card.position)).toEqual([1, 2, 3, 4, 5, 6])
+    await expect(prisma.card.findUnique({ where: { id: '10000000-0000-4000-8201-000000000098' } })).resolves.toBeNull()
   })
 
   it('keeps the official deck discoverable by its normalized exact tag', async () => {
