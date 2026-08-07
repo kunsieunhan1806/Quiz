@@ -15,6 +15,9 @@ import FlashcardPage from '../features/study/FlashcardPage.vue'
 import QuizPage from '../features/study/QuizPage.vue'
 import ReviewPage from '../features/study/ReviewPage.vue'
 import WritingPage from '../features/writing/WritingPage.vue'
+import CourseListPage from '../features/courses/CourseListPage.vue'
+import CourseOverviewPage from '../features/courses/CourseOverviewPage.vue'
+import LessonPage from '../features/courses/LessonPage.vue'
 import ExamSetupPage from '../features/exams/ExamSetupPage.vue'
 import ExamPage from '../features/exams/ExamPage.vue'
 import ExamResultPage from '../features/exams/ExamResultPage.vue'
@@ -46,6 +49,11 @@ const routes: RouteRecordRaw[] = [
   ] },
   { path: '/write', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: ':deckId', name: 'study-writing', component: WritingPage },
+  ] },
+  { path: '/courses', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: '', name: 'courses', component: CourseListPage },
+    { path: ':courseId', name: 'course-overview', component: CourseOverviewPage },
+    { path: ':courseId/lessons/:lessonId', name: 'course-lesson', component: LessonPage },
   ] },
   { path: '/profile', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'profile', component: ProfilePage },

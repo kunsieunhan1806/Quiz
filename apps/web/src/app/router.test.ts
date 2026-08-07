@@ -36,6 +36,9 @@ describe('application routes', () => {
     expect(router.resolve({ name: 'exam-setup' }).path).toBe('/exams')
     expect(router.resolve({ name: 'exam', params: { attemptId: 'attempt-1' } }).path).toBe('/exams/attempt-1')
     expect(router.resolve({ name: 'exam-result', params: { attemptId: 'attempt-1' } }).path).toBe('/exams/attempt-1/result')
+    expect(router.resolve({ name: 'courses' }).path).toBe('/courses')
+    expect(router.resolve({ name: 'course-overview', params: { courseId: 'hsk1' } }).href).toBe('/courses/hsk1')
+    expect(router.resolve({ name: 'course-lesson', params: { courseId: 'hsk1', lessonId: 'hsk1-lesson-01' } }).path).toBe('/courses/hsk1/lessons/hsk1-lesson-01')
   })
 
   it('scrolls landing hash navigation to its target section', async () => {
@@ -95,6 +98,8 @@ describe('application routes', () => {
     '/review?deckId=starter#due-card',
     '/app?period=7d#progress',
     '/profile?section=timezone#settings',
+    '/courses?level=hsk1#roadmap',
+    '/courses/hsk1/lessons/hsk1-lesson-01?step=overview#lesson',
     '/exams?length=20#setup',
     '/exams/attempt-1?resume=1#question-4',
     '/exams/attempt-1/result?from=expiry#answers',
@@ -115,6 +120,9 @@ describe('application routes', () => {
     '/review',
     '/app',
     '/profile',
+    '/courses',
+    '/courses/hsk1',
+    '/courses/hsk1/lessons/hsk1-lesson-01',
   ])('allows an authenticated learner to enter %s', async (target) => {
     const auth = useAuthStore(pinia)
     auth.$reset()

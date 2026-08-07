@@ -1,13 +1,15 @@
 <script setup lang="ts">
-import type { DashboardStats, SevenDayPoint } from '@hanzi/shared'
+import type { CourseProgressResponse, DashboardStats, SevenDayPoint } from '@hanzi/shared'
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { RouterLink } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'
 import HCard from '../../components/ui/HCard.vue'
 import { useAuthStore } from '../auth/auth.store'
+import { useCourseStore } from '../courses/course.store'
 import { dashboardApi } from './dashboard.api'
 
 const auth = useAuthStore()
+const courses = useCourseStore()
 const stats = ref<DashboardStats | null>(null)
 const loading = ref(true)
 const error = ref<string | null>(null)
@@ -28,6 +30,11 @@ const isZero = computed(() => {
     && value.attemptsLastSevenDays === 0
     && value.recentDecks.length === 0)
 })
+const courseResume = computed<CourseProgressResponse | null>(() => auth.isAuthenticated ? courses.progress : null)
+const resumeLessonId = computed(() => courseResume.value?.enrollment.currentLessonId
+  ?? courseResume.value?.lessons.find((lesson) => lesson.status === 'IN_PROGRESS')?.lessonId
+  ?? 'hsk1-lesson-01')
+const resumeLessonNumber = computed(() => Number(resumeLessonId.value.match(/(\d+)$/)?.[1] ?? 1))
 
 function barHeight(point: SevenDayPoint): string {
   if (point.studiedMinutes === 0) return '0%'
@@ -52,6 +59,7 @@ async function load(): Promise<void> {
     const result = await dashboardApi.loadStats(requestController.signal)
     if (!alive || expectedGeneration !== generation || authContext.value !== expectedAuthContext) return
     stats.value = result
+    void courses.loadProgress('hsk1', requestController.signal).catch(() => undefined)
   } catch (cause) {
     if (
       !alive
@@ -163,6 +171,16 @@ onBeforeUnmount(() => {
           </ul>
           <p v-else>Chưa có bộ thẻ nào trong lịch sử học gần đây.</p>
         </HCard>
+
+        <HCard v-if="courseResume" class="dashboard__course" aria-labelledby="continue-course-title">
+          <p class="dashboard__eyebrow">Tiếp tục học</p>
+          <h2 id="continue-course-title">HSK 1</h2>
+          <p>Bài {{ resumeLessonNumber }} đang chờ bạn quay lại.</p>
+          <RouterLink
+            data-testid="continue-course"
+            :to="{ name: 'course-lesson', params: { courseId: courseResume.courseId, lessonId: resumeLessonId } }"
+          >Tiếp tục Bài {{ resumeLessonNumber }} <span aria-hidden="true">→</span></RouterLink>
+        </HCard>
       </div>
     </template>
   </section>
@@ -189,9 +207,12 @@ h2 { font-size: clamp(1.35rem, 3vw, 2rem); }
 .dashboard__bar-track { position: relative; display: block; width: 100%; height: 100%; overflow: hidden; border-radius: 999px 999px .35rem .35rem; background: rgb(122 138 94 / 15%); }
 .dashboard__bar-fill { position: absolute; right: 0; bottom: 0; left: 0; min-height: .2rem; border-radius: inherit; background: linear-gradient(var(--hz-clay), var(--hz-clay-dark)); }
 .dashboard__recent ul { display: grid; gap: .7rem; margin: 1.25rem 0 0; padding: 0; list-style: none; }
-.dashboard__recent a { display: grid; gap: .2rem; border-radius: var(--hz-radius-sm); background: rgb(245 234 216 / 70%); padding: .8rem; text-decoration: none; }
-.dashboard__recent a:hover { background: var(--hz-paper); }
+.dashboard__recent a, .dashboard__course a { display: grid; gap: .2rem; border-radius: var(--hz-radius-sm); background: rgb(245 234 216 / 70%); padding: .8rem; text-decoration: none; }
+.dashboard__recent a:hover, .dashboard__course a:hover { background: var(--hz-paper); }
 .dashboard__recent span { color: var(--hz-olive-dark); font-size: .85rem; }
+.dashboard__course { display: grid; align-content: start; gap: .7rem; }
+.dashboard__course > p:not(.dashboard__eyebrow) { margin: 0; color: var(--hz-olive-dark); line-height: 1.55; }
+.dashboard__course a { width: fit-content; background: var(--hz-clay); font-weight: 800; }
 .dashboard__skeleton { display: grid; grid-template-columns: repeat(4, 1fr); gap: 1rem; }
 .dashboard__skeleton > span:not(.sr-only) { min-height: 8rem; border-radius: var(--hz-radius-md); background: linear-gradient(100deg, var(--hz-surface), #f9f1e4, var(--hz-surface)); background-size: 200% 100%; animation: shimmer 1.2s infinite; }
 .dashboard__error, .dashboard__zero { border-radius: var(--hz-radius-md); background: var(--hz-surface); padding: 1.5rem; }

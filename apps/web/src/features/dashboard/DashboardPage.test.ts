@@ -1,9 +1,10 @@
-import type { DashboardStats } from '@hanzi/shared'
+import type { CourseProgressResponse, DashboardStats } from '@hanzi/shared'
 import { flushPromises, mount } from '@vue/test-utils'
 import { createPinia, setActivePinia, type Pinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
+import { useCourseStore } from '../courses/course.store'
 import DashboardPage from './DashboardPage.vue'
 
 const stats: DashboardStats = {
@@ -69,6 +70,7 @@ async function mountPage() {
     { path: '/review', name: 'review', component: { template: '<div>Ôn tập</div>' } },
     { path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
   ] })
+  router.addRoute({ path: '/courses/:courseId/lessons/:lessonId', name: 'course-lesson', component: { template: '<div />' } })
   await router.push('/app')
   await router.isReady()
   return {
@@ -141,10 +143,28 @@ describe('learning dashboard', () => {
     await wrapper.get('[data-testid="dashboard-retry"]').trigger('click')
     await flushPromises()
 
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
     expect(wrapper.get('[data-testid="dashboard-zero"]').text()).toContain('Bắt đầu phiên học đầu tiên')
     expect(wrapper.findAll('[data-testid="seven-day-bar"]')).toHaveLength(7)
     expect(wrapper.find('[data-testid="recent-deck"]').exists()).toBe(false)
+  })
+
+  it('shows a course resume only from the current enrolled progress response', async () => {
+    const progress: CourseProgressResponse = {
+      courseId: 'hsk1', courseVersion: 1,
+      enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: 'hsk1-lesson-01-step-vocabulary', startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
+      lessons: [], serverNow: '2026-08-08T00:00:00.000Z',
+    }
+    useCourseStore(pinia).progress = progress
+    vi.mocked(fetch).mockResolvedValueOnce(json(stats))
+    const { auth, wrapper } = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="continue-course"]').text()).toContain('Bài 1')
+
+    auth.$reset()
+    await flushPromises()
+    expect(wrapper.find('[data-testid="continue-course"]').exists()).toBe(false)
   })
 
   it('discards a pending stats response after logout instead of rendering the prior account data', async () => {
@@ -253,6 +273,6 @@ describe('learning dashboard', () => {
 
     auth.user = { ...auth.user!, displayName: 'Mai Anh mới' }
     await flushPromises()
-    expect(fetch).toHaveBeenCalledTimes(2)
+    expect(fetch).toHaveBeenCalledTimes(3)
   })
 })

@@ -43,6 +43,7 @@ async function logout(): Promise<void> {
         <RouterLink :to="{ name: 'dashboard' }">Tổng quan</RouterLink>
         <RouterLink :to="{ name: 'explore' }">Khám phá</RouterLink>
         <RouterLink :to="{ name: 'decks' }">Bộ thẻ</RouterLink>
+        <RouterLink data-testid="course-nav" :to="{ name: 'courses' }">Khóa học</RouterLink>
         <RouterLink :to="{ name: 'review' }">Ôn tập</RouterLink>
         <RouterLink :to="{ name: 'exam-setup' }">Thi thử HSK</RouterLink>
         <RouterLink :to="{ name: 'profile' }">Hồ sơ</RouterLink>

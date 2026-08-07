@@ -48,6 +48,19 @@ describe('course store', () => {
     })
   })
 
+  it('does not retain a pending enrolled progress response after the authenticated user changes', async () => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    const request = store.loadProgress('hsk1').catch(() => undefined)
+
+    useAuthStore().user = { ...user, id: '10000000-0000-4000-8000-000000000002' }
+    pending.resolve(new Response(JSON.stringify({ courseId: 'hsk1', courseVersion: 1, enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'ACTIVE', currentLessonId: 'hsk1-lesson-01', currentStepId: null, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [], serverNow: '2026-08-08T00:00:00.000Z' }), { headers: { 'content-type': 'application/json' } }))
+    await request
+
+    expect(store.progress).toBeNull()
+  })
+
   it('completes an owned course session once when save-and-rest is requested concurrently', async () => {
     const session = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
     const completed = { ...session, endedAt: '2026-08-08T00:01:00.000Z' }

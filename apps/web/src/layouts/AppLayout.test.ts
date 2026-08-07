@@ -18,6 +18,7 @@ describe('AppLayout logout', () => {
       { path: '/app', name: 'dashboard', component: { template: '<div />' } },
       { path: '/app/explore', name: 'explore', component: { template: '<div />' } },
       { path: '/app/decks', name: 'decks', component: { template: '<div />' } },
+      { path: '/courses', name: 'courses', component: { template: '<div />' } },
       { path: '/review', name: 'review', component: { template: '<div />' } },
       { path: '/exams', name: 'exam-setup', component: { template: '<div />' } },
       { path: '/app/profile', name: 'profile', component: { template: '<div />' } },
@@ -44,6 +45,7 @@ describe('AppLayout logout', () => {
       { path: '/app', name: 'dashboard', component: { template: '<div />' } },
       { path: '/explore', name: 'explore', component: { template: '<div />' } },
       { path: '/decks', name: 'decks', component: { template: '<div />' } },
+      { path: '/courses', name: 'courses', component: { template: '<div />' } },
       { path: '/review', name: 'review', component: { template: '<div />' } },
       { path: '/exams', name: 'exam-setup', component: { template: '<div />' } },
       { path: '/profile', name: 'profile', component: { template: '<div />' } },
@@ -63,6 +65,7 @@ describe('AppLayout logout', () => {
     expect(wrapper.get('a[href="/profile"]').text()).toContain('Hồ sơ')
     expect(wrapper.get('a[href="/exams"]').text()).toContain('Thi thử HSK')
     expect(wrapper.get('nav').attributes('aria-label')).toBe('Điều hướng chính')
+    expect(wrapper.get('[data-testid="course-nav"]').attributes('href')).toBe('/courses')
     expect(sync).toHaveBeenCalledTimes(1)
   })
 })

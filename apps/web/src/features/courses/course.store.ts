@@ -139,6 +139,11 @@ export const useCourseStore = defineStore('courses', () => {
       const result = await courseApi.get(courseId, requestSignal); assertCurrent(value); course.value = result; ensureQueue(courseId, value); return result
     }, signal)
   }
+  async function loadProgress(courseId: string, signal?: AbortSignal): Promise<CourseProgressResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.progress(courseId, requestSignal); assertCurrent(value); progress.value = result; ensureQueue(courseId, value); return result
+    }, signal)
+  }
   async function loadLesson(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseLessonResponse> {
     return run(async (requestSignal, value) => {
       const result = await courseApi.lesson(courseId, lessonId, requestSignal); assertCurrent(value); lesson.value = result; return result
@@ -236,5 +241,5 @@ export const useCourseStore = defineStore('courses', () => {
     return result
   }
 
-  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, loading, error, loadCatalog, loadCourse, loadLesson, enroll, startCourseSession, completeCourseSession, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
+  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, loading, error, loadCatalog, loadCourse, loadProgress, loadLesson, enroll, startCourseSession, completeCourseSession, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
 })
