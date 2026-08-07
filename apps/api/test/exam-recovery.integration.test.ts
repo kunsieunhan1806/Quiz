@@ -311,6 +311,33 @@ describe('practice exam recovery and transaction policy', () => {
     expect(client.end).toHaveBeenCalledOnce()
   })
 
+  it('cleans up immediately when an in-flight lock probe rejects asynchronously', async () => {
+    const failure = new Error('lock query failed asynchronously')
+    let rejectLock!: (reason: unknown) => void
+    const lockRequest = new Promise<{ rows: unknown[] }>((_resolve, reject) => {
+      rejectLock = reject
+    })
+    const client = {
+      connect: vi.fn(async () => {}),
+      query: vi.fn((sql: string) => (
+        sql.includes('FOR UPDATE') ? lockRequest : Promise.resolve({ rows: [] })
+      )),
+      end: vi.fn(async () => {}),
+    }
+    const probe = await startLockProbe(
+      'User', randomUUID(), () => client as unknown as Client,
+    )
+
+    rejectLock(failure)
+    await new Promise<void>((resolve) => setImmediate(resolve))
+
+    expect(client.query.mock.calls.filter(([sql]) => sql === 'ROLLBACK')).toHaveLength(1)
+    expect(client.end).toHaveBeenCalledOnce()
+    await expect(probe.close()).rejects.toBe(failure)
+    expect(client.query.mock.calls.filter(([sql]) => sql === 'ROLLBACK')).toHaveLength(1)
+    expect(client.end).toHaveBeenCalledOnce()
+  })
+
   it('surfaces bounded P2034 exhaustion through the safe API envelope without ledger residue', async () => {
     const sleeps: number[] = []
     const transaction = vi.fn(async () => { throw p2034() })
@@ -464,6 +491,25 @@ describe('practice exam recovery and transaction policy', () => {
       expectCanonicalReplay(first, replay)
       expect(await prisma.examAttempt.count({ where: { userId: learner.id } })).toBe(1)
       expect(await prisma.examMutation.count({ where: { userId: learner.id, kind: 'START' } })).toBe(1)
+    }
+  }, 120_000)
+
+  it('serializes ten absent-key same-key starts to one attempt and one immutable ledger row', async () => {
+    let app: FastifyInstance | undefined
+    for (let iteration = 0; iteration < 10; iteration += 1) {
+      if (!app || iteration % 4 === 0) app = (await advancingApp(apps)).app
+      const learner = await registerLearner(app, `exam-race-start-absent-${iteration}`)
+      const key = randomUUID()
+      const request = () => startExam(app, learner.accessToken, key)
+      const [first, replay] = await blockedPair('User', learner.id, request, request)
+
+      expect(first.statusCode, first.body).toBe(201)
+      expect(replay.statusCode, replay.body).toBe(201)
+      expectCanonicalReplay(first, replay)
+      expect(await prisma.examAttempt.count({ where: { userId: learner.id } })).toBe(1)
+      expect(await prisma.examMutation.count({
+        where: { userId: learner.id, idempotencyKey: key, kind: 'START' },
+      })).toBe(1)
     }
   }, 120_000)
 
@@ -999,12 +1045,25 @@ async function startLockProbe(
     await client.connect()
     await client.query('BEGIN')
     began = true
-    const settled = client.query(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, [rowId])
+    const settlement = client.query(
+      `SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, [rowId],
+    ).then(
+      () => ({ status: 'fulfilled' }) as const,
+      async (reason: unknown) => {
+        await cleanup()
+        return { status: 'rejected', reason } as const
+      },
+    )
     let closePromise: Promise<void> | undefined
     return {
       close() {
         closePromise ??= (async () => {
-          try { await settled } finally { await cleanup() }
+          const result = await settlement
+          try {
+            if (result.status === 'rejected') throw result.reason
+          } finally {
+            await cleanup()
+          }
         })()
         return closePromise
       },
