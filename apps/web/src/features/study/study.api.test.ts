@@ -48,6 +48,7 @@ describe('study API', () => {
     ['rateCard', (signal: AbortSignal) => studyApi.rateCard(cardId, { sessionId, rating: 'GOOD' }, retryKey, signal), `/api/v1/review/${cardId}/rate`, { sessionId, rating: 'GOOD' }, retryKey],
     ['startQuiz', (signal: AbortSignal) => studyApi.startQuiz({ deckId, sessionId, questionCount: 10 }, retryKey, signal), '/api/v1/study/quiz', { deckId, sessionId, questionCount: 10 }, retryKey],
     ['answerQuiz', (signal: AbortSignal) => studyApi.answerQuiz({ sessionId, questionToken, selectedOptionId }, retryKey, signal), '/api/v1/study/quiz/answer', { sessionId, questionToken, selectedOptionId }, retryKey],
+    ['startCourseSession', (signal: AbortSignal) => studyApi.startSession({ mode: 'COURSE', deckId: null }, signal), '/api/v1/study/sessions', { mode: 'COURSE', deckId: null }, undefined],
   ] as const)('sends %s through the authorized JSON boundary with the caller signal', async (_name, call, path, expectedBody, expectedKey) => {
     const controller = new AbortController()
 

@@ -1,0 +1,65 @@
+import { createPinia, setActivePinia } from 'pinia'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAuthStore } from '../auth/auth.store'
+import { useCourseStore } from './course.store'
+
+const user = { id: '10000000-0000-4000-8000-000000000001', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' }
+const course = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [], checkpoints: [] }
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
+}
+
+describe('course store', () => {
+  beforeEach(() => {
+    setActivePinia(createPinia())
+    const auth = useAuthStore(); auth.user = user; auth.accessToken = 'token'
+    vi.stubGlobal('fetch', vi.fn())
+    localStorage.clear()
+  })
+  afterEach(() => vi.unstubAllGlobals())
+
+  it('clears in-memory course state and aborts old requests on logout', async () => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    const request = store.loadCourse('hsk1').catch(() => undefined)
+    const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal
+
+    useAuthStore().user = null
+    pending.resolve(new Response(JSON.stringify(course), { headers: { 'content-type': 'application/json' } }))
+    await request
+
+    expect(signal?.aborted).toBe(true)
+    expect(store.course).toBeNull()
+  })
+
+  it('enqueues a progress-only operation when an online save cannot reach the server', async () => {
+    vi.mocked(fetch).mockRejectedValueOnce(new Error('offline'))
+    const store = useCourseStore()
+
+    await expect(store.saveStep('hsk1', 'lesson-1', 'step-1', { expectedRevision: 0, completed: true, state: { tab: 'vocab' } })).resolves.toBeNull()
+
+    expect(JSON.parse(localStorage.getItem(`hanzi:course-progress:v1:${user.id}:hsk1`) ?? '')).toMatchObject({
+      version: 1,
+      operations: [{ courseId: 'hsk1', lessonId: 'lesson-1', stepId: 'step-1', expectedRevision: 0, body: { completed: true, state: { tab: 'vocab' } } }],
+    })
+  })
+
+  it('completes an owned course session once when save-and-rest is requested concurrently', async () => {
+    const session = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
+    const completed = { ...session, endedAt: '2026-08-08T00:01:00.000Z' }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(session), { headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify(completed), { headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+
+    await store.startCourseSession()
+    await Promise.all([store.completeCourseSession(), store.completeCourseSession()])
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+    expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe(`/api/v1/study/sessions/${session.id}/complete`)
+  })
+})

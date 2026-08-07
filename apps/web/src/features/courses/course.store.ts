@@ -1,0 +1,224 @@
+import type {
+  CourseAssessmentAnswerResponse,
+  CourseAssessmentAttemptResponse,
+  CourseAssessmentResultResponse,
+  CourseCatalogResponse,
+  CourseDetailResponse,
+  CourseLessonResponse,
+  CourseProgressResponse,
+  SaveCourseAssessmentAnswerInput,
+  SaveLessonStepInput,
+  StudySessionDto,
+} from '@hanzi/shared'
+import { defineStore } from 'pinia'
+import { onScopeDispose, ref, watch } from 'vue'
+import { useAuthStore } from '../auth/auth.store'
+import { studyApi } from '../study/study.api'
+import { CourseApiError, courseApi } from './course.api'
+import { CourseSyncConflict, createCourseSyncQueue, type CourseProgressOperation } from './course-sync-queue'
+
+export class CourseContextInvalidated extends Error {
+  readonly code = 'COURSE_CONTEXT_INVALIDATED'
+  constructor(readonly cause?: unknown) { super('COURSE_CONTEXT_INVALIDATED') }
+}
+
+type UserContext = { generation: number; userId: string }
+type Queue = ReturnType<typeof createCourseSyncQueue>
+
+function isAbort(cause: unknown): boolean { return cause instanceof DOMException && cause.name === 'AbortError' }
+function offline(cause: unknown): boolean { return cause instanceof CourseApiError && cause.status === 0 }
+
+export const useCourseStore = defineStore('courses', () => {
+  const auth = useAuthStore()
+  const catalog = ref<CourseCatalogResponse['courses']>([])
+  const course = ref<CourseDetailResponse | null>(null)
+  const lesson = ref<CourseLessonResponse | null>(null)
+  const progress = ref<CourseProgressResponse | null>(null)
+  const assessment = ref<CourseAssessmentAttemptResponse | null>(null)
+  const assessmentResult = ref<CourseAssessmentResultResponse | null>(null)
+  const courseSession = ref<StudySessionDto | null>(null)
+  const loading = ref(false)
+  const error = ref<string | null>(null)
+  const ownerId = ref(auth.user?.id ?? null)
+
+  let generation = 0
+  let queue: Queue | null = null
+  let queueCourseId: string | null = null
+  let onlineListener: (() => void) | null = null
+  let sessionCompletion: Promise<StudySessionDto> | null = null
+  let sessionCompleted = false
+  const controllers = new Set<AbortController>()
+
+  function context(): UserContext {
+    const userId = auth.user?.id
+    if (!userId || userId !== ownerId.value) throw new CourseContextInvalidated()
+    return { generation, userId }
+  }
+  function current(value: UserContext): boolean {
+    return value.generation === generation && value.userId === ownerId.value && value.userId === auth.user?.id
+  }
+  function assertCurrent(value: UserContext, cause?: unknown): void {
+    if (!current(value)) throw new CourseContextInvalidated(cause)
+  }
+  function clearMemory(): void {
+    catalog.value = []; course.value = null; lesson.value = null; progress.value = null
+    assessment.value = null; assessmentResult.value = null; courseSession.value = null
+    loading.value = false; error.value = null; sessionCompletion = null; sessionCompleted = false
+    queue = null; queueCourseId = null
+  }
+  function removeOnlineListener(): void {
+    if (onlineListener && typeof window !== 'undefined') window.removeEventListener('online', onlineListener)
+    onlineListener = null
+  }
+  function reset(): void {
+    generation += 1
+    for (const controller of controllers) controller.abort(new CourseContextInvalidated())
+    controllers.clear()
+    removeOnlineListener()
+    clearMemory()
+    ownerId.value = auth.user?.id ?? null
+  }
+
+  watch(() => auth.user?.id ?? null, (userId) => { if (userId !== ownerId.value) reset() }, { flush: 'sync' })
+  onScopeDispose(reset)
+
+  async function run<T>(operation: (signal: AbortSignal, value: UserContext) => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const value = context()
+    const controller = new AbortController()
+    const abort = (): void => controller.abort(signal?.reason)
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
+    controllers.add(controller); loading.value = true; error.value = null
+    try {
+      const result = await operation(controller.signal, value)
+      assertCurrent(value, controller.signal.reason)
+      return result
+    } catch (cause) {
+      if (!current(value) || controller.signal.aborted || isAbort(cause)) throw new CourseContextInvalidated(cause)
+      error.value = cause instanceof Error ? cause.message : 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.'
+      throw cause
+    } finally {
+      controllers.delete(controller)
+      signal?.removeEventListener('abort', abort)
+      if (current(value)) loading.value = controllers.size > 0
+    }
+  }
+
+  function ensureQueue(courseId: string, value = context()): Queue {
+    assertCurrent(value)
+    if (queue && queueCourseId === courseId) return queue
+    queue = createCourseSyncQueue(localStorage, value.userId, courseId)
+    queueCourseId = courseId
+    removeOnlineListener()
+    if (typeof window !== 'undefined') {
+      const listener = (): void => {
+        if (!current(value) || queueCourseId !== courseId) return
+        void flushPending(courseId).catch(() => undefined)
+      }
+      window.addEventListener('online', listener)
+      onlineListener = listener
+    }
+    return queue
+  }
+
+  async function loadCatalog(signal?: AbortSignal): Promise<CourseCatalogResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.catalog(requestSignal); assertCurrent(value); catalog.value = result.courses; return result
+    }, signal)
+  }
+  async function loadCourse(courseId: string, signal?: AbortSignal): Promise<CourseDetailResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.get(courseId, requestSignal); assertCurrent(value); course.value = result; ensureQueue(courseId, value); return result
+    }, signal)
+  }
+  async function loadLesson(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseLessonResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.lesson(courseId, lessonId, requestSignal); assertCurrent(value); lesson.value = result; return result
+    }, signal)
+  }
+  async function enroll(courseId: string, signal?: AbortSignal): Promise<CourseProgressResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.enroll(courseId, requestSignal); assertCurrent(value); progress.value = result; ensureQueue(courseId, value); return result
+    }, signal)
+  }
+  async function startCourseSession(signal?: AbortSignal): Promise<StudySessionDto> {
+    if (courseSession.value && !sessionCompleted) return courseSession.value
+    return run(async (requestSignal, value) => {
+      const result = await studyApi.startSession({ mode: 'COURSE', deckId: null }, requestSignal)
+      assertCurrent(value); courseSession.value = result; sessionCompleted = false; return result
+    }, signal)
+  }
+  function completeCourseSession(signal?: AbortSignal): Promise<StudySessionDto | null> {
+    if (!courseSession.value || sessionCompleted) return Promise.resolve(courseSession.value)
+    if (sessionCompletion) return sessionCompletion
+    const sessionId = courseSession.value.id
+    const request = run(async (requestSignal, value) => {
+      const result = await studyApi.completeSession(sessionId, { completedItems: 0 }, requestSignal)
+      assertCurrent(value); sessionCompleted = true; courseSession.value = result; return result
+    }, signal).finally(() => { if (sessionCompletion === request) sessionCompletion = null })
+    sessionCompletion = request
+    return request
+  }
+  function queuedOperation(courseId: string, lessonId: string, stepId: string, input: SaveLessonStepInput, idempotencyKey: string): CourseProgressOperation {
+    const { expectedRevision, ...body } = input
+    return { courseId, lessonId, stepId, expectedRevision, body, idempotencyKey: idempotencyKey.toLowerCase(), createdAt: new Date().toISOString() }
+  }
+  async function saveStep(courseId: string, lessonId: string, stepId: string, input: SaveLessonStepInput, signal?: AbortSignal): Promise<CourseProgressResponse | null> {
+    const value = context(); const activeQueue = ensureQueue(courseId, value); const key = crypto.randomUUID().toLowerCase()
+    if (activeQueue.read().length > 0) {
+      activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key))
+      return flushPending(courseId, signal).then(() => progress.value)
+    }
+    try {
+      return await run(async (requestSignal, requestContext) => {
+        const result = await courseApi.saveStep(courseId, lessonId, stepId, input, key, requestSignal)
+        assertCurrent(requestContext); progress.value = result; return result
+      }, signal)
+    } catch (cause) {
+      if (!current(value)) throw cause
+      if (offline(cause)) { activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key)); return null }
+      throw cause
+    }
+  }
+  async function flushPending(courseId = queueCourseId ?? course.value?.courseId, signal?: AbortSignal): Promise<{ sent: number; remaining: number }> {
+    if (!courseId) return { sent: 0, remaining: 0 }
+    const value = context(); const activeQueue = ensureQueue(courseId, value)
+    return run(async (requestSignal, requestContext) => activeQueue.flush(async (entry) => {
+      assertCurrent(requestContext)
+      try {
+        const result = await courseApi.saveStep(entry.courseId, entry.lessonId, entry.stepId, { expectedRevision: entry.expectedRevision, ...entry.body }, entry.idempotencyKey, requestSignal)
+        assertCurrent(requestContext); progress.value = result
+      } catch (cause) {
+        if (cause instanceof CourseApiError && cause.code === 'COURSE_PROGRESS_STALE') throw new CourseSyncConflict()
+        throw cause
+      }
+    }), signal)
+  }
+  async function startAssessment(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseAssessmentAttemptResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.startAssessment(courseId, lessonId, crypto.randomUUID().toLowerCase(), requestSignal)
+      assertCurrent(value); assessment.value = result; assessmentResult.value = null; return result
+    }, signal)
+  }
+  async function saveAssessmentAnswer(attemptId: string, questionIndex: number, input: SaveCourseAssessmentAnswerInput, signal?: AbortSignal): Promise<CourseAssessmentAnswerResponse> {
+    return run(async (requestSignal, value) => {
+      const result = await courseApi.saveAssessmentAnswer(attemptId, questionIndex, input, crypto.randomUUID().toLowerCase(), requestSignal)
+      assertCurrent(value)
+      if (assessment.value?.attemptId === attemptId) {
+        const question = assessment.value.questions[questionIndex]
+        if (question) { question.selectedOptionId = result.selectedOptionId; question.revision = result.revision }
+      }
+      return result
+    }, signal)
+  }
+  async function submitAssessment(attemptId: string, signal?: AbortSignal): Promise<CourseAssessmentResultResponse> {
+    const result = await run(async (requestSignal, value) => {
+      const submitted = await courseApi.submitAssessment(attemptId, crypto.randomUUID().toLowerCase(), requestSignal)
+      assertCurrent(value); assessmentResult.value = submitted; return submitted
+    }, signal)
+    await completeCourseSession(signal)
+    return result
+  }
+
+  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, loading, error, loadCatalog, loadCourse, loadLesson, enroll, startCourseSession, completeCourseSession, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
+})

@@ -35,6 +35,8 @@ type RequestOptions = {
 }
 
 type MutableAuthorization = { value: string | null }
+export type CourseStartStudySessionInput = { mode: 'COURSE'; deckId: null }
+type StartSessionInput = StartStudySessionInput | CourseStartStudySessionInput
 
 export type AcceptedSessionCleanup = Readonly<{
   complete(completedItems: number): void
@@ -140,7 +142,7 @@ function createAcceptedSessionCleanup(
 
 export const studyApi = {
   async startSession(
-    input: StartStudySessionInput,
+    input: StartSessionInput,
     signal?: AbortSignal,
     onAccepted?: AcceptedSessionHandler,
   ): Promise<StudySessionDto> {
