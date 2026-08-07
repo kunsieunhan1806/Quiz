@@ -67,12 +67,6 @@ const CourseDeck = Type.Object({
   cards: Type.Array(CourseCard, { maxItems: 500 }),
 }, { additionalProperties: false })
 
-const CourseDeckSummary = Type.Object({
-  id: Uuid,
-  title: Type.String({ minLength: 1, maxLength: 120 }),
-  description: Type.String({ minLength: 1, maxLength: 1_000 }),
-}, { additionalProperties: false })
-
 const CourseAudio = Type.Object({
   id: ContentId,
   url: Type.String({ minLength: 1, maxLength: 500, pattern: '^/course-media/[a-z0-9][a-z0-9/_-]*\\.mp3$' }),

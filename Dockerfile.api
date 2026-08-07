@@ -8,11 +8,13 @@ COPY package.json package-lock.json ./
 COPY apps/api/package.json apps/api/package.json
 COPY apps/web/package.json apps/web/package.json
 COPY packages/shared/package.json packages/shared/package.json
+COPY packages/course-content/package.json packages/course-content/package.json
 RUN npm ci
 
 COPY . .
 ENV DATABASE_URL=postgresql://postgres:postgres@localhost:5432/hanzi
 RUN npx prisma generate \
+  && npm run build -w @hanzi/course-content \
   && npm run build -w @hanzi/shared \
   && npm run build -w @hanzi/api
 
@@ -29,6 +31,10 @@ COPY --chown=node:node --from=build /app/apps/api/dist ./apps/api/dist
 COPY --chown=node:node --from=build /app/apps/api/src/generated ./apps/api/src/generated
 COPY --chown=node:node --from=build /app/packages/shared/package.json ./packages/shared/package.json
 COPY --chown=node:node --from=build /app/packages/shared/dist ./packages/shared/dist
+COPY --chown=node:node --from=build /app/packages/course-content/package.json ./packages/course-content/package.json
+COPY --chown=node:node --from=build /app/packages/course-content/dist ./packages/course-content/dist
+COPY --chown=node:node --from=build /app/content/courses ./content/courses
+COPY --chown=node:node --from=build /app/apps/web/public/course-media ./apps/web/public/course-media
 COPY --chown=node:node --from=build /app/prisma ./prisma
 COPY --chown=node:node --from=build /app/prisma.config.ts ./prisma.config.ts
 COPY docker/api-entrypoint.sh /usr/local/bin/api-entrypoint

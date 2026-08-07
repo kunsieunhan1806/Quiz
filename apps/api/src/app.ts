@@ -24,6 +24,8 @@ export async function buildApp(
     database?: DatabaseHealthCheck
     jwtAccessSecret?: string
     studyTestClockSecret?: string
+    authRegisterRateLimitMax?: number
+    authRefreshRateLimitMax?: number
     nodeEnv?: string
     clock?: Clock
     examRepository?: ExamRepository
@@ -103,7 +105,11 @@ export async function buildApp(
       import('./modules/courses/course.repository.js'),
       import('@hanzi/course-content'),
     ])
-    await registerAuthRoutes(app, { nodeEnv })
+    await registerAuthRoutes(app, {
+      nodeEnv,
+      registerRateLimitMax: options.authRegisterRateLimitMax ?? 5,
+      refreshRateLimitMax: options.authRefreshRateLimitMax ?? 10,
+    })
     await registerUserRoutes(app)
     await registerDeckRoutes(app)
     await registerStudyRoutes(app, {

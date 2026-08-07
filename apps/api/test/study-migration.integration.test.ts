@@ -48,7 +48,7 @@ describe('study persistence migration', () => {
 
     await seedDatabase(prisma)
 
-    expect(await officialDeckCount()).toBe(1)
+    expect(await officialDeckCount()).toBe(2)
     expect(await officialCardIds()).toEqual(STABLE_OFFICIAL_CARD_IDS)
     expect(await prisma.reviewState.count()).toBe(0)
     expect(await prisma.studyAttempt.count()).toBe(0)
@@ -213,7 +213,7 @@ async function expectStudyConstraints(): Promise<void> {
     expect(enums.rows).toEqual([
       { name: 'QuizQuestionType', values: ['HANZI_TO_MEANING', 'MEANING_TO_HANZI', 'PINYIN_TO_HANZI'] },
       { name: 'ReviewRating', values: ['AGAIN', 'HARD', 'GOOD', 'EASY'] },
-      { name: 'StudyMode', values: ['FLASHCARD', 'QUIZ', 'REVIEW', 'WRITING'] },
+      { name: 'StudyMode', values: ['FLASHCARD', 'QUIZ', 'REVIEW', 'WRITING', 'COURSE'] },
     ])
 
     const columns = await client.query<{

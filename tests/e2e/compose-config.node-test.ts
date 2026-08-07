@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -32,4 +33,12 @@ test('local Compose honors an explicit development environment for HTTP refresh 
 
 test('Compose defaults an empty runtime environment to production', () => {
   assert.equal(renderedApiNodeEnv(''), 'production')
+})
+
+test('raises auth budgets only in the isolated E2E stack', () => {
+  const production = readFileSync(new URL('../../compose.yaml', import.meta.url), 'utf8')
+  const isolated = readFileSync(new URL('../../compose.test.yaml', import.meta.url), 'utf8')
+  assert.doesNotMatch(production, /AUTH_(?:REGISTER|REFRESH)_RATE_LIMIT_MAX/u)
+  assert.match(isolated, /AUTH_REGISTER_RATE_LIMIT_MAX:\s*'10'/u)
+  assert.match(isolated, /AUTH_REFRESH_RATE_LIMIT_MAX:\s*'20'/u)
 })

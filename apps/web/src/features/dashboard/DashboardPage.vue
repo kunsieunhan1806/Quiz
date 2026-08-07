@@ -36,6 +36,7 @@ const resumeLessonId = computed(() => courseResume.value?.enrollment.currentLess
   ?? courseResume.value?.lessons.find((lesson) => lesson.status === 'IN_PROGRESS')?.lessonId
   ?? 'hsk1-lesson-01')
 const resumeLessonNumber = computed(() => Number(resumeLessonId.value.match(/(\d+)$/)?.[1] ?? 1))
+const resumeLessonStatus = computed(() => courseResume.value?.lessons.find((lesson) => lesson.lessonId === resumeLessonId.value)?.status)
 
 function barHeight(point: SevenDayPoint): string {
   if (point.studiedMinutes === 0) return '0%'
@@ -185,6 +186,7 @@ onBeforeUnmount(() => {
           <p class="dashboard__eyebrow">Tiếp tục học</p>
           <h2 id="continue-course-title">HSK 1</h2>
           <p>Bài {{ resumeLessonNumber }} đang chờ bạn quay lại.</p>
+          <p v-if="resumeLessonStatus === 'MASTERED'">Nắm vững</p>
           <RouterLink
             data-testid="continue-course"
             :to="{ name: 'course-lesson', params: { courseId: courseResume.courseId, lessonId: resumeLessonId } }"

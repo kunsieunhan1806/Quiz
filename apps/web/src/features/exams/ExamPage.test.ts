@@ -164,6 +164,7 @@ async function mountExam(options: { speech?: 'supported' | 'throws' | 'unsupport
     { path: '/app', name: 'dashboard', component: placeholder },
     { path: '/explore', name: 'explore', component: placeholder },
     { path: '/decks', name: 'decks', component: placeholder },
+    { path: '/courses', name: 'courses', component: placeholder },
     { path: '/review', name: 'review', component: placeholder },
     { path: '/profile', name: 'profile', component: placeholder },
     { path: '/login', name: 'login', component: { template: '<div data-testid="login-route" />' } },

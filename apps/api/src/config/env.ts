@@ -3,6 +3,8 @@ export type AppEnvironment = {
   testDatabaseUrl: string
   jwtAccessSecret: string
   studyTestClockSecret?: string
+  authRegisterRateLimitMax: number
+  authRefreshRateLimitMax: number
   port: number
   webPort: number
   nodeEnv: string
@@ -19,6 +21,14 @@ function port(name: string, value: string | undefined, fallback: number): number
   const parsed = Number(value ?? fallback)
   if (!Number.isInteger(parsed) || parsed < 1 || parsed > 65_535) {
     throw new Error(`${name} must be a valid port number`)
+  }
+  return parsed
+}
+
+function boundedPositiveInteger(name: string, value: string | undefined, fallback: number): number {
+  const parsed = Number(value ?? fallback)
+  if (!Number.isInteger(parsed) || parsed < 1 || parsed > 100) {
+    throw new Error(`${name} must be an integer between 1 and 100`)
   }
   return parsed
 }
@@ -56,6 +66,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
     testDatabaseUrl: required('TEST_DATABASE_URL', env.TEST_DATABASE_URL),
     jwtAccessSecret,
     ...(studyTestClockSecret ? { studyTestClockSecret } : {}),
+    authRegisterRateLimitMax: boundedPositiveInteger('AUTH_REGISTER_RATE_LIMIT_MAX', env.AUTH_REGISTER_RATE_LIMIT_MAX, 5),
+    authRefreshRateLimitMax: boundedPositiveInteger('AUTH_REFRESH_RATE_LIMIT_MAX', env.AUTH_REFRESH_RATE_LIMIT_MAX, 10),
     port: port('PORT', env.PORT, 3000),
     webPort: port('WEB_PORT', env.WEB_PORT, 8080),
     nodeEnv,

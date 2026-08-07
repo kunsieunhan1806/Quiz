@@ -285,7 +285,7 @@ async function main(): Promise<number> {
   return runManagedE2E({
     startStack: () => childProcess(tsxCli, [stackEntry], process.env, true),
     waitHealthy: async () => { await waitForExactE2EWebHealthy() },
-    startPlaywright: () => childProcess(playwrightCli, ['test'], {
+    startPlaywright: () => childProcess(playwrightCli, ['test', ...process.argv.slice(2)], {
       ...process.env,
       E2E_EXTERNAL_STACK: '1',
       E2E_BASE_URL: process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8080',

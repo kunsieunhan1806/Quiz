@@ -71,7 +71,7 @@ async function save(completed: boolean, leave = false): Promise<void> {
   if (!step || (leave && !expected.sessionId)) return
   actionError.value = null
   try {
-    await store.saveStep(expected.courseId, expected.lessonId, step.id, { expectedRevision, completed, state: { stepId: step.id } }, controller?.signal)
+    await store.saveStep(expected.courseId, expected.lessonId, step.id, { expectedRevision, completed, state: {} }, controller?.signal)
     if (!isActionCurrent(expected)) throw new CourseContextInvalidated()
     if (leave && expected.sessionId) {
       await store.completeCourseSession(expected.sessionId, controller?.signal)
@@ -84,7 +84,7 @@ async function save(completed: boolean, leave = false): Promise<void> {
   }
 }
 async function startAssessment(): Promise<void> { actionError.value=null; try { await store.startAssessment(courseId.value, lessonId.value) } catch { actionError.value='Không thể bắt đầu kiểm tra.' } }
-async function answer(index:number, optionId:string, revision:number): Promise<void> { if (!store.assessment) return; try { await store.saveAssessmentAnswer(store.assessment.attemptId,index,{expectedRevision:revision,selectedOptionId:optionId}) } catch { actionError.value='Không thể lưu đáp án.' } }
+async function answer(index:number, optionId:string, _revision:number): Promise<void> { if (!currentAssessment.value) return; try { await store.saveAssessmentAnswer(currentAssessment.value.attemptId,index,{expectedRevision:currentAssessment.value.revision,selectedOptionId:optionId}) } catch { actionError.value='Không thể lưu đáp án.' } }
 async function submit(): Promise<void> {
   const attemptId = currentAssessment.value?.attemptId; const expected = actionIdentity()
   if (!attemptId || !expected.sessionId) return
@@ -92,6 +92,7 @@ async function submit(): Promise<void> {
   try {
     await store.submitAssessment(attemptId, expected.sessionId, controller?.signal)
     if (!isActionCurrent(expected, attemptId)) throw new CourseContextInvalidated()
+    await store.loadProgress(expected.courseId, controller?.signal)
     ownedSessionId = null
   } catch (cause) {
     if (isActionCurrent(expected, attemptId) && !isDiscardedAction(cause)) actionError.value = 'Không thể nộp bài.'
@@ -125,6 +126,8 @@ onBeforeUnmount(() => { alive = false; controller?.abort(); if (ownedSessionId) 
         <LessonStepNav :steps="store.lesson.lesson.steps" :active-id="activeStep?.id ?? ''" @select="activeStepId=$event" />
         <ol class="sr-only"><li v-for="step in store.lesson.lesson.steps" :key="step.id" data-testid="lesson-step-label">{{ step.title }}</li></ol>
         <p v-if="actionError" role="alert">{{ actionError }}</p>
+        <p v-if="store.syncStatus === 'PENDING'" role="status">Đang chờ đồng bộ</p>
+        <p v-else-if="store.syncStatus === 'SAVED'" role="status">Đã lưu tiến độ</p>
         <OverviewStep v-if="activeStep?.type==='OVERVIEW'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
         <VocabularyStep v-else-if="vocabularyStep" :key="workspaceIdentity" :step="vocabularyStep" :cards="store.lesson.lesson.deck.cards.filter(card=>vocabularyStep!.cardIds.includes(card.id))" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
         <DialogueStep v-else-if="activeStep?.type==='DIALOGUE'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />

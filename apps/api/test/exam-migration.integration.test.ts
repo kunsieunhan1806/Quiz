@@ -82,7 +82,7 @@ describe('practice exam persistence migration', () => {
     await seedDatabase(prisma)
     await seedDatabase(prisma)
 
-    expect(await officialSeedCounts()).toEqual({ decks: 1n, cards: 30n })
+    expect(await officialSeedCounts()).toEqual({ decks: 2n, cards: 36n })
     expect(await examRowCounts()).toEqual({ attempts: 0n, answers: 0n, mutations: 0n })
   })
 })

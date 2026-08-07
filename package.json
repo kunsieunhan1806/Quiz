@@ -11,12 +11,12 @@
     "apps/*"
   ],
   "scripts": {
-    "build": "npm run build --workspaces --if-present",
+    "build": "npm run validate:course-content && npm run build --workspaces --if-present",
     "build:hanzi-data": "tsx scripts/build-hanzi-data.ts build",
     "e2e:stack": "tsx tests/e2e/stack.ts",
     "lint": "eslint . --max-warnings=0",
     "pretest:e2e": "tsx tests/e2e/prepare-output.ts",
-    "pretypecheck": "npm run build -w @hanzi/shared",
+    "pretypecheck": "npm run build -w @hanzi/course-content && npm run build -w @hanzi/shared",
     "prisma:generate": "prisma generate",
     "test": "npm run test --workspaces --if-present && npm run test:hanzi-data",
     "test:e2e": "tsx tests/e2e/run.ts",

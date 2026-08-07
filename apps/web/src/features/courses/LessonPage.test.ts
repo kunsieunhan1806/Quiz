@@ -108,6 +108,36 @@ describe('LessonPage', () => {
     expect(router.currentRoute.value.name).toBe('course-overview')
   })
 
+  it('shows pending sync after an offline step save and saved after the online queue flushes', async () => {
+    const lessonSteps = [{ id: 'hsk1-lesson-01-step-overview', type: 'OVERVIEW', title: 'Khởi động', body: 'Nội dung', audio: [] }]
+    const saved = progress(lessonSteps[0]!.id, 1)
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json({ courseId: 'hsk1', courseVersion: 1, lesson: { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: '...', deck: { id: '10000000-0000-4000-8101-000000000001', title: 'HSK 1', description: '', cards: [] }, steps: lessonSteps, assessment: { questionCount: 1, kinds: ['READING'] } } }))
+      .mockResolvedValueOnce(json(progress(lessonSteps[0]!.id)))
+      .mockResolvedValueOnce(json({ id: sessionAId, userId: useAuthStore().user!.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }))
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce(json(saved))
+    const { wrapper, store } = await mountLesson('/courses/hsk1/lessons/hsk1-lesson-01')
+
+    const completeButton = wrapper.findAll('button').find((button) => button.text() === 'Hoàn thành bước')
+    expect(completeButton).toBeDefined()
+    await completeButton!.trigger('click')
+    await flushPromises()
+    expect(vi.mocked(fetch).mock.calls.map(([input]) => String(input))).toEqual([
+      '/api/v1/courses/hsk1/lessons/hsk1-lesson-01',
+      '/api/v1/courses/hsk1/progress',
+      '/api/v1/study/sessions',
+      '/api/v1/courses/hsk1/lessons/hsk1-lesson-01/steps/hsk1-lesson-01-step-overview/progress',
+    ])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+    expect(store.syncStatus).toBe('PENDING')
+    expect(wrapper.get('[role="status"]').text()).toBe('Đang chờ đồng bộ')
+
+    await store.flushPending('hsk1')
+    await flushPromises()
+    expect(wrapper.get('[role="status"]').text()).toBe('Đã lưu tiến độ')
+  })
+
   it.each(['resolve', 'reject'] as const)('discards a deferred route-A save %s after route B owns the workspace', async (settlement) => {
     const pendingSave = deferred<Response>()
     const completionPaths: string[] = []

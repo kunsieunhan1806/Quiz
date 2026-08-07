@@ -1,5 +1,7 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import {
   assertNoPreexistingE2EStack,
   runManagedE2E,
@@ -9,6 +11,21 @@ import {
   type RunnerProcess,
   type SignalRegistrar,
 } from './run.js'
+
+test('production build validates course content and images package the private loader with runtime course assets', () => {
+  const packageJson = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { scripts: Record<string, string> }
+  const apiDockerfile = readFileSync(resolve('Dockerfile.api'), 'utf8')
+  const webDockerfile = readFileSync(resolve('Dockerfile.web'), 'utf8')
+  const runner = readFileSync(resolve('tests/e2e/run.ts'), 'utf8')
+
+  assert.match(packageJson.scripts.build, /^npm run validate:course-content && /u)
+  assert.match(apiDockerfile, /COPY packages\/course-content\/package\.json packages\/course-content\/package\.json/u)
+  assert.match(apiDockerfile, /npm run build -w @hanzi\/course-content/u)
+  assert.match(apiDockerfile, /packages\/course-content\/dist/u)
+  assert.match(apiDockerfile, /content\/courses/u)
+  assert.match(webDockerfile, /apps\/web\/public\/course-media/u)
+  assert.match(runner, /playwrightCli, \['test', \.\.\.process\.argv\.slice\(2\)\]/u)
+})
 
 function deferred<T>(): { promise: Promise<T>; resolve: (value: T) => void } {
   let resolve = (_value: T): void => undefined

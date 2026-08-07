@@ -11,13 +11,14 @@ let alive = true
 let controller: AbortController | null = null
 const courseId = computed(() => String(route.params.courseId))
 const plannedLessonCount = computed(() => store.course?.stages.reduce((total, stage) => total + stage.lessons.length, 0) ?? 0)
+const lessonStatus = (lessonId: string) => store.progress?.lessons.find((lesson) => lesson.lessonId === lessonId)?.status
 
 async function load(): Promise<void> {
   controller?.abort()
   const request = new AbortController()
   controller = request
   pageError.value = null
-  try { await store.loadCourse(courseId.value, request.signal) } catch (cause) {
+  try { await store.loadCourse(courseId.value, request.signal); try { await store.loadProgress(courseId.value, request.signal) } catch { /* A learner can view a course before enrolling. */ } } catch (cause) {
     if (alive && !request.signal.aborted && !(cause instanceof CourseContextInvalidated)) pageError.value = 'Không thể tải lộ trình khóa học. Vui lòng thử lại.'
   }
 }
@@ -45,6 +46,7 @@ onBeforeUnmount(() => { alive = false; controller?.abort() })
           <li v-for="lesson in stage.lessons" :key="lesson.id">
             <RouterLink v-if="lesson.available" :data-testid="`lesson-card-${lesson.id}`" class="lesson-card lesson-card--open" :to="{ name: 'course-lesson', params: { courseId, lessonId: lesson.id } }">
               <span class="lesson-card__number">Bài {{ lesson.order }}</span><strong>{{ lesson.titleVi }}</strong><span>Mở bài học <span aria-hidden="true">→</span></span>
+              <span v-if="lessonStatus(lesson.id) === 'MASTERED'">Nắm vững</span>
             </RouterLink>
             <article v-else :data-testid="`lesson-card-${lesson.id}`" class="lesson-card">
               <span class="lesson-card__number">Bài {{ lesson.order }}</span><strong>{{ lesson.titleVi }}</strong><span data-testid="coming-soon" class="lesson-card__soon">Sắp bổ sung</span>

@@ -694,6 +694,31 @@ describe('WritingPage queue and entry states', () => {
 })
 
 describe('WritingPage lifecycle ownership', () => {
+  it('awaits the real store completion response before leaving an exact-character writing target', async () => {
+    const closing = deferred<Response>()
+    const closePath = `/api/v1/study/sessions/${sessionId}/complete`
+    const { fetchMock } = installBackend({
+      hook: (path) => path === closePath ? closing.promise : undefined,
+    })
+    const { router, study, wrapper } = await mountPage(`/write/${deckId}?character=你`)
+    expect(wrapper.get('[data-testid="writing-character"]').text()).toBe('你')
+
+    const navigation = router.push('/next')
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe(`/write/${deckId}?character=你`)
+    expect(requestCalls(fetchMock, closePath)).toHaveLength(1)
+    expect(study.activeSession?.endedAt).toBeNull()
+
+    closing.resolve(json({ ...session(), endedAt: now, durationSeconds: 1 }))
+    await navigation
+    await flushPromises()
+
+    expect(router.currentRoute.value.path).toBe('/next')
+    expect(requestCalls(fetchMock, closePath)).toHaveLength(1)
+    expect(study.activeSession?.endedAt).toBe(now)
+  })
+
   it.each(writingPageLifecycleRepetitions)(
     'waits for an accepted pending start on route leave and closes that exact session normally (repetition %i)',
     async () => {

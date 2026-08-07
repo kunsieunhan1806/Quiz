@@ -46,6 +46,7 @@ describe('course store', () => {
       version: 1,
       operations: [{ courseId: 'hsk1', lessonId: 'lesson-1', stepId: 'step-1', expectedRevision: 0, body: { completed: true, state: { tab: 'vocab' } } }],
     })
+    expect(store.syncStatus).toBe('PENDING')
   })
 
   it('does not retain a pending enrolled progress response after the authenticated user changes', async () => {
@@ -125,6 +126,26 @@ describe('course store', () => {
 
     await expect((store as typeof store & { completeCourseSession(expectedId: string): Promise<unknown> }).completeCourseSession('40000000-0000-4000-8000-000000000099')).rejects.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('publishes the server assessment revision before saving the next answer', async () => {
+    const attemptId = '50000000-0000-4000-8000-000000000001'
+    const optionA = '60000000-0000-4000-8000-000000000001'
+    const optionB = '60000000-0000-4000-8000-000000000002'
+    const question = (index: number) => ({ id: `70000000-0000-4000-8000-00000000000${index + 1}`, index, kind: 'READING', prompt: `Question ${index + 1}`, options: [{ id: optionA, text: 'A' }, { id: optionB, text: 'B' }], selectedOptionId: null, revision: 0 })
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify({ attemptId, courseId: 'hsk1', courseVersion: 1, lessonId: 'lesson-1', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [question(0), question(1)], serverNow: '2026-08-08T00:00:00.000Z' }), { headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ attemptId, questionIndex: 0, selectedOptionId: optionA, revision: 1, answeredAt: '2026-08-08T00:00:01.000Z', serverNow: '2026-08-08T00:00:01.000Z' }), { headers: { 'content-type': 'application/json' } }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ attemptId, questionIndex: 1, selectedOptionId: optionB, revision: 2, answeredAt: '2026-08-08T00:00:02.000Z', serverNow: '2026-08-08T00:00:02.000Z' }), { headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+    await store.startAssessment('hsk1', 'lesson-1')
+
+    await store.saveAssessmentAnswer(attemptId, 0, { expectedRevision: store.assessment!.revision, selectedOptionId: optionA })
+    expect(store.assessment?.revision).toBe(1)
+    await store.saveAssessmentAnswer(attemptId, 1, { expectedRevision: store.assessment!.revision, selectedOptionId: optionB })
+
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[2]?.[1]?.body))).toMatchObject({ expectedRevision: 1 })
+    expect(store.assessment?.revision).toBe(2)
   })
 
   it('sanitizes a malicious backend failure when starting a course session', async () => {

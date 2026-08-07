@@ -4,7 +4,12 @@ import { prisma } from './db/prisma.js'
 import { createShutdownHandler } from './shutdown.js'
 
 const env = loadEnv()
-const app = await buildApp({ jwtAccessSecret: env.jwtAccessSecret, nodeEnv: env.nodeEnv })
+const app = await buildApp({
+  jwtAccessSecret: env.jwtAccessSecret,
+  nodeEnv: env.nodeEnv,
+  authRegisterRateLimitMax: env.authRegisterRateLimitMax,
+  authRefreshRateLimitMax: env.authRefreshRateLimitMax,
+})
 const shutdown = createShutdownHandler({
   close: () => app.close(),
   disconnect: () => prisma.$disconnect(),

@@ -17,6 +17,12 @@ describe('GET /api/health', () => {
 })
 
 describe('loadEnv', () => {
+  const validEnv = {
+    DATABASE_URL: 'postgresql://localhost/hanzi',
+    TEST_DATABASE_URL: 'postgresql://localhost/hanzi_test',
+    JWT_ACCESS_SECRET: 'unit-health-secret-with-at-least-32-characters',
+  }
+
   it('rejects JWT access secrets shorter than 32 characters', () => {
     expect(() =>
       loadEnv({
@@ -37,5 +43,27 @@ describe('loadEnv', () => {
       TEST_DATABASE_URL: 'postgresql://localhost/hanzi_test',
       JWT_ACCESS_SECRET: jwtAccessSecret,
     })).toThrow('JWT_ACCESS_SECRET must be a securely generated value')
+  })
+
+  it('keeps production auth budgets by default and accepts bounded isolated overrides', () => {
+    expect(loadEnv(validEnv)).toMatchObject({
+      authRegisterRateLimitMax: 5,
+      authRefreshRateLimitMax: 10,
+    })
+    expect(loadEnv({
+      ...validEnv,
+      AUTH_REGISTER_RATE_LIMIT_MAX: '10',
+      AUTH_REFRESH_RATE_LIMIT_MAX: '20',
+    })).toMatchObject({
+      authRegisterRateLimitMax: 10,
+      authRefreshRateLimitMax: 20,
+    })
+  })
+
+  it.each(['0', '-1', '1.5', '101', 'many'])('rejects invalid auth rate-limit override %s', (value) => {
+    expect(() => loadEnv({ ...validEnv, AUTH_REGISTER_RATE_LIMIT_MAX: value }))
+      .toThrow('AUTH_REGISTER_RATE_LIMIT_MAX must be an integer between 1 and 100')
+    expect(() => loadEnv({ ...validEnv, AUTH_REFRESH_RATE_LIMIT_MAX: value }))
+      .toThrow('AUTH_REFRESH_RATE_LIMIT_MAX must be an integer between 1 and 100')
   })
 })

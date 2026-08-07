@@ -17,6 +17,7 @@ const questionToken = 'A'.repeat(43)
 const selectedOptionId = '50000000-0000-4000-8000-000000000001'
 const retryKey = '60000000-0000-4000-8000-000000000001'
 
+// eslint-disable-next-line no-constant-condition
 if (false) {
   // @ts-expect-error COURSE sessions require an explicit null deckId
   studyApi.startSession({ mode: 'COURSE' })

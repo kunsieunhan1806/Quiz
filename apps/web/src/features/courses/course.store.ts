@@ -45,6 +45,7 @@ export const useCourseStore = defineStore('courses', () => {
   const assessment = ref<CourseAssessmentAttemptResponse | null>(null)
   const assessmentResult = ref<CourseAssessmentResultResponse | null>(null)
   const courseSession = ref<StudySessionDto | null>(null)
+  const syncStatus = ref<'IDLE' | 'PENDING' | 'SAVED'>('IDLE')
   const loading = ref(false)
   const error = ref<string | null>(null)
   const ownerId = ref(auth.user?.id ?? null)
@@ -76,7 +77,7 @@ export const useCourseStore = defineStore('courses', () => {
   }
   function clearMemory(): void {
     catalog.value = []; course.value = null; lesson.value = null; progress.value = null
-    assessment.value = null; assessmentResult.value = null; courseSession.value = null
+    assessment.value = null; assessmentResult.value = null; courseSession.value = null; syncStatus.value = 'IDLE'
     loading.value = false; error.value = null; sessionCompletion = null; sessionStart = null; sessionCompleted = false; sessionGeneration += 1
     queue = null; queueCourseId = null
   }
@@ -129,6 +130,7 @@ export const useCourseStore = defineStore('courses', () => {
     if (queue && queueCourseId === courseId) return queue
     queue = createCourseSyncQueue(localStorage, value.userId, courseId)
     queueCourseId = courseId
+    syncStatus.value = queue.read().length > 0 ? 'PENDING' : 'IDLE'
     removeOnlineListener()
     if (typeof window !== 'undefined') {
       const listener = (): void => {
@@ -249,7 +251,7 @@ export const useCourseStore = defineStore('courses', () => {
       }, signal)
     } catch (cause) {
       if (!current(value)) throw cause
-      if (offline(cause)) { activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key)); return null }
+      if (offline(cause)) { activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key)); syncStatus.value = 'PENDING'; return null }
       throw cause
     }
   }
@@ -265,7 +267,7 @@ export const useCourseStore = defineStore('courses', () => {
         if (cause instanceof CourseApiError && cause.code === 'COURSE_PROGRESS_STALE') throw new CourseSyncConflict()
         throw cause
       }
-    }), signal)
+    }), signal).then((result) => { syncStatus.value = result.remaining > 0 ? 'PENDING' : 'SAVED'; return result })
   }
   async function startAssessment(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseAssessmentAttemptResponse> {
     return run(async (requestSignal, value) => {
@@ -278,6 +280,7 @@ export const useCourseStore = defineStore('courses', () => {
       const result = await courseApi.saveAssessmentAnswer(attemptId, questionIndex, input, crypto.randomUUID().toLowerCase(), requestSignal)
       assertCurrent(value)
       if (assessment.value?.attemptId === attemptId) {
+        assessment.value.revision = result.revision
         const question = assessment.value.questions[questionIndex]
         if (question) { question.selectedOptionId = result.selectedOptionId; question.revision = result.revision }
       }
@@ -293,5 +296,5 @@ export const useCourseStore = defineStore('courses', () => {
     return result
   }
 
-  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, loading, error, loadCatalog, loadCourse, loadProgress, loadLesson, enroll, startCourseSession, completeCourseSession, abandonCourseSession, clearAssessment, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
+  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, syncStatus, loading, error, loadCatalog, loadCourse, loadProgress, loadLesson, enroll, startCourseSession, completeCourseSession, abandonCourseSession, clearAssessment, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
 })

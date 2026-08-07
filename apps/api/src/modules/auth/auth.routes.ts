@@ -20,7 +20,7 @@ const cookieMaxAge = 30 * 24 * 60 * 60
 
 export async function registerAuthRoutes(
   app: FastifyInstance,
-  options: { nodeEnv: string },
+  options: { nodeEnv: string; registerRateLimitMax: number; refreshRateLimitMax: number },
 ): Promise<void> {
   const service = new AuthService(
     new AuthRepository(prisma),
@@ -36,7 +36,7 @@ export async function registerAuthRoutes(
 
   app.post('/api/v1/auth/register', {
     schema: { body: registerBody },
-    config: { rateLimit: { max: 5, timeWindow: '15 minutes' } },
+    config: { rateLimit: { max: options.registerRateLimitMax, timeWindow: '15 minutes' } },
   }, async (request, reply) => {
     const result = await service.register(request.body as typeof registerBody.static)
     reply.setCookie('hanzi_refresh', result.refreshToken, refreshCookie)
@@ -53,7 +53,7 @@ export async function registerAuthRoutes(
   })
 
   app.post('/api/v1/auth/refresh', {
-    config: { rateLimit: { max: 10, timeWindow: '1 minute' } },
+    config: { rateLimit: { max: options.refreshRateLimitMax, timeWindow: '1 minute' } },
   }, async (request, reply) => {
     const refreshToken = request.cookies.hanzi_refresh
     if (!refreshToken) {
