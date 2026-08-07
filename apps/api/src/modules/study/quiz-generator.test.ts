@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import {
   generateDeckQuiz,
@@ -30,6 +31,13 @@ describe('generateDeckQuiz', () => {
     expect(ordering(first)).toEqual(ordering(second))
     expect(ordering(first)).not.toEqual(ordering(anotherSession))
     expect(new Set(first.map((question) => `${question.type}:${question.cardId}`)).size).toBe(12)
+  })
+
+  it('preserves the complete deterministic quiz bytes while the seeded random code moves', () => {
+    const questions = generateDeckQuiz(cards, generationOptions(sessionId, 12))
+
+    expect(createHash('sha256').update(JSON.stringify(questions)).digest('hex'))
+      .toBe('0e19a00ea093676ea9b71cdcc2753d3b69d657477e960fa4d6158ed0df1b9b3e')
   })
 
   it('returns exactly the requested count up to the eligible card/type pairs', () => {
