@@ -241,7 +241,7 @@ function isRetryableTransactionConflict(error: unknown): boolean {
 
 function normalizeDriverTransactionConflict(error: unknown): unknown {
   if (isRetryableTransactionConflict(error)) return error
-  if (!isDriverTransactionConflict(error) && !isRawSerializableConflict(error)) return error
+  if (!isDriverTransactionConflict(error)) return error
   return new Prisma.PrismaClientKnownRequestError(error.message, {
     code: 'P2034',
     clientVersion: Prisma.prismaVersion.client,
@@ -250,11 +250,15 @@ function normalizeDriverTransactionConflict(error: unknown): unknown {
 
 function isDriverTransactionConflict(
   error: unknown,
-): error is Error & { name: 'DriverAdapterError'; cause: { kind: 'TransactionWriteConflict' } } {
+): error is Error & {
+  name: 'DriverAdapterError'
+  cause: { kind: 'TransactionWriteConflict'; originalCode: '40001' }
+} {
   if (!(error instanceof Error) || error.name !== 'DriverAdapterError') return false
   const cause = (error as Error & { cause?: unknown }).cause
   return !!cause && typeof cause === 'object'
     && (cause as Record<string, unknown>).kind === 'TransactionWriteConflict'
+    && (cause as Record<string, unknown>).originalCode === '40001'
 }
 
 async function retryableRowLock<T>(lock: () => Promise<T>): Promise<T> {

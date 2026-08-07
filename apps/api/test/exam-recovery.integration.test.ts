@@ -250,6 +250,67 @@ describe('practice exam recovery and transaction policy', () => {
     expect(ordinarySleeps).toEqual([])
   })
 
+  it('never retries unverified adapter conflicts or raw conflicts outside a row-lock wrapper', async () => {
+    const cases = [
+      driverAdapterError(),
+      driverAdapterError('40P01'),
+      rawLockError('40001', 'TransactionWriteConflict'),
+    ]
+
+    for (const error of cases) {
+      const sleeps: number[] = []
+      const client = {
+        $transaction: vi.fn(async () => { throw error }),
+      } as unknown as PrismaClient
+      const repository = new ExamRepository(client, {
+        sleep: async (milliseconds) => { sleeps.push(milliseconds) },
+      })
+
+      await expect(repository.transaction(async () => 'unreachable')).rejects.toBe(error)
+      expect(client.$transaction).toHaveBeenCalledTimes(1)
+      expect(sleeps).toEqual([])
+    }
+  })
+
+  it.each([
+    { stage: 'connect', expectedRollback: false },
+    { stage: 'BEGIN', expectedRollback: false },
+    { stage: 'lock query setup', expectedRollback: true },
+  ])('closes a lock-probe client when $stage fails before return', async ({ stage, expectedRollback }) => {
+    const failure = new Error(`${stage} failed`)
+    const client = {
+      connect: vi.fn(() => stage === 'connect' ? Promise.reject(failure) : Promise.resolve()),
+      query: vi.fn((sql: string) => {
+        if (stage === 'BEGIN' && sql === 'BEGIN') return Promise.reject(failure)
+        if (stage === 'lock query setup' && sql.includes('FOR UPDATE')) throw failure
+        return Promise.resolve({ rows: [] })
+      }),
+      end: vi.fn(async () => {}),
+    }
+
+    await expect(startLockProbe(
+      'User', randomUUID(), () => client as unknown as Client,
+    )).rejects.toBe(failure)
+    expect(client.query.mock.calls.some(([sql]) => sql === 'ROLLBACK')).toBe(expectedRollback)
+    expect(client.end).toHaveBeenCalledOnce()
+  })
+
+  it('closes one lock-probe transaction only once when close is repeated', async () => {
+    const client = {
+      connect: vi.fn(async () => {}),
+      query: vi.fn(async () => ({ rows: [] })),
+      end: vi.fn(async () => {}),
+    }
+    const probe = await startLockProbe(
+      'User', randomUUID(), () => client as unknown as Client,
+    )
+
+    await Promise.all([probe.close(), probe.close()])
+
+    expect(client.query.mock.calls.filter(([sql]) => sql === 'ROLLBACK')).toHaveLength(1)
+    expect(client.end).toHaveBeenCalledOnce()
+  })
+
   it('surfaces bounded P2034 exhaustion through the safe API envelope without ledger residue', async () => {
     const sleeps: number[] = []
     const transaction = vi.fn(async () => { throw p2034() })
@@ -283,7 +344,24 @@ describe('practice exam recovery and transaction policy', () => {
     const attemptedKeys: string[] = []
     const sleeps: number[] = []
     const rollbackResidue: number[] = []
-    const repository = new ExamRepository(prisma, {
+    const concurrentKey = randomUUID()
+    const concurrentMutationId = randomUUID()
+    const concurrent = new Client({ connectionString: process.env.TEST_DATABASE_URL })
+    const observedConflicts: unknown[] = []
+    const observedClient = {
+      $transaction: async (
+        run: (transaction: Prisma.TransactionClient) => Promise<unknown>,
+        options: { isolationLevel: Prisma.TransactionIsolationLevel },
+      ) => {
+        try {
+          return await prisma.$transaction(run, options)
+        } catch (error) {
+          observedConflicts.push(error)
+          throw error
+        }
+      },
+    } as unknown as PrismaClient
+    const repository = new ExamRepository(observedClient, {
       sleep: async (milliseconds) => {
         sleeps.push(milliseconds)
         rollbackResidue.push(await prisma.examMutation.count({
@@ -291,30 +369,68 @@ describe('practice exam recovery and transaction policy', () => {
         }))
       },
     })
-    const result = await repository.transaction(async (transaction) => {
-      const key = randomUUID()
-      attemptedKeys.push(key)
-      await repository.createMutation(transaction, {
-        userId: fixture.userId,
-        attemptId: fixture.attemptId,
-        kind: 'PLAY',
-        questionIndex: 0,
-        idempotencyKey: key,
-        requestHash: 'd'.repeat(64),
-        canonicalStatus: 409,
-        canonicalOutcome: { code: 'EXAM_PLAY_LIMIT', message: 'Listening play limit reached', details: null },
+    let concurrentTransaction = false
+    let result: string
+    await concurrent.connect()
+    try {
+      await concurrent.query('BEGIN ISOLATION LEVEL SERIALIZABLE')
+      concurrentTransaction = true
+      await concurrent.query(
+        `SELECT count(*) FROM "ExamMutation"
+         WHERE "userId" = $1 AND kind = 'PLAY' AND "questionIndex" = 0`,
+        [fixture.userId],
+      )
+      result = await repository.transaction(async (transaction) => {
+        const key = randomUUID()
+        attemptedKeys.push(key)
+        await transaction.$queryRaw(Prisma.sql`
+          SELECT count(*)::int AS count FROM "ExamMutation"
+          WHERE "userId" = ${fixture.userId}::uuid AND kind = 'PLAY' AND "questionIndex" = 0
+        `)
+        await repository.createMutation(transaction, {
+          userId: fixture.userId,
+          attemptId: fixture.attemptId,
+          kind: 'PLAY',
+          questionIndex: 0,
+          idempotencyKey: key,
+          requestHash: 'd'.repeat(64),
+          canonicalStatus: 409,
+          canonicalOutcome: { code: 'EXAM_PLAY_LIMIT', message: 'Listening play limit reached', details: null },
+        })
+        if (attemptedKeys.length === 1) {
+          await concurrent.query(
+            `INSERT INTO "ExamMutation"
+              (id, "userId", "attemptId", kind, "questionIndex", "idempotencyKey",
+               "requestHash", "canonicalStatus", "canonicalOutcome")
+             VALUES ($1::uuid, $2::uuid, $3::uuid, 'PLAY', 0, $4::uuid, $5, 409, $6::jsonb)`,
+            [
+              concurrentMutationId,
+              fixture.userId,
+              fixture.attemptId,
+              concurrentKey,
+              'e'.repeat(64),
+              JSON.stringify({ code: 'EXAM_PLAY_LIMIT', message: 'Listening play limit reached', details: null }),
+            ],
+          )
+          await concurrent.query('COMMIT')
+          concurrentTransaction = false
+        }
+        return key
       })
-      if (attemptedKeys.length === 1) {
-        await transaction.$executeRawUnsafe(
-          `DO $$ BEGIN RAISE EXCEPTION 'forced serialization conflict'
-            USING ERRCODE = '40001'; END $$`,
-        )
+    } finally {
+      if (concurrentTransaction) {
+        try { await concurrent.query('ROLLBACK') } catch {}
       }
-      return key
-    })
+      await concurrent.end()
+    }
 
     expect(result).toBe(attemptedKeys[1])
     expect(attemptedKeys).toHaveLength(2)
+    expect(observedConflicts).toHaveLength(1)
+    expect(observedConflicts[0]).toMatchObject({
+      name: 'DriverAdapterError',
+      cause: { kind: 'TransactionWriteConflict', originalCode: '40001' },
+    })
     expect(sleeps).toEqual([10])
     expect(rollbackResidue).toEqual([0])
     expect(await prisma.examMutation.count({
@@ -323,20 +439,27 @@ describe('practice exam recovery and transaction policy', () => {
     expect(await prisma.examMutation.count({
       where: { userId: fixture.userId, idempotencyKey: attemptedKeys[1] },
     })).toBe(1)
+    expect(await prisma.examMutation.count({
+      where: { userId: fixture.userId, idempotencyKey: concurrentKey },
+    })).toBe(1)
   }, 15_000)
 
-  it('serializes ten same-key starts to one attempt and one immutable ledger row', async () => {
+  it('locks User before an existing START mutation and replays one immutable result ten times', async () => {
     let app: FastifyInstance | undefined
     for (let iteration = 0; iteration < 10; iteration += 1) {
       if (!app || iteration % 4 === 0) app = (await advancingApp(apps)).app
       const learner = await registerLearner(app, `exam-race-start-${iteration}`)
       const key = randomUUID()
-      const [first, replay] = await blockedPair(
-        'User', learner.id,
-        () => startExam(app, learner.accessToken, key),
+      const first = await startExam(app, learner.accessToken, key)
+      expect(first.statusCode, first.body).toBe(201)
+      const mutation = await prisma.examMutation.findUniqueOrThrow({
+        where: { userId_idempotencyKey: { userId: learner.id, idempotencyKey: key } },
+      })
+      const replay = await blockedStartReplay(
+        learner.id,
+        mutation.id,
         () => startExam(app, learner.accessToken, key),
       )
-      expect(first.statusCode, first.body).toBe(201)
       expect(replay.statusCode, replay.body).toBe(201)
       expectCanonicalReplay(first, replay)
       expect(await prisma.examAttempt.count({ where: { userId: learner.id } })).toBe(1)
@@ -745,6 +868,35 @@ async function blockedPair<T>(
   return responses
 }
 
+async function blockedStartReplay<T>(
+  userId: string,
+  mutationId: string,
+  request: () => PromiseLike<T>,
+): Promise<T> {
+  let response: T | undefined
+  await withRowBlocker('ExamMutation', mutationId, async (blocker, blockerPid, track) => {
+    const pending = track(request())
+    let userProbe: LockProbe | undefined
+    try {
+      const mutationWait = expectDirectWait(
+        await waitForLockWaitDetails(blockerPid, 1), 'ExamMutation', blockerPid,
+      )
+      userProbe = await startLockProbe('User', userId)
+      expectDirectWait(await waitForLockWaitDetails(blockerPid, 2), 'User', mutationWait.pid)
+      await blocker.query('COMMIT')
+      response = await pending
+      await userProbe.close()
+    } catch (error) {
+      try { await blocker.query('ROLLBACK') } catch {}
+      if (userProbe) await Promise.allSettled([userProbe.close()])
+      await Promise.allSettled([pending])
+      throw error
+    }
+  })
+  if (response === undefined) throw new Error('Blocked start replay did not settle')
+  return response
+}
+
 async function blockedAnswerPair<T>(
   attemptId: string,
   answerId: string,
@@ -825,18 +977,41 @@ type LockProbe = {
   close(): Promise<void>
 }
 
-async function startLockProbe(table: StudyLockTable, rowId: string): Promise<LockProbe> {
-  const client = new Client({ connectionString: process.env.TEST_DATABASE_URL })
-  await client.connect()
-  await client.query('BEGIN')
-  const settled = client.query(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, [rowId])
-  return {
-    async close() {
-      try { await settled } finally {
+async function startLockProbe(
+  table: StudyLockTable,
+  rowId: string,
+  createClient: () => Client = () => new Client({ connectionString: process.env.TEST_DATABASE_URL }),
+): Promise<LockProbe> {
+  const client = createClient()
+  let began = false
+  let cleanupPromise: Promise<void> | undefined
+  const cleanup = () => {
+    cleanupPromise ??= (async () => {
+      if (began) {
+        began = false
         try { await client.query('ROLLBACK') } catch {}
-        try { await client.end() } catch {}
       }
-    },
+      try { await client.end() } catch {}
+    })()
+    return cleanupPromise
+  }
+  try {
+    await client.connect()
+    await client.query('BEGIN')
+    began = true
+    const settled = client.query(`SELECT id FROM "${table}" WHERE id = $1 FOR UPDATE`, [rowId])
+    let closePromise: Promise<void> | undefined
+    return {
+      close() {
+        closePromise ??= (async () => {
+          try { await settled } finally { await cleanup() }
+        })()
+        return closePromise
+      },
+    }
+  } catch (error) {
+    await cleanup()
+    throw error
   }
 }
 
@@ -890,6 +1065,16 @@ function rawLockError(originalCode: string, kind: string): Prisma.PrismaClientKn
       },
     },
   })
+}
+
+function driverAdapterError(originalCode?: string): Error {
+  const error = new Error('driver transaction conflict')
+  error.name = 'DriverAdapterError'
+  ;(error as Error & { cause?: unknown }).cause = {
+    kind: 'TransactionWriteConflict',
+    ...(originalCode ? { originalCode } : {}),
+  }
+  return error
 }
 
 function startExam(app: FastifyInstance, accessToken: string, key = randomUUID()) {
