@@ -92,6 +92,31 @@ describe('course store', () => {
     expect(vi.mocked(fetch).mock.calls[1]?.[0]).toBe(`/api/v1/study/sessions/${session.id}/complete`)
   })
 
+  it('abandons only its expected open course session without completing it', async () => {
+    const session = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(session), { headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+    await store.startCourseSession()
+
+    ;(store as typeof store & { abandonCourseSession(expectedId?: string): void }).abandonCourseSession(session.id)
+
+    expect(store.courseSession).toBeNull()
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not abandon a newer course session when an old route tears down', async () => {
+    const oldSession = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
+    const newSession = { ...oldSession, id: '40000000-0000-4000-8000-000000000002' }
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(oldSession), { headers: { 'content-type': 'application/json' } })).mockResolvedValueOnce(new Response(JSON.stringify(newSession), { headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+    await store.startCourseSession()
+    ;(store as typeof store & { abandonCourseSession(expectedId?: string): void }).abandonCourseSession(oldSession.id)
+    await store.startCourseSession()
+    ;(store as typeof store & { abandonCourseSession(expectedId?: string): void }).abandonCourseSession(oldSession.id)
+
+    expect(store.courseSession?.id).toBe(newSession.id)
+  })
+
   it('sanitizes a malicious backend failure when starting a course session', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'Bearer secret /private/source', details: { token: 'secret' }, requestId: 'leak' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
     const store = useCourseStore()

@@ -271,6 +271,13 @@ afterEach(async () => {
 })
 
 describe('WritingPage queue and entry states', () => {
+  it('uses a valid requested CJK character as the only practice target', async () => {
+    installBackend()
+    const { wrapper } = await mountPage(`/write/${deckId}?character=好`)
+
+    expect(wrapper.get('[data-testid="writing-character"]').text()).toBe('好')
+    expect(wrapper.get('[data-testid="writing-progress-copy"]').text()).toContain('1 / 1')
+  })
   it('builds one ordered queue entry per unique CJK character using its first source card', async () => {
     const { fetchMock } = installBackend()
     const { wrapper } = await mountPage()

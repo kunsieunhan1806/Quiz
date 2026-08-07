@@ -31,6 +31,10 @@ const auth = useAuthStore()
 const decks = useDeckStore()
 const study = useStudyStore()
 const deckId = computed(() => String(route.params.deckId ?? ''))
+const requestedCharacter = computed(() => {
+  const value = route.query.character
+  return typeof value === 'string' && Array.from(value).length === 1 && /\p{Script=Han}/u.test(value) ? value : null
+})
 const deckSnapshot = ref<DeckDetail | null>(null)
 const queue = ref<WritingQueueEntry[]>([])
 const currentIndex = ref(0)
@@ -62,7 +66,7 @@ let teardownRequested = false
 const currentEntry = computed(() => queue.value[currentIndex.value] ?? null)
 const processedItems = computed(() => currentIndex.value + (committed.value ? 1 : 0))
 
-function createQueue(deck: DeckDetail): WritingQueueEntry[] {
+function createQueue(deck: DeckDetail, requested: string | null): WritingQueueEntry[] {
   const seen = new Set<string>()
   const entries: WritingQueueEntry[] = []
   for (const card of deck.cards) {
@@ -72,7 +76,7 @@ function createQueue(deck: DeckDetail): WritingQueueEntry[] {
       entries.push({ character, card })
     }
   }
-  return entries
+  return requested ? entries.filter((entry) => entry.character === requested) : entries
 }
 
 function isCurrent(expectedGeneration: number, expectedDeckId: string): boolean {
@@ -82,6 +86,7 @@ function isCurrent(expectedGeneration: number, expectedDeckId: string): boolean 
 async function initialize(): Promise<void> {
   const expectedGeneration = ++generation
   const expectedDeckId = deckId.value
+  const expectedCharacter = requestedCharacter.value
   controller?.abort(new DOMException('Writing route changed', 'AbortError'))
   controller = new AbortController()
   deckSnapshot.value = null
@@ -106,7 +111,7 @@ async function initialize(): Promise<void> {
   try {
     const loadedDeck = await decks.load(expectedDeckId, controller.signal)
     if (!isCurrent(expectedGeneration, expectedDeckId)) return
-    const nextQueue = createQueue(loadedDeck)
+    const nextQueue = createQueue(loadedDeck, expectedCharacter)
     deckSnapshot.value = loadedDeck
     queue.value = nextQueue
     if (nextQueue.length === 0) {
@@ -368,7 +373,7 @@ onBeforeRouteUpdate(async (to) => {
   return true
 })
 
-watch(deckId, () => { void initialize() }, { immediate: true })
+watch([deckId, requestedCharacter], () => { void initialize() }, { immediate: true })
 
 watch(() => auth.user?.id ?? null, (userId) => {
   if (!alive) return

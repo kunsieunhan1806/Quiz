@@ -54,9 +54,13 @@ export const useCourseStore = defineStore('courses', () => {
   let queueCourseId: string | null = null
   let onlineListener: (() => void) | null = null
   let sessionCompletion: Promise<StudySessionDto> | null = null
+  let sessionStart: Promise<StudySessionDto> | null = null
   let sessionCompleted = false
+  let sessionGeneration = 0
   let progressRequestVersion = 0
   let progressController: AbortController | null = null
+  let lessonRequestVersion = 0
+  let lessonController: AbortController | null = null
   const controllers = new Set<AbortController>()
 
   function context(): UserContext {
@@ -73,7 +77,7 @@ export const useCourseStore = defineStore('courses', () => {
   function clearMemory(): void {
     catalog.value = []; course.value = null; lesson.value = null; progress.value = null
     assessment.value = null; assessmentResult.value = null; courseSession.value = null
-    loading.value = false; error.value = null; sessionCompletion = null; sessionCompleted = false
+    loading.value = false; error.value = null; sessionCompletion = null; sessionStart = null; sessionCompleted = false; sessionGeneration += 1
     queue = null; queueCourseId = null
   }
   function removeOnlineListener(): void {
@@ -83,8 +87,11 @@ export const useCourseStore = defineStore('courses', () => {
   function reset(): void {
     generation += 1
     progressRequestVersion += 1
+    lessonRequestVersion += 1
     progressController?.abort(new CourseContextInvalidated())
     progressController = null
+    lessonController?.abort(new CourseContextInvalidated())
+    lessonController = null
     for (const controller of controllers) controller.abort(new CourseContextInvalidated())
     controllers.clear()
     removeOnlineListener()
@@ -161,10 +168,19 @@ export const useCourseStore = defineStore('courses', () => {
       if (progressController === requestController) progressController = null
     })
   }
+  function clearAssessment(): void { assessment.value = null; assessmentResult.value = null }
   async function loadLesson(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseLessonResponse> {
+    const requestVersion = ++lessonRequestVersion
+    lessonController?.abort(new CourseContextInvalidated())
+    const requestController = new AbortController(); lessonController = requestController
+    const abort = (): void => requestController.abort(signal?.reason)
+    if (signal?.aborted) abort(); else signal?.addEventListener('abort', abort, { once: true })
+    clearAssessment(); lesson.value = null
     return run(async (requestSignal, value) => {
-      const result = await courseApi.lesson(courseId, lessonId, requestSignal); assertCurrent(value); lesson.value = result; return result
-    }, signal)
+      const result = await courseApi.lesson(courseId, lessonId, requestSignal); assertCurrent(value)
+      if (requestVersion !== lessonRequestVersion || lessonController !== requestController) throw new CourseContextInvalidated()
+      lesson.value = result; return result
+    }, requestController.signal).finally(() => { signal?.removeEventListener('abort', abort); if (lessonController === requestController) lessonController = null })
   }
   async function enroll(courseId: string, signal?: AbortSignal): Promise<CourseProgressResponse> {
     return run(async (requestSignal, value) => {
@@ -173,14 +189,29 @@ export const useCourseStore = defineStore('courses', () => {
   }
   async function startCourseSession(signal?: AbortSignal): Promise<StudySessionDto> {
     if (courseSession.value && !sessionCompleted) return courseSession.value
-    return run(async (requestSignal, value) => {
+    if (sessionStart) return sessionStart
+    const expectedGeneration = sessionGeneration
+    const request = run(async (requestSignal, value) => {
       let result: StudySessionDto
       try { result = await studyApi.startSession({ mode: 'COURSE', deckId: null }, requestSignal) } catch (cause) {
         if (isAbort(cause)) throw cause
         throw new CourseSessionError('COURSE_SESSION_START_FAILED')
       }
-      assertCurrent(value); courseSession.value = result; sessionCompleted = false; return result
+      assertCurrent(value)
+      if (expectedGeneration !== sessionGeneration) throw new CourseContextInvalidated()
+      courseSession.value = result; sessionCompleted = false; return result
     }, signal)
+    sessionStart = request
+    return request.finally(() => { if (sessionStart === request) sessionStart = null })
+  }
+  function abandonCourseSession(expectedId?: string): void {
+    if (expectedId && courseSession.value?.id !== expectedId) return
+    sessionGeneration += 1
+    if (!expectedId || courseSession.value?.id === expectedId) {
+      courseSession.value = null
+      sessionCompleted = false
+      sessionCompletion = null
+    }
   }
   function completeCourseSession(signal?: AbortSignal): Promise<StudySessionDto | null> {
     if (!courseSession.value || sessionCompleted) return Promise.resolve(courseSession.value)
@@ -258,5 +289,5 @@ export const useCourseStore = defineStore('courses', () => {
     return result
   }
 
-  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, loading, error, loadCatalog, loadCourse, loadProgress, loadLesson, enroll, startCourseSession, completeCourseSession, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
+  return { catalog, course, lesson, progress, assessment, assessmentResult, courseSession, loading, error, loadCatalog, loadCourse, loadProgress, loadLesson, enroll, startCourseSession, completeCourseSession, abandonCourseSession, clearAssessment, saveStep, startAssessment, saveAssessmentAnswer, submitAssessment, flushPending, reset }
 })

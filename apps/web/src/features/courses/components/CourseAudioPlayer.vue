@@ -7,10 +7,12 @@ const playing = ref(false)
 const rate = ref<0.75 | 1>(1)
 const transcriptOpen = ref(true)
 const source = computed(() => props.audio[0]?.url ?? '')
-const onError = (): void => { playing.value = false; emit('error', 'Không thể tải âm thanh.') }
-const onEnded = (): void => { playing.value = false }
-const onTimeUpdate = (): void => { if (audio.value && props.segmentEnd !== undefined && audio.value.currentTime >= props.segmentEnd) stop() }
-function dispose(): void { if (!audio.value) return; audio.value.pause(); audio.value.removeEventListener('error', onError); audio.value.removeEventListener('ended', onEnded); audio.value.removeEventListener('timeupdate', onTimeUpdate); audio.value = null; playing.value = false }
+let audioGeneration = 0
+const current = (event: Event): HTMLAudioElement | null => event.currentTarget === audio.value ? audio.value : null
+const onError = (event: Event): void => { if (!current(event)) return; playing.value = false; emit('error', 'Không thể tải âm thanh.') }
+const onEnded = (event: Event): void => { if (current(event)) playing.value = false }
+const onTimeUpdate = (event: Event): void => { const value = current(event); if (value && props.segmentEnd !== undefined && value.currentTime >= props.segmentEnd) stop() }
+function dispose(): void { audioGeneration += 1; if (!audio.value) return; audio.value.pause(); audio.value.removeEventListener('error', onError); audio.value.removeEventListener('ended', onEnded); audio.value.removeEventListener('timeupdate', onTimeUpdate); audio.value = null; playing.value = false }
 function stop(): void { if (audio.value) { audio.value.pause(); audio.value.currentTime = 0 }; playing.value = false; emit('control', 'reset') }
 function ensure(): HTMLAudioElement | null {
   if (!source.value) return null
@@ -22,7 +24,7 @@ function ensure(): HTMLAudioElement | null {
   }
   return audio.value
 }
-async function toggle(): Promise<void> { const value = ensure(); if (!value) return; if (playing.value) { value.pause(); playing.value = false; emit('control', 'pause'); return }; value.playbackRate = rate.value; try { await value.play(); playing.value = true; emit('control', 'play') } catch { playing.value = false; emit('error', 'Không thể phát âm thanh.') } }
+async function toggle(): Promise<void> { const value = ensure(); if (!value) return; if (playing.value) { value.pause(); playing.value = false; emit('control', 'pause'); return }; value.playbackRate = rate.value; const expectedGeneration = audioGeneration; try { await value.play(); if (audio.value !== value || expectedGeneration !== audioGeneration) return; playing.value = true; emit('control', 'play') } catch { if (audio.value !== value || expectedGeneration !== audioGeneration) return; playing.value = false; emit('error', 'Không thể phát âm thanh.') } }
 watch([source, () => props.segmentEnd], () => { stop(); dispose() })
 watch(rate, () => { if (audio.value) audio.value.playbackRate = rate.value })
 onBeforeUnmount(() => { stop(); dispose() })
