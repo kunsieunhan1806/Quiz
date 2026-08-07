@@ -5,7 +5,7 @@ import type {
   ExamQuestionPublic,
   ExamResultResponse,
 } from '@hanzi/shared'
-import { createPinia, setActivePinia } from 'pinia'
+import { createPinia, disposePinia, setActivePinia, type Pinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
 import { ExamApiError, examApi } from './exam.api'
@@ -33,6 +33,13 @@ const attemptId = '20000000-0000-4000-8000-000000000001'
 const now = '2026-08-07T00:00:00.000Z'
 const expiresAt = '2026-08-07T00:10:00.000Z'
 const lifecycleRuns = Array.from({ length: 10 }, (_value, index) => index)
+const settlementRuns = lifecycleRuns.flatMap((run) => (
+  (['answer-finalizes', 'submit-finalizes'] as const).map((order) => [order, run] as const)
+))
+const lateResponseRuns = lifecycleRuns.flatMap((run) => (
+  (['resume', 'save', 'play', 'submit'] as const).map((action) => [action, run] as const)
+))
+let activeTestPinia: Pinia | null = null
 
 function uuid(group: number, index: number): string {
   return `${String(group).padStart(8, '0')}-0000-4000-8000-${String(index).padStart(12, '0')}`
@@ -112,7 +119,9 @@ function keyFromCall(call: unknown[] | undefined): string {
 }
 
 function login(user = userA): void {
-  setActivePinia(createPinia())
+  if (activeTestPinia) disposePinia(activeTestPinia)
+  activeTestPinia = createPinia()
+  setActivePinia(activeTestPinia)
   const auth = useAuthStore()
   auth.user = user
   auth.accessToken = `token-${user.id}`
@@ -125,6 +134,8 @@ describe('resilient exam store', () => {
   })
 
   afterEach(() => {
+    if (activeTestPinia) disposePinia(activeTestPinia)
+    activeTestPinia = null
     vi.restoreAllMocks()
     localStorage.clear()
   })
@@ -250,10 +261,11 @@ describe('resilient exam store', () => {
     })
   })
 
-  it('locks when an accepted answer settles against an equal-revision multi-tab conflict', async () => {
+  it.each(lifecycleRuns)('locks when an accepted answer settles against an equal-revision multi-tab conflict (run %i)', async () => {
     const saving = deferred<ExamAnswerResponse>()
     vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
     vi.spyOn(examApi, 'saveAnswer').mockImplementationOnce(() => saving.promise)
+    const submit = vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result())
     const store = useExamStore()
     await store.resume(attemptId)
 
@@ -273,6 +285,9 @@ describe('resilient exam store', () => {
     await expect(pending).rejects.toBeInstanceOf(ExamStorageConflict)
     expect(store.storageError).toBeInstanceOf(ExamStorageConflict)
     expect(store.locked).toBe(true)
+    window.dispatchEvent(new Event('online'))
+    await Promise.resolve()
+    expect(submit).not.toHaveBeenCalled()
   })
 
   it('retains network/5xx answers, removes terminal 4xx, and resumes on stale revision', async () => {
@@ -398,6 +413,82 @@ describe('resilient exam store', () => {
     expect(store.examResult).not.toHaveProperty('unsyncedCount')
   })
 
+  it('does not dispatch a changed answer chained behind an in-flight save after expiry locks', async () => {
+    const first = deferred<ExamAnswerResponse>()
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    const save = vi.spyOn(examApi, 'saveAnswer')
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(answerResponse(0, question(0).options[1]!.id, 2))
+    vi.spyOn(examApi, 'submit').mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+    const store = useExamStore()
+    await store.resume(attemptId)
+
+    const initial = store.saveAnswer(0, question(0).options[0]!.id)
+    const changed = store.saveAnswer(0, question(0).options[1]!.id).catch((cause) => cause)
+    await store.expire().catch(() => undefined)
+    first.resolve(answerResponse(0, question(0).options[0]!.id, 1))
+    await Promise.allSettled([initial, changed])
+
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(store.unsyncedCount).toBe(1)
+    expect(localStorage.getItem(answerQueueKey(userA.id, attemptId))).not.toBeNull()
+  })
+
+  it('does not dispatch remaining entries of a sequential flush after expiry locks', async () => {
+    localStorage.setItem(answerQueueKey(userA.id, attemptId), JSON.stringify({
+      version: 1,
+      entries: [
+        {
+          questionIndex: 0,
+          selectedOptionId: question(0).options[0]!.id,
+          revision: 1,
+          idempotencyKey: uuid(9, 1),
+          queuedAt: now,
+        },
+        {
+          questionIndex: 1,
+          selectedOptionId: question(1).options[0]!.id,
+          revision: 1,
+          idempotencyKey: uuid(9, 2),
+          queuedAt: '2026-08-07T00:00:01.000Z',
+        },
+      ],
+    }))
+    const first = deferred<ExamAnswerResponse>()
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    const save = vi.spyOn(examApi, 'saveAnswer')
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(answerResponse(1, question(1).options[0]!.id, 1))
+    vi.spyOn(examApi, 'submit').mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+    const store = useExamStore()
+    await store.resume(attemptId)
+
+    const flushing = store.flushQueue().catch((cause) => cause)
+    await store.expire().catch(() => undefined)
+    first.resolve(answerResponse(0, question(0).options[0]!.id, 1))
+    await flushing
+
+    expect(save).toHaveBeenCalledTimes(1)
+    expect(store.unsyncedCount).toBe(1)
+  })
+
+  it('retries the stable expiry SUBMIT operation on a real online event', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    const submit = vi.spyOn(examApi, 'submit')
+      .mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+      .mockResolvedValueOnce(result('EXPIRED'))
+    const store = useExamStore()
+    await store.resume(attemptId)
+    await store.expire().catch(() => undefined)
+    const stableKey = submit.mock.calls[0]![1]
+
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(store.examResult).toEqual(result('EXPIRED')))
+
+    expect(submit).toHaveBeenCalledTimes(2)
+    expect(submit.mock.calls[1]![1]).toBe(stableKey)
+  })
+
   it('waits for one in-flight answer before dispatching one normal submit', async () => {
     const saving = deferred<ExamAnswerResponse>()
     vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
@@ -501,8 +592,8 @@ describe('resilient exam store', () => {
     }
   })
 
-  it.each(['answer-finalizes', 'submit-finalizes'] as const)(
-    'accepts canonical result and suppresses late mutation publication when %s first',
+  it.each(settlementRuns)(
+    'accepts canonical result and suppresses late mutation publication when %s first (run %i)',
     async (order) => {
       const answer = deferred<ExamAnswerResponse>()
       const submit = deferred<ExamResultResponse>()
@@ -591,9 +682,10 @@ describe('resilient exam store', () => {
     expect(store.locked).toBe(true)
   })
 
-  it('locks on a conflicting multi-tab pending-operation storage event', async () => {
+  it.each(lifecycleRuns)('locks on a conflicting multi-tab pending-operation storage event (run %i)', async () => {
     vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
     vi.spyOn(examApi, 'play').mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+    const submit = vi.spyOn(examApi, 'submit')
     const store = useExamStore()
     await store.resume(attemptId)
     await store.play(0).catch(() => undefined)
@@ -604,14 +696,87 @@ describe('resilient exam store', () => {
       operations: persisted.operations.map((operation) => ({ ...operation, idempotencyKey: uuid(9, 99) })),
     }))
 
-    store.handleStorageEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }))
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }))
 
     expect(store.locked).toBe(true)
     expect(store.storageError).toBeInstanceOf(ExamStorageConflict)
+    window.dispatchEvent(new Event('online'))
+    await Promise.resolve()
+    expect(submit).not.toHaveBeenCalled()
   })
 
-  it.each(['resume', 'save', 'play', 'submit'] as const)(
-    'suppresses a late %s response after route reset',
+  it('does not dispatch a queued old-generation flush entry into a newly resumed attempt', async () => {
+    localStorage.setItem(answerQueueKey(userA.id, attemptId), JSON.stringify({
+      version: 1,
+      entries: [0, 1].map((index) => ({
+        questionIndex: index,
+        selectedOptionId: question(index).options[0]!.id,
+        revision: 1,
+        idempotencyKey: uuid(9, index + 1),
+        queuedAt: new Date(Date.parse(now) + index * 1_000).toISOString(),
+      })),
+    }))
+    const first = deferred<ExamAnswerResponse>()
+    vi.spyOn(examApi, 'resume').mockResolvedValue(attempt())
+    const save = vi.spyOn(examApi, 'saveAnswer')
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(answerResponse(1, question(1).options[0]!.id, 1))
+    const store = useExamStore()
+    await store.resume(attemptId)
+    const staleFlush = store.flushQueue().catch((cause) => cause)
+
+    store.reset()
+    await store.resume(attemptId)
+    first.resolve(answerResponse(0, question(0).options[0]!.id, 1))
+    await staleFlush
+
+    expect(save).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['queue', 'operation'] as const)(
+    'publishes safe sync-time %s corruption from a real storage event',
+    async (kind) => {
+      vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+      const store = useExamStore()
+      await store.resume(attemptId)
+      const key = kind === 'queue'
+        ? answerQueueKey(userA.id, attemptId)
+        : operationStorageKey(userA.id, attemptId)
+      localStorage.setItem(key, '{secret-corruption')
+
+      window.dispatchEvent(new StorageEvent('storage', { key, newValue: localStorage.getItem(key) }))
+
+      expect(store.storageError).toBeInstanceOf(ExamStorageError)
+      expect(store.storageError?.message).not.toContain('secret-corruption')
+      expect(store.locked).toBe(true)
+      expect(localStorage.getItem(key)).toBeNull()
+    },
+  )
+
+  it.each(['reset', 'logout', 'crossover', 'dispose'] as const)(
+    'removes storage/online listeners on %s owner lifecycle cleanup',
+    async (action) => {
+      const remove = vi.spyOn(window, 'removeEventListener')
+      vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+      const submit = vi.spyOn(examApi, 'submit')
+      const store = useExamStore()
+      await store.resume(attemptId)
+
+      if (action === 'reset') store.reset()
+      else if (action === 'logout') useAuthStore().user = null
+      else if (action === 'crossover') useAuthStore().user = userB
+      else store.$dispose()
+
+      expect(remove).toHaveBeenCalledWith('storage', expect.any(Function))
+      expect(remove).toHaveBeenCalledWith('online', expect.any(Function))
+      window.dispatchEvent(new Event('online'))
+      await Promise.resolve()
+      expect(submit).not.toHaveBeenCalled()
+    },
+  )
+
+  it.each(lateResponseRuns)(
+    'suppresses a late %s response after route reset (run %i)',
     async (action) => {
       const store = useExamStore()
       const pending = deferred<ExamAttemptResponse | ExamAnswerResponse | ExamPlayResponse | ExamResultResponse>()

@@ -5,7 +5,7 @@ import type {
   StartExamInput,
 } from '@hanzi/shared'
 import { defineStore } from 'pinia'
-import { ref, watch } from 'vue'
+import { onScopeDispose, ref, watch } from 'vue'
 import { useAuthStore } from '../auth/auth.store'
 import { ExamApiError, examApi } from './exam.api'
 import {
@@ -88,7 +88,35 @@ export const useExamStore = defineStore('exam', () => {
   let flushPending: Promise<{ sent: number; remaining: number }> | null = null
   let requestSequence = 0
   let acceptedSampleSequence = -1
+  let lifecycleInstalled = false
   const answerPending = new Map<number, { key: string; request: Promise<void> }>()
+
+  const onStorage = (event: StorageEvent): void => { handleStorageEvent(event) }
+  const onOnline = (): void => {
+    if (!activeAttempt.value || examResult.value) return
+    try {
+      let request: Promise<unknown> | null = null
+      if (locked.value && frozenUnsyncedCount !== null) request = retryFinalization()
+      else if (!locked.value && unsyncedCount.value > 0) request = flushQueue()
+      void request?.catch(() => undefined)
+    } catch {
+      // The current generation was invalidated between event delivery and dispatch.
+    }
+  }
+
+  function installLifecycle(): void {
+    if (lifecycleInstalled) return
+    window.addEventListener('storage', onStorage)
+    window.addEventListener('online', onOnline)
+    lifecycleInstalled = true
+  }
+
+  function removeLifecycle(): void {
+    if (!lifecycleInstalled) return
+    window.removeEventListener('storage', onStorage)
+    window.removeEventListener('online', onOnline)
+    lifecycleInstalled = false
+  }
 
   function clearMemory(): void {
     activeAttempt.value = null
@@ -114,6 +142,7 @@ export const useExamStore = defineStore('exam', () => {
 
   function invalidate(): void {
     const reason = new ExamContextInvalidated()
+    removeLifecycle()
     controller.abort(reason)
     controller = new AbortController()
     generation += 1
@@ -266,6 +295,7 @@ export const useExamStore = defineStore('exam', () => {
     const userId = auth.user?.id
     if (!userId || userId !== ownerId.value) throw new ExamContextInvalidated()
     const context = beginUserContext(userId)
+    installLifecycle()
     const activeStartOperations = createExamOperationStore({ userId, scope: 'new' })
     startOperations = activeStartOperations
     storageError.value = activeStartOperations.quarantineError
@@ -288,6 +318,7 @@ export const useExamStore = defineStore('exam', () => {
       if (isTerminal(cause)) {
         activeStartOperations.accept(operation)
         if (startOperations === activeStartOperations) startOperations = null
+        removeLifecycle()
       }
       throw cause
     }).finally(() => {
@@ -301,6 +332,7 @@ export const useExamStore = defineStore('exam', () => {
     const userId = auth.user?.id
     if (!userId || userId !== ownerId.value) throw new ExamContextInvalidated()
     const context = beginUserContext(userId)
+    installLifecycle()
     const timing = beginTiming()
     return examApi.resume(attemptId, controller.signal).then((response) => {
       assertUser(context)
@@ -346,6 +378,8 @@ export const useExamStore = defineStore('exam', () => {
   async function dispatchAnswer(context: Context, queued: ExamQueuedAnswer): Promise<void> {
     const activeQueue = queue
     if (!activeQueue) throw new ExamContextInvalidated()
+    assertAttempt(context)
+    if (locked.value) throw new ExamInteractionConflict()
     const timing = beginTiming()
     const response = await examApi.saveAnswer(
       context.attemptId,
@@ -548,7 +582,7 @@ export const useExamStore = defineStore('exam', () => {
   }
 
   function retryFinalization(): Promise<ExamResultResponse> {
-    if (!locked.value) throw new ExamInteractionConflict()
+    if (!locked.value || frozenUnsyncedCount === null) throw new ExamInteractionConflict()
     if (examResult.value) return Promise.resolve(examResult.value)
     return submitInternal(true)
   }
@@ -595,6 +629,12 @@ export const useExamStore = defineStore('exam', () => {
       locked.value = true
     }
   }
+
+  onScopeDispose(() => {
+    removeLifecycle()
+    controller.abort(new ExamContextInvalidated())
+    generation += 1
+  })
 
   return {
     activeAttempt,

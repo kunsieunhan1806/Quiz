@@ -145,7 +145,7 @@ export function createExamQueue(options: QueueOptions) {
     else storage.setItem(key, JSON.stringify({ version: VERSION, entries }))
   }
 
-  const read = (): ExamQueuedAnswer[] => {
+  const read = (surfaceCorruption = false): ExamQueuedAnswer[] => {
     const raw = storage.getItem(key)
     if (raw === null) return []
     try {
@@ -153,6 +153,7 @@ export function createExamQueue(options: QueueOptions) {
     } catch {
       storage.removeItem(key)
       quarantineError = new ExamStorageError()
+      if (surfaceCorruption) throw quarantineError
       return []
     }
   }
@@ -161,12 +162,15 @@ export function createExamQueue(options: QueueOptions) {
   persist()
 
   const settleSnapshot = (snapshot: ExamQueuedAnswer): void => {
-    const candidates = [...entries, ...read()]
+    const candidates = [...entries, ...read(true)]
     const byQuestion = new Map<number, ExamQueuedAnswer>()
     for (const candidate of candidates) {
       if (candidate.questionIndex === snapshot.questionIndex) {
         if (sameEntry(candidate, snapshot) || candidate.revision < snapshot.revision) continue
-        if (candidate.revision === snapshot.revision) throw new ExamStorageConflict()
+        if (candidate.revision === snapshot.revision) {
+          if (candidate.selectedOptionId === snapshot.selectedOptionId) continue
+          throw new ExamStorageConflict()
+        }
       }
       const current = byQuestion.get(candidate.questionIndex)
       if (!current || candidate.revision > current.revision) byQuestion.set(candidate.questionIndex, candidate)
@@ -214,7 +218,7 @@ export function createExamQueue(options: QueueOptions) {
     },
 
     syncFromStorage(serverAnswers: ExamServerAnswer[]): ExamQueuedAnswer[] {
-      const remote = read()
+      const remote = read(true)
       const merged = new Map<number, ExamQueuedAnswer>()
       for (const entry of [...entries, ...remote]) {
         const current = merged.get(entry.questionIndex)
@@ -246,7 +250,7 @@ export function createExamQueue(options: QueueOptions) {
       if (!snapshot) return Promise.resolve(false)
       const pending = pendingQuestions.get(questionIndex)
       if (pending?.key === snapshot.idempotencyKey) return pending.request
-      const run = async (): Promise<boolean> => {
+      const dispatch = async (): Promise<boolean> => {
         try {
           await send({ ...snapshot })
           settleSnapshot(snapshot)
@@ -264,7 +268,13 @@ export function createExamQueue(options: QueueOptions) {
           throw cause
         }
       }
-      const request = run().finally(() => {
+      const run = pending
+        ? pending.request.catch(() => false).then(() => {
+          const latest = entries.find((entry) => entry.questionIndex === questionIndex)
+          return latest && sameEntry(latest, snapshot) ? dispatch() : false
+        })
+        : dispatch()
+      const request = run.finally(() => {
         if (pendingQuestions.get(questionIndex)?.request === request) pendingQuestions.delete(questionIndex)
       })
       pendingQuestions.set(questionIndex, { key: snapshot.idempotencyKey, request })
@@ -364,12 +374,13 @@ export function createExamOperationStore(options: OperationOptions) {
     if (operations.length === 0) storage.removeItem(key)
     else storage.setItem(key, JSON.stringify({ version: VERSION, operations }))
   }
-  const read = (): ExamPendingOperation[] => {
+  const read = (surfaceCorruption = false): ExamPendingOperation[] => {
     const raw = storage.getItem(key)
     if (raw === null) return []
     try { return parseOperationStorage(raw) } catch {
       storage.removeItem(key)
       quarantineError = new ExamStorageError()
+      if (surfaceCorruption) throw quarantineError
       return []
     }
   }
@@ -399,7 +410,7 @@ export function createExamOperationStore(options: OperationOptions) {
     get quarantineError(): ExamStorageError | null { return quarantineError },
 
     ensure(input: ExamOperationInput): ExamPendingOperation {
-      operations = reconcile(read())
+      operations = reconcile(read(true))
       const identity = operationIdentity(input)
       const current = operations.find((operation) => operationIdentity(operation) === identity)
       if (current) {
@@ -416,12 +427,12 @@ export function createExamOperationStore(options: OperationOptions) {
     },
 
     accept(expected: ExamPendingOperation): void {
-      operations = reconcile(read(), expected)
+      operations = reconcile(read(true), expected)
       persist()
     },
 
     syncFromStorage(): ExamPendingOperation[] {
-      operations = reconcile(read())
+      operations = reconcile(read(true))
       persist()
       return api.operations
     },

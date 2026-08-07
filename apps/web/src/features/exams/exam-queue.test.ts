@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { ExamApiError } from './exam.api'
 import {
   ExamStorageConflict,
+  ExamStorageError,
   answerQueueKey,
   createExamOperationStore,
   createExamQueue,
@@ -183,6 +184,29 @@ describe('exam answer queue and pending operations', () => {
     expect(localStorage.getItem(answerQueueKey(userA, attemptId))).toBeNull()
   })
 
+  it('serializes different revisions on one question and rereads the latest after the tail', async () => {
+    const first = deferred<void>()
+    const sends: ExamQueuedAnswer[] = []
+    const queue = createExamQueue({ userId: userA, attemptId, ...factories() })
+    queue.select(0, optionA, 0)
+    const initial = queue.flushQuestion(0, async (entry) => {
+      sends.push(entry)
+      await first.promise
+    })
+    queue.select(0, optionB, 1)
+    const changed = queue.flushQuestion(0, async (entry) => { sends.push(entry) })
+    const duplicate = queue.flushQuestion(0, async (entry) => { sends.push(entry) })
+
+    expect(sends).toHaveLength(1)
+    first.resolve()
+    await Promise.all([initial, changed, duplicate])
+
+    expect(sends.map(({ selectedOptionId, revision }) => ({ selectedOptionId, revision }))).toEqual([
+      { selectedOptionId: optionA, revision: 1 },
+      { selectedOptionId: optionB, revision: 2 },
+    ])
+  })
+
   it('never lets an old successful flush delete a newer multi-tab answer', async () => {
     const queue = createExamQueue({ userId: userA, attemptId, ...factories() })
     queue.select(0, optionA, 0)
@@ -202,6 +226,33 @@ describe('exam answer queue and pending operations', () => {
 
     expect(queue.entries).toEqual([remote])
     expect(stored(answerQueueKey(userA, attemptId))).toEqual({ version: 1, entries: [remote] })
+  })
+
+  it('semantically settles equal-revision same-option snapshots but conflicts on a different option', async () => {
+    const queue = createExamQueue({ userId: userA, attemptId, ...factories() })
+    const local = queue.select(0, optionA, 0)
+    const sameOption = { ...local, idempotencyKey: keys[3], queuedAt: times[3] }
+    localStorage.setItem(answerQueueKey(userA, attemptId), JSON.stringify({ version: 1, entries: [sameOption] }))
+
+    await expect(queue.flushQuestion(0, () => Promise.resolve())).resolves.toBe(true)
+    expect(queue.entries).toEqual([])
+
+    const conflicting = queue.select(0, optionA, 0)
+    localStorage.setItem(answerQueueKey(userA, attemptId), JSON.stringify({
+      version: 1,
+      entries: [{ ...conflicting, selectedOptionId: optionB, idempotencyKey: keys[2], queuedAt: times[2] }],
+    }))
+    await expect(queue.flushQuestion(0, () => Promise.resolve())).rejects.toBeInstanceOf(ExamStorageConflict)
+  })
+
+  it('clears and surfaces safe sync-time queue corruption without executing it', () => {
+    const queue = createExamQueue({ userId: userA, attemptId, ...factories() })
+    queue.select(0, optionA, 0)
+    localStorage.setItem(answerQueueKey(userA, attemptId), '{secret-corruption')
+
+    expect(() => queue.syncFromStorage([])).toThrow(ExamStorageError)
+    expect(queue.quarantineError?.message).not.toContain('secret-corruption')
+    expect(localStorage.getItem(answerQueueKey(userA, attemptId))).toBeNull()
   })
 
   it.each([
@@ -315,6 +366,16 @@ describe('exam answer queue and pending operations', () => {
 
     expect(() => operations.syncFromStorage()).toThrow(ExamStorageConflict)
     expect(operations.operations).toEqual([local])
+  })
+
+  it('clears and surfaces safe sync-time operation corruption without executing it', () => {
+    const operations = createExamOperationStore({ userId: userA, scope: attemptId, ...factories() })
+    operations.ensure({ kind: 'SUBMIT' })
+    localStorage.setItem(operationStorageKey(userA, attemptId), '{secret-corruption')
+
+    expect(() => operations.syncFromStorage()).toThrow(ExamStorageError)
+    expect(operations.quarantineError?.message).not.toContain('secret-corruption')
+    expect(localStorage.getItem(operationStorageKey(userA, attemptId))).toBeNull()
   })
 
   it.each(['{bad', JSON.stringify({ version: 99, operations: [] })])(
