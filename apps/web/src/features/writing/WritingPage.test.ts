@@ -2,7 +2,7 @@ import type { DeckDetail, StudySessionDto } from '@hanzi/shared'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, setActivePinia } from 'pinia'
 import { defineComponent } from 'vue'
-import { createMemoryHistory, createRouter, RouterView } from 'vue-router'
+import { createMemoryHistory, createRouter, RouterLink, RouterView } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
 import { useStudyStore } from '../study/study.store'
@@ -191,7 +191,19 @@ async function mountPage(path = `/write/${deckId}`) {
   })
   await router.push(path)
   await router.isReady()
-  const Host = defineComponent({ components: { RouterView }, template: '<RouterView />' })
+  const Host = defineComponent({
+    components: { RouterLink, RouterView },
+    template: `
+      <div data-testid="app-layout-test-host">
+        <nav aria-label="Điều hướng chính">
+          <RouterLink data-testid="layout-nav-link" to="/next">
+            <span data-testid="layout-nav-copy">Tổng quan</span>
+          </RouterLink>
+        </nav>
+        <RouterView />
+      </div>
+    `,
+  })
   const wrapper = mount(Host, { attachTo: document.body, global: { plugins: [pinia, router] } })
   mounted.push(wrapper)
   await flushPromises()
@@ -340,6 +352,70 @@ describe('WritingPage queue and entry states', () => {
     expect(writing.adapter.restartQuiz).toHaveBeenCalledTimes(1)
     expect(wrapper.get('[data-testid="writing-character"]').text()).toBe('你')
     expect(requestCalls(fetchMock, '/api/v1/writing/attempts')).toHaveLength(0)
+  })
+
+  it.each(['anchor', 'anchor descendant'] as const)(
+    'leaves Enter from an AppLayout %s available after attempt persistence',
+    async (targetKind) => {
+      const quiz = deferred<WritingQuizResult>()
+      writing.adapter.startQuiz.mockReturnValueOnce(quiz.promise)
+      const { fetchMock } = installBackend()
+      const { router, wrapper } = await mountPage()
+
+      quiz.resolve({ character: '你', strokeCount: 7, mistakes: 0, hints: 0, completed: true })
+      await flushPromises()
+      expect(requestCalls(fetchMock, '/api/v1/writing/attempts')).toHaveLength(1)
+
+      const link = wrapper.get('[data-testid="layout-nav-link"]')
+      const target = targetKind === 'anchor'
+        ? link.element
+        : wrapper.get('[data-testid="layout-nav-copy"]').element
+      const navigationKeydown = vi.fn()
+      link.element.addEventListener('keydown', navigationKeydown)
+      const event = dispatchKey('Enter', target)
+      await flushPromises()
+
+      expect(event.defaultPrevented).toBe(false)
+      expect(navigationKeydown).toHaveBeenCalledTimes(1)
+      expect(router.currentRoute.value.path).toBe(`/write/${deckId}`)
+      expect(wrapper.get('[data-testid="writing-character"]').text()).toBe('你')
+      expect(requestCalls(fetchMock, '/api/v1/writing/attempts')).toHaveLength(1)
+      expect(requestCalls(fetchMock, `/api/v1/study/sessions/${sessionId}/complete`)).toHaveLength(0)
+    },
+  )
+
+  it('leaves Enter on AppLayout navigation available while the writing summary is visible', async () => {
+    const oneCharacterDeck: DeckDetail = {
+      ...deck,
+      cards: [{ ...deck.cards[0]!, hanzi: '你' }],
+    }
+    const quiz = deferred<WritingQuizResult>()
+    writing.adapter.startQuiz.mockReturnValueOnce(quiz.promise)
+    const { fetchMock } = installBackend({ deck: oneCharacterDeck })
+    const { router, wrapper } = await mountPage()
+
+    quiz.resolve({ character: '你', strokeCount: 7, mistakes: 0, hints: 0, completed: true })
+    await flushPromises()
+    await wrapper.get('[data-testid="writing-next"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="writing-summary"]').exists()).toBe(true)
+
+    const link = wrapper.get('[data-testid="layout-nav-link"]')
+    const navigationKeydown = vi.fn()
+    link.element.addEventListener('keydown', navigationKeydown)
+    const event = dispatchKey('Enter', wrapper.get('[data-testid="layout-nav-copy"]').element)
+    await flushPromises()
+
+    expect(event.defaultPrevented).toBe(false)
+    expect(navigationKeydown).toHaveBeenCalledTimes(1)
+    expect(router.currentRoute.value.path).toBe(`/write/${deckId}`)
+    expect(wrapper.find('[data-testid="writing-summary"]').exists()).toBe(true)
+    expect(requestCalls(fetchMock, '/api/v1/writing/attempts')).toHaveLength(1)
+    expect(requestCalls(fetchMock, `/api/v1/study/sessions/${sessionId}/complete`)).toHaveLength(1)
+
+    await link.trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value.path).toBe('/next')
   })
 
   it('retries a completed attempt with one stable body and key before Enter advances to the next unique character', async () => {
@@ -576,6 +652,37 @@ describe('WritingPage queue and entry states', () => {
     expect(closeCalls[1]?.[1]?.body).toBe(closeCalls[0]?.[1]?.body)
     expect(JSON.parse(String(closeCalls[0]?.[1]?.body))).toEqual({ completedItems: 1 })
     expect(wrapper.get('[data-testid="writing-summary"]').text()).toContain('1 chữ')
+  })
+
+  it('retries a failed final close with Enter while the summary is not yet visible', async () => {
+    const oneCharacterDeck: DeckDetail = {
+      ...deck,
+      cards: [{ ...deck.cards[0]!, hanzi: '你' }],
+    }
+    const quiz = deferred<WritingQuizResult>()
+    writing.adapter.startQuiz.mockReturnValueOnce(quiz.promise)
+    const closePath = `/api/v1/study/sessions/${sessionId}/complete`
+    const { fetchMock } = installBackend({
+      deck: oneCharacterDeck,
+      hook: (path, _init, occurrence) => path === closePath && occurrence === 1
+        ? json({ error: { code: 'REQUEST_FAILED', message: 'close failed' } }, 500)
+        : undefined,
+    })
+    const { wrapper } = await mountPage()
+
+    quiz.resolve({ character: '你', strokeCount: 7, mistakes: 0, hints: 0, completed: true })
+    await flushPromises()
+    await wrapper.get('[data-testid="writing-next"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[data-testid="writing-summary"]').exists()).toBe(false)
+    expect(requestCalls(fetchMock, closePath)).toHaveLength(1)
+
+    const retry = dispatchKey('Enter')
+    await flushPromises()
+
+    expect(retry.defaultPrevented).toBe(true)
+    expect(requestCalls(fetchMock, closePath)).toHaveLength(2)
+    expect(wrapper.find('[data-testid="writing-summary"]').exists()).toBe(true)
   })
 })
 

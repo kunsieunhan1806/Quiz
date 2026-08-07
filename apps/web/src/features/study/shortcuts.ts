@@ -20,7 +20,7 @@ const interactiveSelector = [
   '[contenteditable]:not([contenteditable="false"])',
 ].join(',')
 
-function isInteractiveTarget(target: EventTarget | null): boolean {
+export function isInteractiveTarget(target: EventTarget | null): boolean {
   const element = target instanceof Element
     ? target
     : target instanceof Node

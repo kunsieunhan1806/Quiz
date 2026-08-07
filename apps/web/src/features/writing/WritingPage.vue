@@ -6,6 +6,7 @@ import HProgress from '../../components/ui/HProgress.vue'
 import HButton from '../../components/ui/HButton.vue'
 import { useAuthStore } from '../auth/auth.store'
 import { DeckContextInvalidated, useDeckStore } from '../decks/decks.store'
+import { isInteractiveTarget } from '../study/shortcuts'
 import { StudyContextInvalidated, useStudyStore } from '../study/study.store'
 import { extractCjkCharacters } from './characters'
 import WritingCanvas from './components/WritingCanvas.vue'
@@ -310,14 +311,11 @@ function retryCompletion(): void {
   void finishSession()
 }
 
-function isFormControl(target: EventTarget | null): boolean {
-  return target instanceof HTMLElement
-    && (target.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT', 'BUTTON'].includes(target.tagName))
-}
-
 function onShortcut(event: KeyboardEvent): void {
   if (
     !currentEntry.value
+    || !sessionId.value
+    || summary.value
     || event.defaultPrevented
     || event.isComposing
     || event.repeat
@@ -325,7 +323,7 @@ function onShortcut(event: KeyboardEvent): void {
     || event.ctrlKey
     || event.metaKey
     || event.shiftKey
-    || isFormControl(event.target)
+    || isInteractiveTarget(event.target)
   ) return
   const key = event.key.toLowerCase()
   if (key === 'h') {
