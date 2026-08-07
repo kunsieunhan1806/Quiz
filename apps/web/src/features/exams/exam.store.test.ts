@@ -293,6 +293,7 @@ describe('resilient exam store', () => {
   it('retains network/5xx answers, removes terminal 4xx, and resumes on stale revision', async () => {
     const resume = vi.spyOn(examApi, 'resume')
       .mockResolvedValueOnce(attempt())
+      .mockResolvedValueOnce(attempt())
       .mockResolvedValueOnce(attempt({
         questions: attempt().questions.map((item) => item.index === 0
           ? { ...item, selectedOptionId: item.options[0]!.id, revision: 2 }
@@ -311,7 +312,7 @@ describe('resilient exam store', () => {
     expect(store.unsyncedCount).toBe(1)
     await expect(store.saveAnswer(0, question(0).options[1]!.id)).rejects.toMatchObject({ code: 'EXAM_ANSWER_STALE' })
 
-    expect(resume).toHaveBeenCalledTimes(2)
+    expect(resume).toHaveBeenCalledTimes(3)
     expect(save).toHaveBeenCalledTimes(3)
     expect(store.activeAttempt?.questions[0].revision).toBeGreaterThanOrEqual(2)
   })

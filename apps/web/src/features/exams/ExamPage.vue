@@ -5,6 +5,7 @@ import HButton from '../../components/ui/HButton.vue'
 import { useAuthStore } from '../auth/auth.store'
 import { isInteractiveTarget } from '../study/shortcuts'
 import { createSpeechAdapter } from '../study/speech'
+import { ExamApiError } from './exam.api'
 import ExamProgress from './components/ExamProgress.vue'
 import ExamTimer from './components/ExamTimer.vue'
 import ListeningQuestion from './components/ListeningQuestion.vue'
@@ -33,6 +34,7 @@ const speechError = ref<string | null>(null)
 const timerLocked = ref(false)
 const submitting = ref(false)
 const submitError = ref<string | null>(null)
+const retryAvailable = ref(false)
 const submitOpen = ref(false)
 const content = ref<HTMLElement | null>(null)
 type ButtonComponentRef = { $el: HTMLButtonElement }
@@ -46,6 +48,9 @@ let finalizationTask: Promise<void> | null = null
 let submitOpener: HTMLElement | null = null
 let leavingForResult = false
 let routeLeaving = false
+let inertLayout: HTMLElement | null = null
+let layoutWasInert = false
+let layoutAriaHidden: string | null = null
 
 const attempt = computed(() => exams.activeAttempt)
 const currentQuestion = computed(() => attempt.value?.questions[currentIndex.value] ?? null)
@@ -61,6 +66,7 @@ const pageInactive = computed(() => (
 const questionDisabled = computed(() => pageInactive.value || answering.value || submitOpen.value)
 const questionStatus = computed(() => {
   if (answering.value) return 'Đang lưu lựa chọn…'
+  if (exams.answerRejection?.questionIndex === currentQuestion.value?.index) return 'Lựa chọn không được lưu'
   if (exams.unsyncedCount > 0) return `${exams.unsyncedCount} câu chưa đồng bộ · sẽ thử lại khi có mạng`
   if (currentQuestion.value?.selectedOptionId) return 'Đã lưu'
   return 'Chưa trả lời'
@@ -84,14 +90,44 @@ function safeMessage(cause: unknown, fallback: string): string {
   return fallback
 }
 
+function isTerminalAnswerFailure(cause: unknown): cause is ExamApiError {
+  return cause instanceof ExamApiError
+    && cause.status >= 400
+    && cause.status < 500
+    && cause.code !== 'EXAM_ANSWER_STALE'
+    && cause.code !== 'EXAM_FINISHED'
+}
+
+function isRetryableFinalizationFailure(cause: unknown): cause is ExamApiError {
+  return cause instanceof ExamApiError && (cause.status === 0 || cause.status >= 500)
+}
+
+function finalizationError(cause: unknown): string {
+  if (isRetryableFinalizationFailure(cause)) {
+    return 'Chưa thể chốt bài do kết nối hoặc máy chủ tạm thời. Bài đã được khóa an toàn; hãy thử chốt lại.'
+  }
+  return safeMessage(cause, 'Không thể nộp bài. Vui lòng thử lại với cùng bài luyện.')
+}
+
 function navigateToResult(expectedAttemptId: string): void {
-  if (!alive || attemptId.value !== expectedAttemptId) return
+  if (!alive || leavingForResult || attemptId.value !== expectedAttemptId) return
   leavingForResult = true
   void router.push({ name: 'exam-result', params: { attemptId: expectedAttemptId } })
 }
 
 function finalize(expiring: boolean): Promise<void> {
-  if (finalizationTask) return finalizationTask
+  if (finalizationTask) {
+    if (expiring) {
+      cancelSpeech()
+      timerLocked.value = true
+      try {
+        void exams.expire().catch(() => undefined)
+      } catch {
+        // The active task owns the visible error state for this finalization.
+      }
+    }
+    return finalizationTask
+  }
   const expectedGeneration = generation
   const expectedAttemptId = attemptId.value
   const expectedUserId = auth.user?.id
@@ -103,6 +139,7 @@ function finalize(expiring: boolean): Promise<void> {
   timerLocked.value ||= expiring
   submitting.value = true
   submitError.value = null
+  retryAvailable.value = false
   const request = (async () => {
     try {
       await (expiring ? exams.expire() : exams.submit())
@@ -111,7 +148,37 @@ function finalize(expiring: boolean): Promise<void> {
       if (!isCurrent(expectedGeneration, expectedAttemptId, expectedUserId) || cause instanceof ExamContextInvalidated) return
       submitError.value = cause instanceof ExamOfflinePending
         ? 'Còn câu trả lời chưa đồng bộ. Hãy kết nối mạng rồi thử nộp lại.'
-        : safeMessage(cause, 'Không thể nộp bài. Vui lòng thử lại với cùng bài luyện.')
+        : finalizationError(cause)
+      retryAvailable.value = exams.locked && isRetryableFinalizationFailure(cause)
+    } finally {
+      if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) submitting.value = false
+    }
+  })().finally(() => {
+    if (finalizationTask === request) finalizationTask = null
+  })
+  finalizationTask = request
+  return request
+}
+
+function retryFinalization(): Promise<void> {
+  if (finalizationTask) return finalizationTask
+  if (!retryAvailable.value || !exams.locked) return Promise.resolve()
+  const expectedGeneration = generation
+  const expectedAttemptId = attemptId.value
+  const expectedUserId = auth.user?.id
+  if (!expectedUserId || !exams.activeAttempt || exams.examResult) return Promise.resolve()
+  cancelSpeech()
+  submitting.value = true
+  submitError.value = null
+  retryAvailable.value = false
+  const request = (async () => {
+    try {
+      await exams.retryFinalization()
+      if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) navigateToResult(expectedAttemptId)
+    } catch (cause) {
+      if (!isCurrent(expectedGeneration, expectedAttemptId, expectedUserId) || cause instanceof ExamContextInvalidated) return
+      submitError.value = finalizationError(cause)
+      retryAvailable.value = isRetryableFinalizationFailure(cause)
     } finally {
       if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) submitting.value = false
     }
@@ -137,6 +204,7 @@ async function initialize(): Promise<void> {
   speechError.value = null
   timerLocked.value = false
   submitError.value = null
+  retryAvailable.value = false
   submitOpen.value = false
   leavingForResult = false
 
@@ -178,6 +246,8 @@ async function selectOption(optionId: string): Promise<void> {
     if (!isCurrent(expectedGeneration, expectedAttemptId, expectedUserId) || cause instanceof ExamContextInvalidated) return
     answerError.value = cause instanceof ExamInteractionConflict
       ? 'Bài luyện đã khóa thay đổi đáp án.'
+      : isTerminalAnswerFailure(cause)
+        ? null
       : 'Chưa thể đồng bộ lựa chọn. Đáp án vẫn được giữ an toàn trên thiết bị này.'
   } finally {
     if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) answering.value = false
@@ -235,16 +305,39 @@ function moveQuestion(delta: -1 | 1): void {
   speechError.value = null
 }
 
+function inertAppBackground(): void {
+  if (inertLayout) return
+  const layout = content.value?.closest<HTMLElement>('[data-exam-layout-root]') ?? null
+  if (!layout) return
+  inertLayout = layout
+  layoutWasInert = layout.hasAttribute('inert')
+  layoutAriaHidden = layout.getAttribute('aria-hidden')
+  layout.setAttribute('inert', '')
+  layout.setAttribute('aria-hidden', 'true')
+}
+
+function restoreAppBackground(): void {
+  if (!inertLayout) return
+  if (!layoutWasInert) inertLayout.removeAttribute('inert')
+  if (layoutAriaHidden === null) inertLayout.removeAttribute('aria-hidden')
+  else inertLayout.setAttribute('aria-hidden', layoutAriaHidden)
+  inertLayout = null
+  layoutWasInert = false
+  layoutAriaHidden = null
+}
+
 function openSubmit(): void {
   if (pageInactive.value || submitOpen.value) return
   submitOpener = document.activeElement instanceof HTMLElement ? document.activeElement : null
   cancelSpeech()
   submitOpen.value = true
+  inertAppBackground()
   void nextTick(() => confirmButton.value?.$el.focus())
 }
 
 function closeSubmit(restoreFocus = true): void {
   submitOpen.value = false
+  restoreAppBackground()
   if (restoreFocus) void nextTick(() => submitOpener?.focus())
 }
 
@@ -315,6 +408,7 @@ onMounted(() => window.addEventListener('keydown', onShortcut))
 onBeforeRouteLeave(() => {
   routeLeaving = true
   cancelSpeech()
+  restoreAppBackground()
   if (!leavingForResult) exams.reset()
   return true
 })
@@ -322,6 +416,7 @@ onBeforeRouteLeave(() => {
 onBeforeRouteUpdate((to) => {
   if (String(to.params.attemptId ?? '') !== attemptId.value) {
     cancelSpeech()
+    restoreAppBackground()
     exams.reset()
   }
   return true
@@ -333,6 +428,7 @@ watch(() => auth.user?.id ?? null, (userId, previousUserId) => {
   generation += 1
   cancelSpeech()
   submitOpen.value = false
+  restoreAppBackground()
 })
 watch(() => exams.examResult?.attemptId ?? null, (resultAttemptId) => {
   if (resultAttemptId !== attemptId.value || leavingForResult || !alive) return
@@ -344,6 +440,7 @@ onBeforeUnmount(() => {
   alive = false
   generation += 1
   cancelSpeech()
+  restoreAppBackground()
   window.removeEventListener('keydown', onShortcut)
   if (!routeLeaving && !leavingForResult) exams.reset()
 })
@@ -411,8 +508,18 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="speechError" data-testid="speech-error" class="exam-page__alert" role="alert">{{ speechError }}</p>
         <p v-if="playError" class="exam-page__alert" role="alert">{{ playError }}</p>
-        <p v-if="answerError" class="exam-page__alert" role="alert">{{ answerError }}</p>
+        <p v-if="answerError && !exams.answerRejection" class="exam-page__alert" role="alert">{{ answerError }}</p>
+        <p v-if="exams.answerRejection" data-testid="answer-rejected" class="exam-page__alert" role="alert">
+          Máy chủ từ chối lựa chọn ở câu {{ exams.answerRejection.questionIndex + 1 }}. Lựa chọn không được lưu; trạng thái chính xác đã được tải lại.
+        </p>
         <p v-if="submitError" class="exam-page__alert" role="alert">{{ submitError }}</p>
+        <HButton
+          v-if="retryAvailable"
+          data-testid="retry-finalization"
+          type="button"
+          :disabled="submitting"
+          @click="retryFinalization"
+        >{{ submitting ? 'Đang chốt bài…' : 'Thử chốt bài lại' }}</HButton>
         <p v-if="exams.storageError" class="exam-page__alert" role="alert">Dữ liệu đồng bộ trên trình duyệt không an toàn. Bài luyện đã được khóa.</p>
 
         <div class="exam-page__footer">
@@ -443,17 +550,19 @@ onBeforeUnmount(() => {
         </div>
       </div>
 
-      <div v-if="submitOpen" class="exam-page__modal" role="presentation">
-        <section role="dialog" aria-modal="true" aria-labelledby="submit-title" aria-describedby="submit-description">
-          <p class="exam-page__eyebrow">Xác nhận</p>
-          <h2 id="submit-title">Nộp bài luyện ngay?</h2>
-          <p id="submit-description">Bạn đã chọn {{ answeredCount }} / {{ attempt.questions.length }} câu. Sau khi nộp, đáp án không thể thay đổi.</p>
-          <div class="exam-page__modal-actions">
-            <HButton ref="cancelButton" data-testid="cancel-submit" type="button" variant="secondary" @click="closeSubmit()">Tiếp tục làm</HButton>
-            <HButton ref="confirmButton" data-testid="confirm-submit" type="button" @click="confirmSubmit">Nộp bài</HButton>
-          </div>
-        </section>
-      </div>
+      <Teleport to="body">
+        <div v-if="submitOpen" class="exam-page__modal" role="presentation">
+          <section role="dialog" aria-modal="true" aria-labelledby="submit-title" aria-describedby="submit-description">
+            <p class="exam-page__eyebrow">Xác nhận</p>
+            <h2 id="submit-title">Nộp bài luyện ngay?</h2>
+            <p id="submit-description">Bạn đã chọn {{ answeredCount }} / {{ attempt.questions.length }} câu. Sau khi nộp, đáp án không thể thay đổi.</p>
+            <div class="exam-page__modal-actions">
+              <HButton ref="cancelButton" data-testid="cancel-submit" type="button" variant="secondary" @click="closeSubmit()">Tiếp tục làm</HButton>
+              <HButton ref="confirmButton" data-testid="confirm-submit" type="button" @click="confirmSubmit">Nộp bài</HButton>
+            </div>
+          </section>
+        </div>
+      </Teleport>
     </template>
   </section>
 </template>

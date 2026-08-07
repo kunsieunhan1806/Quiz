@@ -9,8 +9,10 @@ import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { createPinia, disposePinia, type Pinia } from 'pinia'
 import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import AppLayout from '../../layouts/AppLayout.vue'
 import { useAuthStore } from '../auth/auth.store'
 import { ExamApiError, examApi } from './exam.api'
+import { useExamStore } from './exam.store'
 import ExamPage from './ExamPage.vue'
 
 const attemptId = '20000000-0000-4000-8000-000000000001'
@@ -133,7 +135,7 @@ function installSpeechSupport(throws = false) {
 let activePinia: Pinia | null = null
 let activeWrapper: VueWrapper | null = null
 
-async function mountExam(options: { speech?: 'supported' | 'throws' | 'unsupported' } = {}) {
+async function mountExam(options: { speech?: 'supported' | 'throws' | 'unsupported'; layout?: boolean } = {}) {
   const synthesis = options.speech === 'supported'
     ? installSpeechSupport()
     : options.speech === 'throws'
@@ -145,17 +147,38 @@ async function mountExam(options: { speech?: 'supported' | 'throws' | 'unsupport
   auth.user = userA
   auth.accessToken = 'active-token'
   auth.isBootstrapped = true
+  const placeholder = { template: '<div />' }
+  const examRoutes = options.layout
+    ? [{ path: '/exams', component: AppLayout, children: [
+        { path: '', name: 'exam-setup', component: placeholder },
+        { path: ':attemptId', name: 'exam', component: ExamPage },
+        { path: ':attemptId/result', name: 'exam-result', component: { template: '<div data-testid="result-route" />' } },
+      ] }]
+    : [
+        { path: '/exams', name: 'exam-setup', component: { template: '<div data-testid="setup-route" />' } },
+        { path: '/exams/:attemptId', name: 'exam', component: ExamPage },
+        { path: '/exams/:attemptId/result', name: 'exam-result', component: { template: '<div data-testid="result-route" />' } },
+      ]
   const router = createRouter({ history: createMemoryHistory(), routes: [
-    { path: '/exams', name: 'exam-setup', component: { template: '<div data-testid="setup-route" />' } },
-    { path: '/exams/:attemptId', name: 'exam', component: ExamPage },
-    { path: '/exams/:attemptId/result', name: 'exam-result', component: { template: '<div data-testid="result-route" />' } },
+    ...examRoutes,
+    { path: '/app', name: 'dashboard', component: placeholder },
+    { path: '/explore', name: 'explore', component: placeholder },
+    { path: '/decks', name: 'decks', component: placeholder },
+    { path: '/review', name: 'review', component: placeholder },
+    { path: '/profile', name: 'profile', component: placeholder },
     { path: '/login', name: 'login', component: { template: '<div data-testid="login-route" />' } },
   ] })
   await router.push(`/exams/${attemptId}`)
   await router.isReady()
   const wrapper = mount(
     { template: '<RouterView />' },
-    { attachTo: document.body, global: { plugins: [pinia, router] } },
+    {
+      attachTo: document.body,
+      global: {
+        plugins: [pinia, router],
+        stubs: options.layout ? {} : { teleport: true },
+      },
+    },
   )
   activeWrapper = wrapper
   await flushPromises()
@@ -262,7 +285,50 @@ describe('exam page', () => {
 
     expect(wrapper.get('[data-testid="question-status"]').text()).toContain('1 câu chưa đồng bộ')
     expect(wrapper.get('[data-testid="question-option-1"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.text()).not.toContain('Lựa chọn không được lưu')
     expect(wrapper.text()).not.toMatch(/chính xác|chưa đúng/i)
+  })
+
+  it('reconciles a terminally rejected answer and never labels it saved or safely retained', async () => {
+    const resume = vi.spyOn(examApi, 'resume')
+      .mockResolvedValueOnce(attempt())
+      .mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'saveAnswer').mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+    const { wrapper } = await mountExam({ speech: 'supported' })
+
+    await wrapper.get('[data-testid="question-option-0"]').trigger('click')
+    await flushPromises()
+
+    expect(resume).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-testid="question-option-0"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('[data-testid="question-status"]').text()).toContain('Lựa chọn không được lưu')
+    expect(wrapper.get('[data-testid="answer-rejected"]').text()).toContain('Máy chủ từ chối')
+    expect(wrapper.text()).not.toContain('Đáp án vẫn được giữ an toàn')
+    expect(wrapper.get('[data-testid="question-status"]').text()).not.toContain('Đã lưu')
+  })
+
+  it('surfaces and reconciles a terminal rejection from an automatic reconnect flush', async () => {
+    const resume = vi.spyOn(examApi, 'resume')
+      .mockResolvedValueOnce(attempt())
+      .mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'saveAnswer')
+      .mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+      .mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+    const { wrapper } = await mountExam({ speech: 'supported' })
+
+    await wrapper.get('[data-testid="question-option-0"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="question-status"]').text()).toContain('1 câu chưa đồng bộ')
+
+    window.dispatchEvent(new Event('online'))
+    await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(2))
+    await vi.waitFor(() => {
+      expect(wrapper.get('[data-testid="question-status"]').text()).toContain('Lựa chọn không được lưu')
+    })
+
+    expect(wrapper.get('[data-testid="question-option-0"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get('[data-testid="answer-rejected"]').text()).toContain('Máy chủ từ chối')
+    expect(wrapper.text()).not.toContain('Đáp án vẫn được giữ an toàn')
   })
 
   it('guards shortcuts and provides an inert focus-trapped submit dialog with Escape restoration', async () => {
@@ -310,6 +376,38 @@ describe('exam page', () => {
     expect(document.activeElement).toBe(opener.element)
   })
 
+  it('teleports the dialog outside the real AppLayout and restores full-background inert state on close and unmount', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    const { wrapper } = await mountExam({ speech: 'supported', layout: true })
+    const layout = wrapper.get<HTMLElement>('[data-testid="app-layout"]')
+    const opener = wrapper.get<HTMLButtonElement>('[data-testid="open-submit"]')
+
+    opener.element.focus()
+    await opener.trigger('click')
+    await flushPromises()
+    const dialog = document.body.querySelector<HTMLElement>('[role="dialog"]')
+    expect(dialog).not.toBeNull()
+    expect(layout.element.contains(dialog)).toBe(false)
+    expect(layout.attributes()).toHaveProperty('inert')
+    expect(layout.attributes('aria-hidden')).toBe('true')
+    expect(layout.get('aside').element.closest('[inert]')).toBe(layout.element)
+
+    keydown('Escape')
+    await flushPromises()
+    expect(layout.attributes()).not.toHaveProperty('inert')
+    expect(layout.attributes()).not.toHaveProperty('aria-hidden')
+    expect(document.activeElement).toBe(opener.element)
+
+    await opener.trigger('click')
+    await flushPromises()
+    expect(layout.attributes()).toHaveProperty('inert')
+    wrapper.unmount()
+    activeWrapper = null
+    expect(layout.attributes()).not.toHaveProperty('inert')
+    expect(layout.attributes()).not.toHaveProperty('aria-hidden')
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+  })
+
   it('routes to the canonical result when an in-flight play records finalization first', async () => {
     vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
     vi.spyOn(examApi, 'play').mockRejectedValueOnce(new ExamApiError(409, 'EXAM_FINISHED', 'finished'))
@@ -335,6 +433,78 @@ describe('exam page', () => {
     await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('exam-result'))
     expect(submit).toHaveBeenCalledTimes(1)
   })
+
+  it.each(lifecycleRuns)(
+    'promotes an active manual submit when the timer expires without dispatching a chained answer (run %i)',
+    async () => {
+      const firstAnswer = deferred<ExamAnswerResponse>()
+      const finalizing = deferred<ExamResultResponse>()
+      vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+      const save = vi.spyOn(examApi, 'saveAnswer').mockImplementationOnce(() => firstAnswer.promise)
+      const submit = vi.spyOn(examApi, 'submit').mockImplementationOnce(() => finalizing.promise)
+      const { wrapper, router, pinia } = await mountExam({ speech: 'supported' })
+      const push = vi.spyOn(router, 'push')
+      const exams = useExamStore(pinia)
+      const first = exams.saveAnswer(0, question(0).options[0]!.id).catch((cause) => cause)
+      const chained = exams.saveAnswer(0, question(0).options[1]!.id).catch((cause) => cause)
+
+      await wrapper.get('[data-testid="open-submit"]').trigger('click')
+      await wrapper.get('[data-testid="confirm-submit"]').trigger('click')
+      await flushPromises()
+      expect(submit).not.toHaveBeenCalled()
+
+      const timer = wrapper.getComponent({ name: 'ExamTimer' })
+      timer.vm.$emit('lock')
+      timer.vm.$emit('expired')
+      await flushPromises()
+      expect(submit).toHaveBeenCalledTimes(1)
+
+      firstAnswer.resolve(answerResponse(0, question(0).options[0]!.id))
+      await Promise.allSettled([first, chained])
+      expect(save).toHaveBeenCalledTimes(1)
+      finalizing.resolve(result('EXPIRED'))
+      await flushPromises()
+
+      expect(router.currentRoute.value).toMatchObject({ name: 'exam-result', params: { attemptId } })
+      expect(push).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each(lifecycleRuns)(
+    'retries a locked transient expiry failure with the durable submit key and one navigation (run %i)',
+    async () => {
+      const retrying = deferred<ExamResultResponse>()
+      vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+      const submit = vi.spyOn(examApi, 'submit')
+        .mockRejectedValueOnce(new ExamApiError(503, 'REQUEST_FAILED', 'temporary'))
+        .mockImplementationOnce(() => retrying.promise)
+      const { wrapper, router } = await mountExam({ speech: 'supported' })
+      const push = vi.spyOn(router, 'push')
+
+      const timer = wrapper.getComponent({ name: 'ExamTimer' })
+      timer.vm.$emit('lock')
+      timer.vm.$emit('expired')
+      await flushPromises()
+
+      const retry = wrapper.get<HTMLButtonElement>('[data-testid="retry-finalization"]')
+      expect(retry.text()).toContain('Thử chốt bài lại')
+      expect(retry.element.disabled).toBe(false)
+      const firstKey = submit.mock.calls[0]?.[1]
+
+      const firstClick = retry.trigger('click')
+      const duplicateClick = retry.trigger('click')
+      await Promise.all([firstClick, duplicateClick])
+      await flushPromises()
+      expect(submit).toHaveBeenCalledTimes(2)
+      expect(submit.mock.calls[1]?.[1]).toBe(firstKey)
+
+      retrying.resolve(result('EXPIRED'))
+      await flushPromises()
+
+      expect(router.currentRoute.value).toMatchObject({ name: 'exam-result', params: { attemptId } })
+      expect(push).toHaveBeenCalledTimes(1)
+    },
+  )
 
   it.each(speechBoundaries)(
     'suppresses a late play and cancels speech across %s (run %s)',

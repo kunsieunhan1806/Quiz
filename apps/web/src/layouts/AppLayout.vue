@@ -22,7 +22,7 @@ async function logout(): Promise<void> {
 </script>
 
 <template>
-  <div class="app-layout">
+  <div data-testid="app-layout" data-exam-layout-root class="app-layout">
     <aside aria-label="Điều hướng học tập">
       <div class="layout-heading">
         <RouterLink class="brand" :to="{ name: 'dashboard' }">Hanzi</RouterLink>

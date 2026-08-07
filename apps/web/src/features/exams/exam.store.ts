@@ -77,6 +77,7 @@ export const useExamStore = defineStore('exam', () => {
   const examResult = ref<ExamResultResponse | null>(null)
   const lastPlay = ref<{ questionIndex: number; response: ExamPlayResponse } | null>(null)
   const storageError = ref<ExamStorageError | ExamStorageConflict | null>(null)
+  const answerRejection = ref<{ questionIndex: number; code: string } | null>(null)
   const locked = ref(false)
   const unsyncedCount = ref(0)
   const resultUnsyncedCount = ref(0)
@@ -130,6 +131,7 @@ export const useExamStore = defineStore('exam', () => {
     examResult.value = null
     lastPlay.value = null
     storageError.value = null
+    answerRejection.value = null
     locked.value = false
     unsyncedCount.value = 0
     resultUnsyncedCount.value = 0
@@ -417,7 +419,7 @@ export const useExamStore = defineStore('exam', () => {
     if (cause instanceof ExamStorageConflict) {
       storageError.value = cause
       locked.value = true
-    } else if (cause instanceof ExamApiError && cause.code === 'EXAM_ANSWER_STALE') {
+    } else if (cause instanceof ExamApiError && (cause.code === 'EXAM_ANSWER_STALE' || isTerminal(cause))) {
       try { await refreshAttempt(context) } catch (refreshCause) {
         if (refreshCause instanceof ExamStorageConflict) {
           storageError.value = refreshCause
@@ -436,7 +438,13 @@ export const useExamStore = defineStore('exam', () => {
     try {
       await activeQueue.flushQuestion(entry.questionIndex, (queued) => dispatchAnswer(context, queued))
     } catch (cause) {
-      await recoverAnswerFailure(context, cause)
+      try {
+        await recoverAnswerFailure(context, cause)
+      } finally {
+        if (currentAttempt(context) && isTerminal(cause)) {
+          answerRejection.value = { questionIndex: entry.questionIndex, code: cause.code }
+        }
+      }
       throw cause
     } finally {
       if (currentAttempt(context)) unsyncedCount.value = queue?.entries.length ?? 0
@@ -450,6 +458,7 @@ export const useExamStore = defineStore('exam', () => {
     if (!question || !question.options.some((option) => option.id === selectedOptionId) || !queue) {
       throw new ExamInteractionConflict()
     }
+    if (answerRejection.value?.questionIndex === questionIndex) answerRejection.value = null
     const entry = queue.select(questionIndex, selectedOptionId, question.revision)
     unsyncedCount.value = queue.entries.length
     replaceQuestion(questionIndex, (current) => ({
@@ -481,13 +490,23 @@ export const useExamStore = defineStore('exam', () => {
     const context = captureAttempt()
     const activeQueue = queue
     if (!activeQueue) throw new ExamContextInvalidated()
-    const request = activeQueue.flush((entry) => dispatchAnswer(context, entry)).then((summary) => {
+    let rejectedQuestionIndex: number | null = null
+    const request = activeQueue.flush((entry) => dispatchAnswer(context, entry).catch((cause) => {
+      if (isTerminal(cause)) rejectedQuestionIndex = entry.questionIndex
+      throw cause
+    })).then((summary) => {
       assertAttempt(context)
       unsyncedCount.value = activeQueue.entries.length
       return summary
     }).catch(async (cause) => {
       assertAttempt(context, cause)
-      await recoverAnswerFailure(context, cause)
+      try {
+        await recoverAnswerFailure(context, cause)
+      } finally {
+        if (currentAttempt(context) && isTerminal(cause) && rejectedQuestionIndex !== null) {
+          answerRejection.value = { questionIndex: rejectedQuestionIndex, code: cause.code }
+        }
+      }
       unsyncedCount.value = activeQueue.entries.length
       throw cause
     }).finally(() => {
@@ -680,6 +699,7 @@ export const useExamStore = defineStore('exam', () => {
     examResult,
     lastPlay,
     storageError,
+    answerRejection,
     locked,
     unsyncedCount,
     resultUnsyncedCount,
