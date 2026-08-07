@@ -1,5 +1,13 @@
 import { spawn, spawnSync } from 'node:child_process'
-import { runManagedStack } from './stack-lifecycle.js'
+import { createServer } from 'node:net'
+import {
+  inspectDevPortOwner,
+  runManagedStack,
+  runWithPortOwner,
+  startDockerContainerExact,
+  stopDockerContainerExact,
+  waitForDockerContainerHealthy,
+} from './stack-lifecycle.js'
 
 const composePrefix = [
   'compose',
@@ -14,15 +22,61 @@ function down(): void {
   if (result.status !== 0) throw new Error(`E2E Compose cleanup failed with exit code ${result.status ?? 'unknown'}`)
 }
 
-down()
+function docker(args: readonly string[]): string {
+  const result = spawnSync('docker', args, {
+    cwd: process.cwd(),
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  })
+  if (result.error) throw result.error
+  if (result.status !== 0) {
+    throw new Error(`Docker lifecycle command failed with exit code ${result.status ?? 'unknown'}`)
+  }
+  return result.stdout
+}
 
-const stack = spawn('docker', [
-  ...composePrefix,
-  'up', '--build', '--force-recreate', '--abort-on-container-failure', 'web',
-], { cwd: process.cwd(), stdio: 'inherit' })
+async function devPortInUse(): Promise<boolean> {
+  return new Promise<boolean>((resolve, reject) => {
+    const server = createServer()
+    server.once('error', (cause: NodeJS.ErrnoException) => {
+      if (cause.code === 'EADDRINUSE') resolve(true)
+      else reject(cause)
+    })
+    server.once('listening', () => {
+      server.close((cause) => {
+        if (cause) reject(cause)
+        else resolve(false)
+      })
+    })
+    server.listen({ host: '127.0.0.1', port: 8080, exclusive: true })
+  })
+}
 
-process.exitCode = await runManagedStack({
-  child: stack,
-  cleanup: down,
-  registerSignal: (signal, handler) => { process.once(signal, handler) },
+const owner = await inspectDevPortOwner({ portInUse: devPortInUse, docker })
+let postRunCleaned = false
+const cleanupAfterRun = (): void => {
+  if (postRunCleaned) return
+  postRunCleaned = true
+  down()
+}
+
+process.exitCode = await runWithPortOwner({
+  owner,
+  run: async () => {
+    down()
+    const stack = spawn('docker', [
+      ...composePrefix,
+      'up', '--build', '--force-recreate', '--abort-on-container-failure', 'web',
+    ], { cwd: process.cwd(), stdio: 'inherit' })
+
+    return runManagedStack({
+      child: stack,
+      cleanup: cleanupAfterRun,
+      registerSignal: (signal, handler) => { process.once(signal, handler) },
+    })
+  },
+  cleanup: cleanupAfterRun,
+  stopContainer: (id) => { stopDockerContainerExact(id, docker) },
+  startContainer: (id) => { startDockerContainerExact(id, docker) },
+  waitHealthy: async (id) => { await waitForDockerContainerHealthy({ id, docker }) },
 })

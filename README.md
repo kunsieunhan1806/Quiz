@@ -1,6 +1,6 @@
 # Hanzi
 
-Hanzi is a vocabulary study platform with registration, private and public decks, copying, an official 30-card starter deck, flashcards, quizzes, spaced review, and learning dashboards.
+Hanzi is a vocabulary study platform with registration, private and public decks, copying, an official 30-card starter deck, flashcards, quizzes, HSK practice exams, spaced review, and learning dashboards.
 
 > The HSK labels and starter content in this repository are learning aids. This project is not affiliated with, endorsed by, or an official source of Chinese proficiency testing materials.
 
@@ -89,7 +89,7 @@ npx playwright install chromium
 npm run test:e2e
 ```
 
-The journey is serialized, uses unique users and deck titles, starts the full E2E stack on `127.0.0.1:8080`, and tears down its containers and volume. If a run is interrupted, cleanup is safe and explicit:
+The journeys are serialized, use isolated fixture accounts and content, start the full E2E stack on `127.0.0.1:8080`, and tear down its containers and volume. If the expected `hanzi-app` development web container owns that port, the runner temporarily stops only its exact container ID and restores that same container healthy afterward. A different Docker container or non-Docker owner is left untouched and makes the run fail fast. If a run is interrupted, cleanup is safe and explicit:
 
 ```powershell
 docker compose --project-name hanzi-e2e --file compose.test.yaml down -v --remove-orphans
@@ -116,6 +116,16 @@ Writing practice is supported for the 45 unique characters in the official start
 While the writing page is active, press <kbd>H</kbd> for a stroke hint, <kbd>R</kbd> to restart the current character, or <kbd>Enter</kbd> to continue after the current result has been saved. If local stroke data is missing, the page shows an explicit retry/skip state; skipping records an incomplete, zero-stroke result and does not increase the completed-character count. A deck with no CJK characters shows a separate empty state and does not start a writing session.
 
 The writer checks stroke order and direction. It is a practice aid, not an assessment of visual or calligraphic quality. Local character assets remove third-party network dependence, but disconnected first-load use is not supported: the application and its local web origin must already be reachable.
+
+## HSK practice exams
+
+Practice exams are currently available only for HSK 1 and use the official 30-card starter deck. You can choose either 10 questions in 10 minutes (5 listening and 5 reading) or 20 questions in 20 minutes (10 listening and 10 reading). HSK 2–6 are shown only as unavailable future levels. These are learning exercises, not official HSK examinations, and the project is not affiliated with or endorsed by an official testing body.
+
+Starting a new exam requires browser speech-synthesis support. Hanzi uses the browser-provided speech API and makes no external TTS request of its own, but the available Chinese voices, their implementation, and their quality depend on the browser and operating system and are not guaranteed. Each listening question can be played at most twice. A play is counted by the server before speech starts; if the device speech engine then fails, that play is not refunded. An already-started exam can still be resumed without speech support so that its visible choices and reading section remain usable and the exam can be submitted.
+
+Answer choices are saved without revealing correctness. Correct option markers, listening text, explanations, and per-question correctness are withheld from start, resume, and answer responses until the exam is finalized. Results report the percentage correct for the full exam, listening section, and reading section, followed by the selected answer, correct answer, and explanation for every question.
+
+If an answer request loses connectivity after the exam is already loaded, the latest selection for each question is kept in a versioned queue scoped to that account and attempt. Reopening the same attempt on the same browser restores that queue and reconnecting flushes its latest revisions in order. This does not provide an offline first load: the application, account session, and exam response must already be reachable. A normal manual submission waits for queued answers to synchronize. Expiry remains server-authoritative; when time runs out the exam locks and is finalized even if a local answer cannot be synchronized, and the result identifies how many device-side answers were not included in the server score.
 
 ## Architecture and ports
 
