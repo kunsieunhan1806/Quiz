@@ -53,7 +53,7 @@ export const useCourseStore = defineStore('courses', () => {
   let queue: Queue | null = null
   let queueCourseId: string | null = null
   let onlineListener: (() => void) | null = null
-  let sessionCompletion: Promise<StudySessionDto> | null = null
+  let sessionCompletion: { id: string; generation: number; promise: Promise<StudySessionDto> } | null = null
   let sessionStart: Promise<StudySessionDto> | null = null
   let sessionCompleted = false
   let sessionGeneration = 0
@@ -213,19 +213,23 @@ export const useCourseStore = defineStore('courses', () => {
       sessionCompletion = null
     }
   }
-  function completeCourseSession(signal?: AbortSignal): Promise<StudySessionDto | null> {
-    if (!courseSession.value || sessionCompleted) return Promise.resolve(courseSession.value)
-    if (sessionCompletion) return sessionCompletion
+  function completeCourseSession(expectedSessionId: string, signal?: AbortSignal): Promise<StudySessionDto | null> {
+    if (!courseSession.value || courseSession.value.id !== expectedSessionId) return Promise.reject(new CourseContextInvalidated())
+    if (sessionCompleted) return Promise.resolve(courseSession.value)
     const sessionId = courseSession.value.id
+    const expectedGeneration = sessionGeneration
+    if (sessionCompletion) return sessionCompletion.id === sessionId && sessionCompletion.generation === expectedGeneration ? sessionCompletion.promise : Promise.reject(new CourseContextInvalidated())
     const request = run(async (requestSignal, value) => {
       let result: StudySessionDto
       try { result = await studyApi.completeSession(sessionId, { completedItems: 0 }, requestSignal) } catch (cause) {
         if (isAbort(cause)) throw cause
         throw new CourseSessionError('COURSE_SESSION_COMPLETE_FAILED')
       }
-      assertCurrent(value); sessionCompleted = true; courseSession.value = result; return result
-    }, signal).finally(() => { if (sessionCompletion === request) sessionCompletion = null })
-    sessionCompletion = request
+      assertCurrent(value)
+      if (sessionGeneration !== expectedGeneration || courseSession.value?.id !== sessionId) throw new CourseContextInvalidated()
+      sessionCompleted = true; courseSession.value = result; return result
+    }, signal).finally(() => { if (sessionCompletion?.promise === request) sessionCompletion = null })
+    sessionCompletion = { id: sessionId, generation: expectedGeneration, promise: request }
     return request
   }
   function queuedOperation(courseId: string, lessonId: string, stepId: string, input: SaveLessonStepInput, idempotencyKey: string): CourseProgressOperation {
@@ -280,12 +284,12 @@ export const useCourseStore = defineStore('courses', () => {
       return result
     }, signal)
   }
-  async function submitAssessment(attemptId: string, signal?: AbortSignal): Promise<CourseAssessmentResultResponse> {
+  async function submitAssessment(attemptId: string, expectedSessionId: string, signal?: AbortSignal): Promise<CourseAssessmentResultResponse> {
     const result = await run(async (requestSignal, value) => {
       const submitted = await courseApi.submitAssessment(attemptId, crypto.randomUUID().toLowerCase(), requestSignal)
-      assertCurrent(value); assessmentResult.value = submitted; return submitted
+      assertCurrent(value); if (assessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated(); assessmentResult.value = submitted; return submitted
     }, signal)
-    await completeCourseSession(signal)
+    await completeCourseSession(expectedSessionId, signal)
     return result
   }
 

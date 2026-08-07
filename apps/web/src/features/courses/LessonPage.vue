@@ -32,6 +32,7 @@ const vocabularyStep = computed(() => activeStep.value?.type === 'VOCABULARY' ? 
 const currentRevision = computed(() => store.progress?.lessons.find((item) => item.lessonId === lessonId.value)?.revision ?? 0)
 const currentAssessment = computed(() => store.assessment?.lessonId === lessonId.value ? store.assessment : null)
 const currentAssessmentResult = computed(() => currentAssessment.value ? store.assessmentResult : null)
+const workspaceIdentity = computed(() => `${auth.user?.id ?? 'anonymous'}:${courseId.value}:${lessonId.value}:${activeStep.value?.id ?? ''}:${workspaceKey.value}`)
 
 async function load(): Promise<void> {
   if (ownedSessionId) { store.abandonCourseSession(ownedSessionId); ownedSessionId = null }
@@ -52,15 +53,16 @@ async function load(): Promise<void> {
   }
 }
 async function save(completed: boolean, leave = false): Promise<void> {
-  if (!activeStep.value) return
+  const step = activeStep.value; const expectedSessionId = ownedSessionId; const expectedCourseId = courseId.value; const expectedLessonId = lessonId.value; const expectedRevision = currentRevision.value
+  if (!step || (leave && !expectedSessionId)) return
   actionError.value = null
-  try { await store.saveStep(courseId.value, lessonId.value, activeStep.value.id, { expectedRevision: currentRevision.value, completed, state: { stepId: activeStep.value.id } }); if (leave) { await store.completeCourseSession(); ownedSessionId = null; await router.push({ name: 'course-overview', params: { courseId: courseId.value } }) } } catch { actionError.value = 'Không thể lưu tiến độ. Vui lòng thử lại.' }
+  try { await store.saveStep(expectedCourseId, expectedLessonId, step.id, { expectedRevision, completed, state: { stepId: step.id } }, controller?.signal); if (courseId.value !== expectedCourseId || lessonId.value !== expectedLessonId || ownedSessionId !== expectedSessionId) throw new CourseContextInvalidated(); if (leave && expectedSessionId) { await store.completeCourseSession(expectedSessionId, controller?.signal); if (courseId.value !== expectedCourseId || lessonId.value !== expectedLessonId || ownedSessionId !== expectedSessionId) throw new CourseContextInvalidated(); ownedSessionId = null; await router.push({ name: 'course-overview', params: { courseId: expectedCourseId } }) } } catch { actionError.value = 'Không thể lưu tiến độ. Vui lòng thử lại.' }
 }
 async function startAssessment(): Promise<void> { actionError.value=null; try { await store.startAssessment(courseId.value, lessonId.value) } catch { actionError.value='Không thể bắt đầu kiểm tra.' } }
 async function answer(index:number, optionId:string, revision:number): Promise<void> { if (!store.assessment) return; try { await store.saveAssessmentAnswer(store.assessment.attemptId,index,{expectedRevision:revision,selectedOptionId:optionId}) } catch { actionError.value='Không thể lưu đáp án.' } }
-async function submit(): Promise<void> { if (!store.assessment) return; try { await store.submitAssessment(store.assessment.attemptId); ownedSessionId = null } catch { actionError.value='Không thể nộp bài.' } }
+async function submit(): Promise<void> { const attemptId = currentAssessment.value?.attemptId; const expectedSessionId = ownedSessionId; const expectedCourseId = courseId.value; const expectedLessonId = lessonId.value; if (!attemptId || !expectedSessionId) return; try { await store.submitAssessment(attemptId, expectedSessionId, controller?.signal); if (courseId.value !== expectedCourseId || lessonId.value !== expectedLessonId || ownedSessionId !== expectedSessionId || currentAssessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated(); ownedSessionId = null } catch { actionError.value='Không thể nộp bài.' } }
 watch([courseId, lessonId], () => { if (alive) void load() })
-watch(() => auth.user?.id ?? null, () => { workspaceKey.value += 1 })
+watch(() => auth.user?.id ?? null, (userId) => { workspaceKey.value += 1; if (ownedSessionId) { store.abandonCourseSession(ownedSessionId); ownedSessionId = null }; if (alive && userId) void load() }, { flush: 'sync' })
 onMounted(() => { void load() })
 onBeforeUnmount(() => { alive = false; controller?.abort(); if (ownedSessionId) store.abandonCourseSession(ownedSessionId) })
 </script>
@@ -82,11 +84,11 @@ onBeforeUnmount(() => { alive = false; controller?.abort(); if (ownedSessionId) 
         <LessonStepNav :steps="store.lesson.lesson.steps" :active-id="activeStep?.id ?? ''" @select="activeStepId=$event" />
         <ol class="sr-only"><li v-for="step in store.lesson.lesson.steps" :key="step.id" data-testid="lesson-step-label">{{ step.title }}</li></ol>
         <p v-if="actionError" role="alert">{{ actionError }}</p>
-        <OverviewStep v-if="activeStep?.type==='OVERVIEW'" :key="`${workspaceKey}:${activeStep.id}`" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
-        <VocabularyStep v-else-if="vocabularyStep" :key="`${workspaceKey}:${vocabularyStep.id}`" :step="vocabularyStep" :cards="store.lesson.lesson.deck.cards.filter(card=>vocabularyStep!.cardIds.includes(card.id))" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
-        <DialogueStep v-else-if="activeStep?.type==='DIALOGUE'" :key="`${workspaceKey}:${activeStep.id}`" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
-        <GrammarStep v-else-if="activeStep?.type==='GRAMMAR'" :key="`${workspaceKey}:${activeStep.id}`" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
-        <PronunciationWritingStep v-else-if="activeStep?.type==='PRONUNCIATION_WRITING'" :key="`${workspaceKey}:${activeStep.id}`" :step="activeStep" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
+        <OverviewStep v-if="activeStep?.type==='OVERVIEW'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
+        <VocabularyStep v-else-if="vocabularyStep" :key="workspaceIdentity" :step="vocabularyStep" :cards="store.lesson.lesson.deck.cards.filter(card=>vocabularyStep!.cardIds.includes(card.id))" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
+        <DialogueStep v-else-if="activeStep?.type==='DIALOGUE'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
+        <GrammarStep v-else-if="activeStep?.type==='GRAMMAR'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
+        <PronunciationWritingStep v-else-if="activeStep?.type==='PRONUNCIATION_WRITING'" :key="workspaceIdentity" :step="activeStep" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
         <LessonAssessmentStep v-else-if="activeStep?.type==='ASSESSMENT'" :attempt="currentAssessment" :result="currentAssessmentResult" :loading="store.loading" :error="actionError" @start="startAssessment" @answer="answer" @submit="submit" />
         <div class="lesson__footer"><HButton type="button" data-testid="save-and-exit" @click="save(false,true)">Lưu và thoát</HButton></div>
       </section>
