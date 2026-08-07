@@ -5,6 +5,7 @@ export type ApiValidationField =
   | 'deckId' | 'cardId' | 'sessionId' | 'mode' | 'rating' | 'completedItems' | 'limit'
   | 'questionCount' | 'questionToken' | 'selectedOptionId' | 'revision' | 'attemptId' | 'questionIndex' | 'idempotency-key'
   | 'character' | 'strokeCount' | 'mistakes' | 'hints' | 'completed'
+  | 'courseId' | 'lessonId' | 'stepId' | 'checkpointId' | 'expectedRevision' | 'score' | 'state'
 
 export type ApiValidationDetail = {
   field: ApiValidationField

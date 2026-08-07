@@ -85,6 +85,7 @@ const validationFields = new Set<ApiValidationField>([
   'exampleVi', 'deckId', 'cardId', 'sessionId', 'mode', 'rating', 'completedItems', 'limit',
   'questionCount', 'questionToken', 'selectedOptionId', 'revision', 'attemptId', 'questionIndex', 'idempotency-key',
   'character', 'strokeCount', 'mistakes', 'hints', 'completed',
+  'courseId', 'lessonId', 'stepId', 'checkpointId', 'expectedRevision', 'score', 'state',
 ])
 
 function hasMissingIdempotencyKey(validation: unknown): boolean {
