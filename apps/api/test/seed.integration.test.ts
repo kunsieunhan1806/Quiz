@@ -49,8 +49,8 @@ describe('seedDatabase', () => {
 
   it('preserves the 30-card starter deck and stays idempotent', async () => {
     await seedDatabase(prisma)
-    const firstRun = await prisma.deck.findFirstOrThrow({
-      where: { isOfficialSeed: true }, include: { cards: { orderBy: { position: 'asc' } } },
+    const firstRun = await prisma.deck.findUniqueOrThrow({
+      where: { id: STARTER_DECK_ID }, include: { cards: { orderBy: { position: 'asc' } } },
     })
     await seedDatabase(prisma)
 
