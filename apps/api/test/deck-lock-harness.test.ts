@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
   postgresSqlState,
   waitForLockWait,
+  waitForLockWaitDetails,
   withDeckBlocker,
   withRowBlocker,
 } from './deck-lock-harness.js'
@@ -113,6 +114,20 @@ describe('deck lock harness cleanup', () => {
     await expect(waitForLockWait(41, 2, {
       createClient: () => observer as unknown as Client,
     })).resolves.toEqual([91, 92])
+  })
+
+  it('exposes each waiter query and direct blocking relationship for exact lock-order assertions', async () => {
+    const observer = fakeClient(async () => ({
+      rows: [{ pid: 91, query: 'SELECT id FROM "ExamAttempt" FOR UPDATE', blocking_pids: [41] }],
+    }))
+
+    await expect(waitForLockWaitDetails(41, 1, {
+      createClient: () => observer as unknown as Client,
+    })).resolves.toEqual([{
+      pid: 91,
+      query: 'SELECT id FROM "ExamAttempt" FOR UPDATE',
+      blockingPids: [41],
+    }])
   })
 
   it('surfaces a tracked deadlock SQLSTATE after safely releasing the blocker', async () => {

@@ -1,6 +1,7 @@
 import { Client } from 'pg'
 
 export type TrackRequest = <T>(request: PromiseLike<T>) => Promise<T>
+export type LockWaitDetail = { pid: number; query: string; blockingPids: number[] }
 export type StudyLockTable =
   | 'User'
   | 'Deck'
@@ -71,6 +72,14 @@ export async function waitForLockWait(
   minimum = 1,
   options: LockHarnessOptions = {},
 ): Promise<number[]> {
+  return (await waitForLockWaitDetails(blockerPid, minimum, options)).map(({ pid }) => pid)
+}
+
+export async function waitForLockWaitDetails(
+  blockerPid: number,
+  minimum = 1,
+  options: LockHarnessOptions = {},
+): Promise<LockWaitDetail[]> {
   const observer = options.createClient?.() ?? new Client({ connectionString: process.env.TEST_DATABASE_URL })
   const now = options.now ?? Date.now
   const yieldControl = options.yieldControl ?? (() => new Promise<void>((resolve) => setImmediate(resolve)))
@@ -78,16 +87,20 @@ export async function waitForLockWait(
     await observer.connect()
     const deadline = now() + (options.timeoutMs ?? 5_000)
     while (true) {
-      const result = await observer.query<{ pid: number }>(
-        `WITH RECURSIVE lock_waiters(pid, path) AS (
-          SELECT activity.pid, ARRAY[$1::int, activity.pid]
+      const result = await observer.query<{
+        pid: number
+        query: string
+        blocking_pids: number[]
+      }>(
+        `WITH RECURSIVE lock_waiters(pid, path, query, blocking_pids) AS (
+          SELECT activity.pid, ARRAY[$1::int, activity.pid], activity.query, pg_blocking_pids(activity.pid)
           FROM pg_stat_activity activity
           WHERE activity.wait_event_type = 'Lock'
             AND $1 = ANY(pg_blocking_pids(activity.pid))
             AND activity.query LIKE '%FOR UPDATE%'
             AND (${studyLockQueryPredicates})
           UNION ALL
-          SELECT activity.pid, lock_waiters.path || activity.pid
+          SELECT activity.pid, lock_waiters.path || activity.pid, activity.query, pg_blocking_pids(activity.pid)
           FROM pg_stat_activity activity
           JOIN lock_waiters ON lock_waiters.pid = ANY(pg_blocking_pids(activity.pid))
           WHERE activity.wait_event_type = 'Lock'
@@ -95,11 +108,15 @@ export async function waitForLockWait(
             AND activity.query LIKE '%FOR UPDATE%'
             AND (${studyLockQueryPredicates})
         )
-        SELECT DISTINCT pid FROM lock_waiters ORDER BY pid`,
+        SELECT DISTINCT ON (pid) pid, query, blocking_pids FROM lock_waiters ORDER BY pid`,
         [blockerPid],
       )
-      const waiterPids = [...new Set(result.rows.map((row) => row.pid))]
-      if (waiterPids.length >= minimum) return waiterPids
+      const waiters = result.rows.map((row) => ({
+        pid: row.pid,
+        query: row.query,
+        blockingPids: row.blocking_pids,
+      }))
+      if (waiters.length >= minimum) return waiters
       if (now() >= deadline) {
         const activity = await observer.query<{ pid: number; wait_event_type: string | null; wait_event: string | null; blocking_pids: number[] }>(
           'SELECT pid, wait_event_type, wait_event, pg_blocking_pids(pid) AS blocking_pids FROM pg_stat_activity WHERE datname = current_database() ORDER BY pid',

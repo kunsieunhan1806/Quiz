@@ -24,9 +24,9 @@ const emptyBody = Type.Object({}, { additionalProperties: false })
 
 export async function registerExamRoutes(
   app: FastifyInstance,
-  options: { clock: Clock },
+  options: { clock: Clock; repository?: ExamRepository },
 ): Promise<void> {
-  const service = new ExamService(new ExamRepository(prisma), options.clock)
+  const service = new ExamService(options.repository ?? new ExamRepository(prisma), options.clock)
 
   app.post('/api/v1/exams', {
     onRequest: [app.authenticate],

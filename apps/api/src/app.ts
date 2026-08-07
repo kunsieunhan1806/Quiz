@@ -2,6 +2,7 @@ import { cjkIdeographFormat, isCjkIdeograph } from '@hanzi/shared'
 import Fastify, { type FastifyInstance } from 'fastify'
 import { registerAuthentication } from './auth.js'
 import { registerErrorHandler } from './errors.js'
+import type { ExamRepository } from './modules/exams/exam.repository.js'
 import { SystemClock, type Clock } from './modules/study/clock.js'
 import { registerSecurity } from './plugins/security.js'
 import { registerTestClock } from './plugins/test-clock.js'
@@ -22,6 +23,7 @@ export async function buildApp(
     studyTestClockSecret?: string
     nodeEnv?: string
     clock?: Clock
+    examRepository?: ExamRepository
   } = {},
 ): Promise<FastifyInstance> {
   const app = Fastify({
@@ -103,7 +105,7 @@ export async function buildApp(
       clock,
       jwtAccessSecret,
     })
-    await registerExamRoutes(app, { clock })
+    await registerExamRoutes(app, { clock, repository: options.examRepository })
   }
   return app
 }
