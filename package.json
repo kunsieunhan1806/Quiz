@@ -21,7 +21,7 @@
     "test": "npm run test --workspaces --if-present && npm run test:hanzi-data",
     "test:e2e": "tsx tests/e2e/run.ts",
     "posttest:e2e": "tsx tests/e2e/assert-output-safe.ts",
-    "test:e2e-lifecycle": "tsx --test tests/e2e/stack-lifecycle.node-test.ts tests/e2e/output-safety.node-test.ts tests/e2e/stack-health.node-test.ts tests/e2e/test-account.node-test.ts tests/e2e/run.node-test.ts tests/e2e/exam-privacy.node-test.ts",
+    "test:e2e-lifecycle": "tsx --test tests/e2e/compose-config.node-test.ts tests/e2e/stack-lifecycle.node-test.ts tests/e2e/output-safety.node-test.ts tests/e2e/stack-health.node-test.ts tests/e2e/test-account.node-test.ts tests/e2e/run.node-test.ts tests/e2e/exam-privacy.node-test.ts",
     "test:hanzi-data": "vitest run scripts",
     "test:integration": "npm run test:integration -w @hanzi/api",
     "typecheck": "npm run typecheck --workspaces --if-present",
