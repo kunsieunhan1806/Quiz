@@ -233,4 +233,48 @@ CREATE TRIGGER "CourseAssessmentMutation_immutable_trigger"
 BEFORE UPDATE OR DELETE ON "CourseAssessmentMutation"
 FOR EACH ROW EXECUTE FUNCTION reject_course_assessment_mutation_change();
 
+-- Question snapshots are private source-of-truth data and cannot be rewritten
+-- after creation. A result snapshot may be written only once, atomically with
+-- the in-progress to submitted transition; later raw SQL and Prisma updates
+-- are rejected as well.
+CREATE FUNCTION guard_course_assessment_attempt_snapshots() RETURNS trigger
+LANGUAGE plpgsql
+AS $$
+BEGIN
+  IF NEW."questionSnapshot" IS DISTINCT FROM OLD."questionSnapshot" THEN
+    RAISE EXCEPTION USING
+      ERRCODE = '23514',
+      CONSTRAINT = 'CourseAssessmentAttempt_questionSnapshot_immutable',
+      MESSAGE = 'CourseAssessmentAttempt question snapshots are immutable';
+  END IF;
+
+  IF OLD."resultSnapshot" IS NOT NULL
+    AND NEW."resultSnapshot" IS DISTINCT FROM OLD."resultSnapshot" THEN
+    RAISE EXCEPTION USING
+      ERRCODE = '23514',
+      CONSTRAINT = 'CourseAssessmentAttempt_resultSnapshot_immutable',
+      MESSAGE = 'CourseAssessmentAttempt result snapshots are immutable';
+  END IF;
+
+  IF OLD."resultSnapshot" IS NULL AND NEW."resultSnapshot" IS NOT NULL
+    AND NOT (
+      OLD.status = 'IN_PROGRESS'
+      AND NEW.status = 'SUBMITTED'
+      AND NEW."submittedAt" IS NOT NULL
+      AND NEW.score IS NOT NULL
+    ) THEN
+    RAISE EXCEPTION USING
+      ERRCODE = '23514',
+      CONSTRAINT = 'CourseAssessmentAttempt_resultSnapshot_transition',
+      MESSAGE = 'CourseAssessmentAttempt result snapshots require submission';
+  END IF;
+
+  RETURN NEW;
+END;
+$$;
+
+CREATE TRIGGER "CourseAssessmentAttempt_snapshot_guard_trigger"
+BEFORE UPDATE ON "CourseAssessmentAttempt"
+FOR EACH ROW EXECUTE FUNCTION guard_course_assessment_attempt_snapshots();
+
 COMMIT;

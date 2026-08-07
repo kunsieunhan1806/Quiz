@@ -100,6 +100,32 @@ describe('course progress and assessment persistence schema', () => {
       .rejects.toMatchObject({ code: 'P2003' })
   })
 
+  it('keeps private assessment snapshots immutable after their one allowed final result write', async () => {
+    const user = await createUser('course-assessment-snapshot')
+    const graph = await seedCompleteCourseGraph(user.id)
+
+    await expect(prisma.courseAssessmentAttempt.update({
+      where: { id: graph.attempt.id as string },
+      data: { questionSnapshot: [{ id: randomUUID() }] },
+    })).rejects.toMatchObject({ code: 'P2039' })
+
+    const finalized = await prisma.courseAssessmentAttempt.update({
+      where: { id: graph.attempt.id as string },
+      data: {
+        status: 'SUBMITTED',
+        score: 80,
+        submittedAt: SUBMITTED_AT,
+        resultSnapshot: { score: 80, passed: true },
+      },
+    })
+    expect(finalized.resultSnapshot).toEqual({ score: 80, passed: true })
+
+    await expect(executeSql(
+      'UPDATE "CourseAssessmentAttempt" SET "resultSnapshot" = $1::jsonb WHERE id = $2::uuid',
+      [JSON.stringify({ score: 100, passed: true }), graph.attempt.id as string],
+    )).rejects.toMatchObject({ code: '23514', constraint: 'CourseAssessmentAttempt_resultSnapshot_immutable' })
+  })
+
   it('cascades course progress and assessment rows on user deletion', async () => {
     const user = await createUser('course-cascade')
     await seedCompleteCourseGraph(user.id)
@@ -246,6 +272,15 @@ async function userExists(userId: string): Promise<boolean> {
   const client = await migrationClient()
   try {
     return (await client.query('SELECT 1 FROM "User" WHERE id = $1::uuid', [userId])).rowCount === 1
+  } finally {
+    await client.end()
+  }
+}
+
+async function executeSql(sql: string, values: unknown[] = []): Promise<void> {
+  const client = await migrationClient()
+  try {
+    await client.query(sql, values)
   } finally {
     await client.end()
   }
