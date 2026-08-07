@@ -1,5 +1,6 @@
 import { mount } from '@vue/test-utils'
 import { describe, expect, it } from 'vitest'
+import { defineComponent, nextTick, ref } from 'vue'
 import DialogueStep from './DialogueStep.vue'
 import LessonAssessmentStep from './LessonAssessmentStep.vue'
 import CourseAudioPlayer from './CourseAudioPlayer.vue'
@@ -60,9 +61,17 @@ describe('lesson workspace components', () => {
     await wrapper.get('button').trigger('click')
     const first = FakeAudio.instances[0]!
     expect(first.playbackRate).toBe(1)
+    await wrapper.get('button').trigger('click')
+    await wrapper.get('select').setValue(0.75)
+    await wrapper.get('button').trigger('click')
+    expect(first.playbackRate).toBe(0.75)
     first.currentTime = 1
     first.dispatchEvent(new Event('timeupdate'))
     expect(first.pause).toHaveBeenCalled()
+    expect(first.currentTime).toBe(0)
+    expect(wrapper.emitted('control')).toContainEqual(['reset'])
+    first.dispatchEvent(new Event('error'))
+    expect(wrapper.emitted('error')).toEqual([['Không thể tải âm thanh.']])
     await wrapper.setProps({ audio: [{ id: 'b', url: '/course-media/b.mp3' }] })
     expect(first.removed).toBe(3)
     wrapper.unmount()
@@ -76,6 +85,39 @@ describe('lesson workspace components', () => {
     await wrapper.get('button').trigger('click')
     await wrapper.setProps({ audio: [{ id: 'b', url: '/course-media/b.mp3' }] })
     resolve(); await Promise.resolve()
-    expect(wrapper.emitted('control')?.filter(([state]) => state === 'play')).toHaveLength(0)
+    expect((wrapper.emitted('control') ?? []).filter(([state]) => state === 'play')).toHaveLength(0)
+  })
+
+  it('reports a rejected native play without publishing play state', async () => {
+    vi.stubGlobal('Audio', FakeAudio)
+    FakeAudio.playImpl = () => Promise.reject(new Error('blocked'))
+    const wrapper = mount(CourseAudioPlayer, { props: { audio: [{ id: 'a', url: '/course-media/a.mp3' }] } })
+
+    await wrapper.get('button').trigger('click')
+    await Promise.resolve()
+
+    expect(wrapper.emitted('error')).toEqual([['Không thể phát âm thanh.']])
+    expect((wrapper.emitted('control') ?? []).filter(([state]) => state === 'play')).toHaveLength(0)
+  })
+
+  it('disposes native audio when a parent route key remounts the same URL', async () => {
+    vi.stubGlobal('Audio', FakeAudio)
+    const Host = defineComponent({
+      components: { CourseAudioPlayer },
+      setup() { const routeKey = ref('route-a'); return { routeKey } },
+      template: '<CourseAudioPlayer :key="routeKey" :audio="[{ id: \'same\', url: \'/course-media/same.mp3\' }]" />',
+    })
+    const wrapper = mount(Host)
+    await wrapper.get('button').trigger('click')
+    const routeAAudio = FakeAudio.instances[0]!
+
+    ;(wrapper.vm as unknown as { routeKey: string }).routeKey = 'route-b'
+    await nextTick()
+
+    expect(routeAAudio.pause).toHaveBeenCalled()
+    expect(routeAAudio.removed).toBe(3)
+    expect(FakeAudio.instances).toHaveLength(1)
+    await wrapper.get('button').trigger('click')
+    expect(FakeAudio.instances).toHaveLength(2)
   })
 })

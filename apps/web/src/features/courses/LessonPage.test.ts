@@ -4,10 +4,49 @@ import { createMemoryHistory, createRouter } from 'vue-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import LessonPage from './LessonPage.vue'
 import { useAuthStore } from '../auth/auth.store'
+import { useCourseStore } from './course.store'
+import LessonAssessmentStep from './components/LessonAssessmentStep.vue'
 
 const json = (body: unknown) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 const progress = (stepId: string, revision = 0) => ({ courseId: 'hsk1', courseVersion: 1, enrollment: { id: '10000000-0000-4000-8101-000000000002', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: stepId, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: stepId, latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }], serverNow: '2026-08-08T00:00:00.000Z' })
 const steps = ['Khởi động', 'Từ vựng', 'Hội thoại', 'Ngữ âm', 'Phát âm', 'Kiểm tra'].map((title, index) => ({ id: `step-${index}`, type: 'OVERVIEW', title, body: 'Nội dung', audio: [] }))
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (cause: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
+}
+
+const userB = { id: '10000000-0000-4000-8000-000000000002', email: 'lan@example.com', displayName: 'Lan', timezone: 'Asia/Bangkok' }
+const sessionAId = '40000000-0000-4000-8000-000000000001'
+const sessionBId = '40000000-0000-4000-8000-000000000002'
+const attemptAId = '50000000-0000-4000-8000-000000000001'
+const optionAId = '60000000-0000-4000-8000-000000000001'
+const optionBId = '60000000-0000-4000-8000-000000000002'
+const questionId = '70000000-0000-4000-8000-000000000001'
+
+function lesson(courseId: string, lessonId: string, label: string, type: 'OVERVIEW' | 'ASSESSMENT' = 'OVERVIEW') {
+  const step = { id: `${lessonId}-step`, type, title: `${label} step`, ...(type === 'OVERVIEW' ? { body: `${label} body` } : {}), audio: [] }
+  return { courseId, courseVersion: 1, lesson: { id: lessonId, order: 1, titleZh: label, titleVi: label, description: `${label} description`, deck: { id: '10000000-0000-4000-8101-000000000001', title: label, description: '', cards: [] }, steps: [step], assessment: { questionCount: 1, kinds: ['READING'] } } }
+}
+
+function routeProgress(courseId: string, lessonId: string, revision: number) {
+  const stepId = `${lessonId}-step`
+  return { courseId, courseVersion: 1, enrollment: { id: '10000000-0000-4000-8101-000000000002', status: 'IN_PROGRESS', currentLessonId: lessonId, currentStepId: stepId, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null }, lessons: [{ lessonId, status: 'IN_PROGRESS', currentStepId: stepId, latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }], serverNow: '2026-08-08T00:00:00.000Z' }
+}
+
+function session(id: string, userId: string) { return { id, userId, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 } }
+function attempt(courseId: string, lessonId: string, attemptId = attemptAId) { return { attemptId, courseId, courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: questionId, index: 0, kind: 'READING', prompt: 'A?', options: [{ id: optionAId, text: 'A' }, { id: optionBId, text: 'B' }], selectedOptionId: null, revision: 0 }], serverNow: '2026-08-08T00:00:00.000Z' } }
+function result() { return { attemptId: attemptAId, status: 'SUBMITTED', submittedAt: '2026-08-08T00:01:00.000Z', questions: [{ ...attempt('course-a', 'lesson-a').questions[0], correctOptionId: optionAId, explanation: 'Because A.', isCorrect: false }], serverNow: '2026-08-08T00:01:00.000Z', score: 0, lessonStatus: 'NEEDS_REVIEW' } }
+
+async function mountLesson(path: string) {
+  const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/courses/:courseId/lessons/:lessonId', name: 'course-lesson', component: LessonPage }, { path: '/courses/:courseId', name: 'course-overview', component: { template: '<div data-testid="overview-route" />' } }] })
+  await router.push(path)
+  const wrapper = mount(LessonPage, { global: { plugins: [router] } })
+  await flushPromises()
+  return { router, wrapper, store: useCourseStore() }
+}
 
 describe('LessonPage', () => {
   beforeEach(() => { setActivePinia(createPinia()); const auth = useAuthStore(); auth.user = { id: '10000000-0000-4000-8000-000000000001', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Bangkok' }; auth.accessToken = 'token'; vi.stubGlobal('fetch', vi.fn().mockResolvedValue(json({ id: '40000000-0000-4000-8000-000000000001', userId: auth.user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }))) })
@@ -67,5 +106,139 @@ describe('LessonPage', () => {
 
     expect(vi.mocked(fetch).mock.calls.some(([url, init]) => String(url).includes('/steps/hsk1-lesson-01-step-overview/progress') && String(init?.body).includes('"expectedRevision":4'))).toBe(true)
     expect(router.currentRoute.value.name).toBe('course-overview')
+  })
+
+  it.each(['resolve', 'reject'] as const)('discards a deferred route-A save %s after route B owns the workspace', async (settlement) => {
+    const pendingSave = deferred<Response>()
+    const completionPaths: string[] = []
+    let sessionStarts = 0
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Lesson A'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 1))
+      if (path.includes('/courses/course-a/lessons/lesson-a/steps/')) return pendingSave.promise
+      if (path === '/api/v1/courses/course-b/lessons/lesson-b') return json(lesson('course-b', 'lesson-b', 'Lesson B'))
+      if (path === '/api/v1/courses/course-b/progress') return json(routeProgress('course-b', 'lesson-b', 7))
+      if (path === '/api/v1/study/sessions') return json(session(++sessionStarts === 1 ? sessionAId : sessionBId, useAuthStore().user!.id))
+      if (path.endsWith('/complete')) { completionPaths.push(path); return json({ ...session(sessionBId, useAuthStore().user!.id), endedAt: '2026-08-08T00:02:00.000Z' }) }
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { router, wrapper, store } = await mountLesson('/courses/course-a/lessons/lesson-a')
+
+    await wrapper.get('[data-testid="save-and-exit"]').trigger('click')
+    await router.push('/courses/course-b/lessons/lesson-b')
+    await flushPromises()
+    expect(store.courseSession?.id).toBe(sessionBId)
+
+    if (settlement === 'resolve') pendingSave.resolve(json(routeProgress('course-a', 'lesson-a', 99)))
+    else pendingSave.reject(new Error('late route-A failure'))
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/courses/course-b/lessons/lesson-b')
+    expect(store.lesson?.lesson.id).toBe('lesson-b')
+    expect(store.progress?.courseId).toBe('course-b')
+    expect(store.progress?.lessons[0]?.revision).toBe(7)
+    expect(store.courseSession?.id).toBe(sessionBId)
+    expect(store.assessment).toBeNull()
+    expect(store.assessmentResult).toBeNull()
+    expect(completionPaths).toEqual([])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('does not publish or complete a deferred route-A assessment after route B loads', async () => {
+    const pendingSubmit = deferred<Response>()
+    const completionPaths: string[] = []
+    let sessionStarts = 0
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Assessment A', 'ASSESSMENT'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 1))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return json(attempt('course-a', 'lesson-a'))
+      if (path === `/api/v1/course-assessments/${attemptAId}/submit`) return pendingSubmit.promise
+      if (path === '/api/v1/courses/course-b/lessons/lesson-b') return json(lesson('course-b', 'lesson-b', 'Lesson B'))
+      if (path === '/api/v1/courses/course-b/progress') return json(routeProgress('course-b', 'lesson-b', 8))
+      if (path === '/api/v1/study/sessions') return json(session(++sessionStarts === 1 ? sessionAId : sessionBId, useAuthStore().user!.id))
+      if (path.endsWith('/complete')) { completionPaths.push(path); return json({ ...session(sessionBId, useAuthStore().user!.id), endedAt: '2026-08-08T00:02:00.000Z' }) }
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { router, wrapper, store } = await mountLesson('/courses/course-a/lessons/lesson-a')
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('submit')
+    await router.push('/courses/course-b/lessons/lesson-b')
+    await flushPromises()
+
+    pendingSubmit.resolve(json(result()))
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/courses/course-b/lessons/lesson-b')
+    expect(store.lesson?.lesson.id).toBe('lesson-b')
+    expect(store.progress?.courseId).toBe('course-b')
+    expect(store.courseSession?.id).toBe(sessionBId)
+    expect(store.assessment).toBeNull()
+    expect(store.assessmentResult).toBeNull()
+    expect(completionPaths).toEqual([])
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('does not publish a deferred user-A assessment when user B reloads the same lesson', async () => {
+    const pendingSubmit = deferred<Response>()
+    let lessonLoads = 0
+    let progressLoads = 0
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', ++lessonLoads === 1 ? 'User A lesson' : 'User B lesson', lessonLoads === 1 ? 'ASSESSMENT' : 'OVERVIEW'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', ++progressLoads))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return json(attempt('course-a', 'lesson-a'))
+      if (path === `/api/v1/course-assessments/${attemptAId}/submit`) return pendingSubmit.promise
+      if (path === '/api/v1/study/sessions') { const current = useAuthStore().user!; return json(session(current.id === userB.id ? sessionBId : sessionAId, current.id)) }
+      if (path.endsWith('/complete')) throw new Error(`stale completion: ${path}`)
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { router, wrapper, store } = await mountLesson('/courses/course-a/lessons/lesson-a')
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('submit')
+
+    const auth = useAuthStore()
+    auth.user = userB
+    auth.accessToken = 'token-b'
+    await flushPromises()
+    expect(store.courseSession?.id).toBe(sessionBId)
+    pendingSubmit.resolve(json(result()))
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/courses/course-a/lessons/lesson-a')
+    expect(store.lesson?.lesson.titleVi).toBe('User B lesson')
+    expect(store.progress?.lessons[0]?.revision).toBe(2)
+    expect(store.courseSession?.id).toBe(sessionBId)
+    expect(store.assessment).toBeNull()
+    expect(store.assessmentResult).toBeNull()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
+  it('silently discards a rejected submit after its assessment attempt is cleared', async () => {
+    const pendingSubmit = deferred<Response>()
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Assessment A', 'ASSESSMENT'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 1))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return json(attempt('course-a', 'lesson-a'))
+      if (path === `/api/v1/course-assessments/${attemptAId}/submit`) return pendingSubmit.promise
+      if (path === '/api/v1/study/sessions') return json(session(sessionAId, useAuthStore().user!.id))
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { wrapper, store } = await mountLesson('/courses/course-a/lessons/lesson-a')
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('submit')
+    store.clearAssessment()
+
+    pendingSubmit.resolve(new Response(JSON.stringify({ error: { code: 'REQUEST_FAILED' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
+    await flushPromises()
+
+    expect(store.assessment).toBeNull()
+    expect(store.assessmentResult).toBeNull()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 })

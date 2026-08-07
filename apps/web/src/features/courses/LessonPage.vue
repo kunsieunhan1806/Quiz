@@ -34,6 +34,20 @@ const currentAssessment = computed(() => store.assessment?.lessonId === lessonId
 const currentAssessmentResult = computed(() => currentAssessment.value ? store.assessmentResult : null)
 const workspaceIdentity = computed(() => `${auth.user?.id ?? 'anonymous'}:${courseId.value}:${lessonId.value}:${activeStep.value?.id ?? ''}:${workspaceKey.value}`)
 
+type ActionIdentity = { userId: string | null; courseId: string; lessonId: string; sessionId: string | null }
+function actionIdentity(): ActionIdentity { return { userId: auth.user?.id ?? null, courseId: courseId.value, lessonId: lessonId.value, sessionId: ownedSessionId } }
+function isActionCurrent(expected: ActionIdentity, attemptId?: string): boolean {
+  return alive
+    && auth.user?.id === expected.userId
+    && courseId.value === expected.courseId
+    && lessonId.value === expected.lessonId
+    && ownedSessionId === expected.sessionId
+    && (attemptId === undefined || currentAssessment.value?.attemptId === attemptId)
+}
+function isDiscardedAction(cause: unknown): boolean {
+  return cause instanceof CourseContextInvalidated || (cause instanceof Error && cause.name === 'AbortError')
+}
+
 async function load(): Promise<void> {
   if (ownedSessionId) { store.abandonCourseSession(ownedSessionId); ownedSessionId = null }
   controller?.abort()
@@ -53,14 +67,36 @@ async function load(): Promise<void> {
   }
 }
 async function save(completed: boolean, leave = false): Promise<void> {
-  const step = activeStep.value; const expectedSessionId = ownedSessionId; const expectedCourseId = courseId.value; const expectedLessonId = lessonId.value; const expectedRevision = currentRevision.value
-  if (!step || (leave && !expectedSessionId)) return
+  const step = activeStep.value; const expected = actionIdentity(); const expectedRevision = currentRevision.value
+  if (!step || (leave && !expected.sessionId)) return
   actionError.value = null
-  try { await store.saveStep(expectedCourseId, expectedLessonId, step.id, { expectedRevision, completed, state: { stepId: step.id } }, controller?.signal); if (courseId.value !== expectedCourseId || lessonId.value !== expectedLessonId || ownedSessionId !== expectedSessionId) throw new CourseContextInvalidated(); if (leave && expectedSessionId) { await store.completeCourseSession(expectedSessionId, controller?.signal); if (courseId.value !== expectedCourseId || lessonId.value !== expectedLessonId || ownedSessionId !== expectedSessionId) throw new CourseContextInvalidated(); ownedSessionId = null; await router.push({ name: 'course-overview', params: { courseId: expectedCourseId } }) } } catch (cause) { if (courseId.value === expectedCourseId && lessonId.value === expectedLessonId && ownedSessionId === expectedSessionId && !(cause instanceof CourseContextInvalidated) && !(cause instanceof DOMException && cause.name === 'AbortError')) actionError.value = 'Không thể lưu tiến độ. Vui lòng thử lại.' }
+  try {
+    await store.saveStep(expected.courseId, expected.lessonId, step.id, { expectedRevision, completed, state: { stepId: step.id } }, controller?.signal)
+    if (!isActionCurrent(expected)) throw new CourseContextInvalidated()
+    if (leave && expected.sessionId) {
+      await store.completeCourseSession(expected.sessionId, controller?.signal)
+      if (!isActionCurrent(expected)) throw new CourseContextInvalidated()
+      ownedSessionId = null
+      await router.push({ name: 'course-overview', params: { courseId: expected.courseId } })
+    }
+  } catch (cause) {
+    if (isActionCurrent(expected) && !isDiscardedAction(cause)) actionError.value = 'Không thể lưu tiến độ. Vui lòng thử lại.'
+  }
 }
 async function startAssessment(): Promise<void> { actionError.value=null; try { await store.startAssessment(courseId.value, lessonId.value) } catch { actionError.value='Không thể bắt đầu kiểm tra.' } }
 async function answer(index:number, optionId:string, revision:number): Promise<void> { if (!store.assessment) return; try { await store.saveAssessmentAnswer(store.assessment.attemptId,index,{expectedRevision:revision,selectedOptionId:optionId}) } catch { actionError.value='Không thể lưu đáp án.' } }
-async function submit(): Promise<void> { const attemptId = currentAssessment.value?.attemptId; const expectedSessionId = ownedSessionId; const expectedCourseId = courseId.value; const expectedLessonId = lessonId.value; if (!attemptId || !expectedSessionId) return; try { await store.submitAssessment(attemptId, expectedSessionId, controller?.signal); if (courseId.value !== expectedCourseId || lessonId.value !== expectedLessonId || ownedSessionId !== expectedSessionId || currentAssessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated(); ownedSessionId = null } catch (cause) { if (courseId.value === expectedCourseId && lessonId.value === expectedLessonId && ownedSessionId === expectedSessionId && !(cause instanceof CourseContextInvalidated) && !(cause instanceof DOMException && cause.name === 'AbortError')) actionError.value='Không thể nộp bài.' } }
+async function submit(): Promise<void> {
+  const attemptId = currentAssessment.value?.attemptId; const expected = actionIdentity()
+  if (!attemptId || !expected.sessionId) return
+  actionError.value = null
+  try {
+    await store.submitAssessment(attemptId, expected.sessionId, controller?.signal)
+    if (!isActionCurrent(expected, attemptId)) throw new CourseContextInvalidated()
+    ownedSessionId = null
+  } catch (cause) {
+    if (isActionCurrent(expected, attemptId) && !isDiscardedAction(cause)) actionError.value = 'Không thể nộp bài.'
+  }
+}
 watch([courseId, lessonId], () => { if (alive) void load() })
 watch(() => auth.user?.id ?? null, (userId) => { workspaceKey.value += 1; if (ownedSessionId) { store.abandonCourseSession(ownedSessionId); ownedSessionId = null }; if (alive && userId) void load() }, { flush: 'sync' })
 onMounted(() => { void load() })
