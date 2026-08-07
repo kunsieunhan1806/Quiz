@@ -1,6 +1,7 @@
 import { PrismaPg } from '@prisma/adapter-pg'
 import { pathToFileURL } from 'node:url'
 import { PrismaClient } from '../apps/api/src/generated/prisma/client.js'
+import { officialLessonOneDeckSeed } from './seed/hsk1-course.js'
 import { hsk1Starter } from './seed/hsk1-starter.js'
 
 const SYSTEM_OWNER_ID = '00000000-0000-4000-8000-000000000000'
@@ -20,6 +21,7 @@ function validateStarterData(): void {
 
 export async function seedDatabase(client: PrismaClient): Promise<void> {
   validateStarterData()
+  const lessonOneDeck = await officialLessonOneDeckSeed()
 
   await client.$transaction(async (transaction) => {
     const owner = await transaction.user.upsert({
@@ -37,6 +39,14 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
         timezone: 'Asia/Bangkok',
       },
     })
+
+    const existingLessonOneDeck = await transaction.deck.findUnique({
+      where: { id: lessonOneDeck.id },
+      select: { ownerId: true, isOfficialSeed: true },
+    })
+    if (existingLessonOneDeck && (existingLessonOneDeck.ownerId !== owner.id || !existingLessonOneDeck.isOfficialSeed)) {
+      throw new Error('Official Lesson 1 deck already belongs to another owner or is not an official seed deck')
+    }
 
     await transaction.deck.upsert({
       where: { id: OFFICIAL_DECK_ID },
@@ -75,6 +85,64 @@ export async function seedDatabase(client: PrismaClient): Promise<void> {
     await transaction.card.deleteMany({
       where: { deckId: OFFICIAL_DECK_ID, id: { notIn: hsk1Starter.map((card) => card.id) } },
     })
+
+    const lessonOneCardIds = lessonOneDeck.cards.map((card) => card.id)
+    const cardCollisions = await transaction.card.findMany({
+      where: { id: { in: lessonOneCardIds }, deckId: { not: lessonOneDeck.id } },
+      select: { id: true },
+    })
+    if (cardCollisions.length > 0) {
+      throw new Error('Official Lesson 1 card IDs are already assigned to another deck')
+    }
+
+    await transaction.deck.upsert({
+      where: { id: lessonOneDeck.id },
+      update: {
+        ownerId: owner.id,
+        title: lessonOneDeck.title,
+        description: lessonOneDeck.description,
+        visibility: 'PUBLIC',
+        hskLevel: 'HSK1',
+        tags: ['lesson 1'],
+        isOfficialSeed: true,
+      },
+      create: {
+        id: lessonOneDeck.id,
+        ownerId: owner.id,
+        title: lessonOneDeck.title,
+        description: lessonOneDeck.description,
+        visibility: 'PUBLIC',
+        hskLevel: 'HSK1',
+        tags: ['lesson 1'],
+        isOfficialSeed: true,
+      },
+    })
+    await transaction.card.deleteMany({
+      where: { deckId: lessonOneDeck.id, id: { notIn: lessonOneCardIds } },
+    })
+    const existingLessonOneCards = await transaction.card.findMany({
+      where: { deckId: lessonOneDeck.id },
+      select: { id: true, position: true },
+      orderBy: { id: 'asc' },
+    })
+    const occupiedPositions = new Set(existingLessonOneCards.map((card) => card.position))
+    let temporaryPosition = -1
+    for (const card of existingLessonOneCards) {
+      while (occupiedPositions.has(temporaryPosition)) temporaryPosition -= 1
+      await transaction.card.update({
+        where: { id: card.id },
+        data: { position: temporaryPosition },
+      })
+      occupiedPositions.add(temporaryPosition)
+      temporaryPosition -= 1
+    }
+    for (const [index, card] of lessonOneDeck.cards.entries()) {
+      await transaction.card.upsert({
+        where: { id: card.id },
+        update: { ...card, deckId: lessonOneDeck.id, position: index + 1 },
+        create: { ...card, deckId: lessonOneDeck.id, position: index + 1 },
+      })
+    }
   })
 }
 
