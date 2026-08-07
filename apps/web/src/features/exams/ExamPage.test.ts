@@ -331,6 +331,45 @@ describe('exam page', () => {
     expect(wrapper.text()).not.toContain('Đáp án vẫn được giữ an toàn')
   })
 
+  it('blocks unknown answer state and exposes a safe canonical synchronization retry', async () => {
+    const canonical = deferred<ExamAttemptResponse>()
+    const resume = vi.spyOn(examApi, 'resume')
+      .mockResolvedValueOnce(attempt())
+      .mockRejectedValueOnce(new ExamApiError(503, 'REQUEST_FAILED', 'secret-refresh'))
+      .mockImplementationOnce(() => canonical.promise)
+    vi.spyOn(examApi, 'saveAnswer').mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+    const { wrapper } = await mountExam({ speech: 'supported' })
+
+    await wrapper.get('[data-testid="question-option-0"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="answer-rejected"]').exists()).toBe(false)
+    const alert = wrapper.get('[data-testid="answer-reconciliation"]')
+    expect(alert.attributes('role')).toBe('alert')
+    expect(alert.text()).toContain('Không thể đồng bộ')
+    expect(alert.text()).not.toContain('secret-refresh')
+    expect(wrapper.get('[data-testid="question-status"]').text()).toContain('Cần đồng bộ lại')
+    expect(wrapper.text()).not.toContain('Đáp án vẫn được giữ an toàn')
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="question-option-1"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="play-question"]').element.disabled).toBe(true)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="open-submit"]').element.disabled).toBe(true)
+
+    const retry = wrapper.get<HTMLButtonElement>('[data-testid="retry-answer-reconciliation"]')
+    expect(retry.text()).toContain('Thử đồng bộ lại')
+    await retry.trigger('click')
+    await flushPromises()
+    expect(resume).toHaveBeenCalledTimes(3)
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="retry-answer-reconciliation"]').element.disabled).toBe(true)
+
+    canonical.resolve(attempt())
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="answer-reconciliation"]').exists()).toBe(false)
+    expect(wrapper.get('[data-testid="answer-rejected"]').text()).toContain('Lựa chọn không được lưu')
+    expect(wrapper.get('[data-testid="question-option-0"]').attributes('aria-pressed')).toBe('false')
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="open-submit"]').element.disabled).toBe(false)
+  })
+
   it('guards shortcuts and provides an inert focus-trapped submit dialog with Escape restoration', async () => {
     vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
     const save = vi.spyOn(examApi, 'saveAnswer').mockImplementation(async (_attemptId, index, input) => answerResponse(index, input.selectedOptionId))
@@ -503,6 +542,56 @@ describe('exam page', () => {
 
       expect(router.currentRoute.value).toMatchObject({ name: 'exam-result', params: { attemptId } })
       expect(push).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it('closes an open confirmation dialog before successful timer expiry finalization', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result('EXPIRED'))
+    const { wrapper, router } = await mountExam({ speech: 'supported', layout: true })
+    const layout = wrapper.get<HTMLElement>('[data-testid="app-layout"]')
+
+    await wrapper.get('[data-testid="open-submit"]').trigger('click')
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).not.toBeNull()
+    expect(layout.attributes()).toHaveProperty('inert')
+
+    const timer = wrapper.getComponent({ name: 'ExamTimer' })
+    timer.vm.$emit('lock')
+    await flushPromises()
+    expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+    expect(layout.attributes()).not.toHaveProperty('inert')
+    expect(layout.attributes()).not.toHaveProperty('aria-hidden')
+
+    timer.vm.$emit('expired')
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({ name: 'exam-result', params: { attemptId } })
+  })
+
+  it.each(lifecycleRuns)(
+    'exposes and focuses retry recovery when timer expiry fails behind an open dialog (run %i)',
+    async () => {
+      vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+      vi.spyOn(examApi, 'submit').mockRejectedValueOnce(new ExamApiError(503, 'REQUEST_FAILED', 'temporary'))
+      const { wrapper } = await mountExam({ speech: 'supported', layout: true })
+      const layout = wrapper.get<HTMLElement>('[data-testid="app-layout"]')
+
+      await wrapper.get('[data-testid="open-submit"]').trigger('click')
+      await flushPromises()
+      const timer = wrapper.getComponent({ name: 'ExamTimer' })
+      timer.vm.$emit('lock')
+      timer.vm.$emit('expired')
+      await flushPromises()
+
+      expect(document.body.querySelector('[role="dialog"]')).toBeNull()
+      expect(layout.attributes()).not.toHaveProperty('inert')
+      expect(layout.attributes()).not.toHaveProperty('aria-hidden')
+      const alert = wrapper.get('[data-testid="finalization-error"]')
+      expect(alert.attributes('role')).toBe('alert')
+      expect(alert.text()).toContain('hãy thử chốt lại')
+      const retry = wrapper.get<HTMLButtonElement>('[data-testid="retry-finalization"]')
+      expect(retry.element.closest('[inert], [aria-hidden="true"]')).toBeNull()
+      expect(document.activeElement).toBe(retry.element)
     },
   )
 

@@ -59,6 +59,14 @@ export type ExamTimeSample = {
   serverNow: string
 }
 
+export type ExamAnswerReconciliation = {
+  questionIndex: number
+  code: string
+  message: string
+}
+
+const ANSWER_RECONCILIATION_MESSAGE = 'Không thể đồng bộ trạng thái chính xác của lựa chọn. Bài luyện tạm khóa để tránh lưu hoặc nộp sai; hãy thử đồng bộ lại.'
+
 function requestIdentity(input: StartExamInput): string {
   return JSON.stringify({ hskLevel: input.hskLevel, questionCount: input.questionCount })
 }
@@ -78,6 +86,7 @@ export const useExamStore = defineStore('exam', () => {
   const lastPlay = ref<{ questionIndex: number; response: ExamPlayResponse } | null>(null)
   const storageError = ref<ExamStorageError | ExamStorageConflict | null>(null)
   const answerRejection = ref<{ questionIndex: number; code: string } | null>(null)
+  const answerReconciliation = ref<ExamAnswerReconciliation | null>(null)
   const locked = ref(false)
   const unsyncedCount = ref(0)
   const resultUnsyncedCount = ref(0)
@@ -94,6 +103,7 @@ export const useExamStore = defineStore('exam', () => {
   let playPending: { identity: string; request: Promise<ExamPlayResponse> } | null = null
   let submitPending: SubmitPending | null = null
   let flushPending: Promise<{ sent: number; remaining: number }> | null = null
+  let reconciliationPending: Promise<void> | null = null
   let requestSequence = 0
   let acceptedSampleSequence = -1
   let lifecycleInstalled = false
@@ -132,6 +142,7 @@ export const useExamStore = defineStore('exam', () => {
     lastPlay.value = null
     storageError.value = null
     answerRejection.value = null
+    answerReconciliation.value = null
     locked.value = false
     unsyncedCount.value = 0
     resultUnsyncedCount.value = 0
@@ -144,6 +155,7 @@ export const useExamStore = defineStore('exam', () => {
     playPending = null
     submitPending = null
     flushPending = null
+    reconciliationPending = null
     requestSequence = 0
     acceptedSampleSequence = -1
     answerPending.clear()
@@ -358,7 +370,14 @@ export const useExamStore = defineStore('exam', () => {
     const timing = beginTiming()
     const response = await examApi.resume(context.attemptId, controller.signal)
     assertAttempt(context)
+    if (examResult.value) return
+    const frozenBeforeInstall = frozenUnsyncedCount
     installAttempt(response, context.userId)
+    if (frozenBeforeInstall !== null) {
+      locked.value = true
+      frozenUnsyncedCount = frozenBeforeInstall
+      unsyncedCount.value = frozenBeforeInstall
+    }
     acceptTiming(context, response.attemptId, response.serverNow, timing)
   }
 
@@ -371,6 +390,8 @@ export const useExamStore = defineStore('exam', () => {
     operations?.clear()
     unsyncedCount.value = 0
     examResult.value = response
+    answerReconciliation.value = null
+    answerRejection.value = null
     locked.value = true
     return response
   }
@@ -393,7 +414,7 @@ export const useExamStore = defineStore('exam', () => {
     const activeQueue = queue
     if (!activeQueue) throw new ExamContextInvalidated()
     assertAttempt(context)
-    if (locked.value) throw new ExamInteractionConflict()
+    if (locked.value || answerReconciliation.value) throw new ExamInteractionConflict()
     const timing = beginTiming()
     const response = await examApi.saveAnswer(
       context.attemptId,
@@ -419,7 +440,7 @@ export const useExamStore = defineStore('exam', () => {
     if (cause instanceof ExamStorageConflict) {
       storageError.value = cause
       locked.value = true
-    } else if (cause instanceof ExamApiError && (cause.code === 'EXAM_ANSWER_STALE' || isTerminal(cause))) {
+    } else if (cause instanceof ExamApiError && cause.code === 'EXAM_ANSWER_STALE') {
       try { await refreshAttempt(context) } catch (refreshCause) {
         if (refreshCause instanceof ExamStorageConflict) {
           storageError.value = refreshCause
@@ -432,19 +453,47 @@ export const useExamStore = defineStore('exam', () => {
     }
   }
 
+  function reconcileRejectedAnswer(
+    context: Context,
+    rejection: Pick<ExamAnswerReconciliation, 'questionIndex' | 'code'>,
+  ): Promise<void> {
+    if (reconciliationPending) return reconciliationPending
+    answerReconciliation.value = { ...rejection, message: ANSWER_RECONCILIATION_MESSAGE }
+    const request = refreshAttempt(context).then(() => {
+      assertAttempt(context)
+      if (examResult.value) {
+        answerReconciliation.value = null
+        return
+      }
+      answerRejection.value = { questionIndex: rejection.questionIndex, code: rejection.code }
+      answerReconciliation.value = null
+    }).catch((cause) => {
+      assertAttempt(context, cause)
+      answerReconciliation.value = { ...rejection, message: ANSWER_RECONCILIATION_MESSAGE }
+      throw cause
+    }).finally(() => {
+      if (reconciliationPending === request) reconciliationPending = null
+    })
+    reconciliationPending = request
+    return request
+  }
+
+  function retryAnswerReconciliation(): Promise<void> {
+    if (reconciliationPending) return reconciliationPending
+    const rejection = answerReconciliation.value
+    if (!rejection) throw new ExamInteractionConflict()
+    return reconcileRejectedAnswer(captureAttempt(), rejection)
+  }
+
   async function sendAnswer(context: Context, entry: ExamQueuedAnswer): Promise<void> {
     const activeQueue = queue
     if (!activeQueue) throw new ExamContextInvalidated()
     try {
       await activeQueue.flushQuestion(entry.questionIndex, (queued) => dispatchAnswer(context, queued))
     } catch (cause) {
-      try {
-        await recoverAnswerFailure(context, cause)
-      } finally {
-        if (currentAttempt(context) && isTerminal(cause)) {
-          answerRejection.value = { questionIndex: entry.questionIndex, code: cause.code }
-        }
-      }
+      if (isTerminal(cause)) {
+        await reconcileRejectedAnswer(context, { questionIndex: entry.questionIndex, code: cause.code })
+      } else await recoverAnswerFailure(context, cause)
       throw cause
     } finally {
       if (currentAttempt(context)) unsyncedCount.value = queue?.entries.length ?? 0
@@ -452,7 +501,7 @@ export const useExamStore = defineStore('exam', () => {
   }
 
   function saveAnswer(questionIndex: number, selectedOptionId: string): Promise<void> {
-    if (locked.value) throw new ExamInteractionConflict()
+    if (locked.value || answerReconciliation.value) throw new ExamInteractionConflict()
     const context = captureAttempt()
     const question = activeAttempt.value?.questions.find((candidate) => candidate.index === questionIndex)
     if (!question || !question.options.some((option) => option.id === selectedOptionId) || !queue) {
@@ -485,7 +534,7 @@ export const useExamStore = defineStore('exam', () => {
   }
 
   function flushQueue(): Promise<{ sent: number; remaining: number }> {
-    if (locked.value) throw new ExamInteractionConflict()
+    if (locked.value || answerReconciliation.value) throw new ExamInteractionConflict()
     if (flushPending) return flushPending
     const context = captureAttempt()
     const activeQueue = queue
@@ -501,13 +550,12 @@ export const useExamStore = defineStore('exam', () => {
     }).catch(async (cause) => {
       assertAttempt(context, cause)
       try {
-        await recoverAnswerFailure(context, cause)
+        if (isTerminal(cause) && rejectedQuestionIndex !== null) {
+          await reconcileRejectedAnswer(context, { questionIndex: rejectedQuestionIndex, code: cause.code })
+        } else await recoverAnswerFailure(context, cause)
       } finally {
-        if (currentAttempt(context) && isTerminal(cause) && rejectedQuestionIndex !== null) {
-          answerRejection.value = { questionIndex: rejectedQuestionIndex, code: cause.code }
-        }
+        if (currentAttempt(context)) unsyncedCount.value = activeQueue.entries.length
       }
-      unsyncedCount.value = activeQueue.entries.length
       throw cause
     }).finally(() => {
       if (flushPending === request) flushPending = null
@@ -517,7 +565,7 @@ export const useExamStore = defineStore('exam', () => {
   }
 
   function play(questionIndex: number): Promise<ExamPlayResponse> {
-    if (locked.value) throw new ExamInteractionConflict()
+    if (locked.value || answerReconciliation.value) throw new ExamInteractionConflict()
     const context = captureAttempt()
     const identity = `PLAY:${questionIndex}`
     if (playPending) {
@@ -557,6 +605,7 @@ export const useExamStore = defineStore('exam', () => {
   }
 
   function submitInternal(finalizing: boolean): Promise<ExamResultResponse> {
+    if (!finalizing && answerReconciliation.value) throw new ExamInteractionConflict()
     if (submitPending) {
       if (finalizing && !submitPending.finalizing && !submitPending.dispatched) {
         submitPending.finalizing = true
@@ -598,6 +647,7 @@ export const useExamStore = defineStore('exam', () => {
         }
       }
       if (!pending.finalizing && (queue?.entries.length ?? 0) > 0) throw new ExamOfflinePending()
+      if (!pending.finalizing && answerReconciliation.value) throw new ExamInteractionConflict()
       if (!operations) throw new ExamContextInvalidated()
       let operation: ExamPendingOperation
       try { operation = operations.ensure({ kind: 'SUBMIT' }) } catch (cause) { return operationConflict(cause) }
@@ -700,6 +750,7 @@ export const useExamStore = defineStore('exam', () => {
     lastPlay,
     storageError,
     answerRejection,
+    answerReconciliation,
     locked,
     unsyncedCount,
     resultUnsyncedCount,
@@ -712,6 +763,7 @@ export const useExamStore = defineStore('exam', () => {
     submit,
     expire,
     retryFinalization,
+    retryAnswerReconciliation,
     loadResult,
     handleStorageEvent,
     reset,

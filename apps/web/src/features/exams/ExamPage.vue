@@ -35,16 +35,19 @@ const timerLocked = ref(false)
 const submitting = ref(false)
 const submitError = ref<string | null>(null)
 const retryAvailable = ref(false)
+const reconcilingAnswer = ref(false)
 const submitOpen = ref(false)
 const content = ref<HTMLElement | null>(null)
 type ButtonComponentRef = { $el: HTMLButtonElement }
 const confirmButton = ref<ButtonComponentRef | null>(null)
 const cancelButton = ref<ButtonComponentRef | null>(null)
+const retryFinalizationButton = ref<ButtonComponentRef | null>(null)
 
 let alive = true
 let generation = 0
 let speechGeneration = 0
 let finalizationTask: Promise<void> | null = null
+let answerReconciliationTask: Promise<void> | null = null
 let submitOpener: HTMLElement | null = null
 let leavingForResult = false
 let routeLeaving = false
@@ -59,6 +62,7 @@ const pageInactive = computed(() => (
   loading.value
   || !currentQuestion.value
   || exams.locked
+  || Boolean(exams.answerReconciliation)
   || timerLocked.value
   || Boolean(exams.examResult)
   || submitting.value
@@ -66,6 +70,7 @@ const pageInactive = computed(() => (
 const questionDisabled = computed(() => pageInactive.value || answering.value || submitOpen.value)
 const questionStatus = computed(() => {
   if (answering.value) return 'Đang lưu lựa chọn…'
+  if (exams.answerReconciliation?.questionIndex === currentQuestion.value?.index) return 'Cần đồng bộ lại trạng thái lựa chọn'
   if (exams.answerRejection?.questionIndex === currentQuestion.value?.index) return 'Lựa chọn không được lưu'
   if (exams.unsyncedCount > 0) return `${exams.unsyncedCount} câu chưa đồng bộ · sẽ thử lại khi có mạng`
   if (currentQuestion.value?.selectedOptionId) return 'Đã lưu'
@@ -116,6 +121,7 @@ function navigateToResult(expectedAttemptId: string): void {
 }
 
 function finalize(expiring: boolean): Promise<void> {
+  if (expiring && submitOpen.value) closeSubmit(false)
   if (finalizationTask) {
     if (expiring) {
       cancelSpeech()
@@ -151,12 +157,38 @@ function finalize(expiring: boolean): Promise<void> {
         : finalizationError(cause)
       retryAvailable.value = exams.locked && isRetryableFinalizationFailure(cause)
     } finally {
-      if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) submitting.value = false
+      if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) {
+        submitting.value = false
+        if (retryAvailable.value) {
+          await nextTick()
+          retryFinalizationButton.value?.$el.focus()
+        }
+      }
     }
   })().finally(() => {
     if (finalizationTask === request) finalizationTask = null
   })
   finalizationTask = request
+  return request
+}
+
+function retryAnswerReconciliation(): Promise<void> {
+  if (answerReconciliationTask) return answerReconciliationTask
+  if (!exams.answerReconciliation) return Promise.resolve()
+  const expectedGeneration = generation
+  const expectedAttemptId = attemptId.value
+  const expectedUserId = auth.user?.id
+  if (!expectedUserId || !exams.activeAttempt || exams.examResult) return Promise.resolve()
+  cancelSpeech()
+  reconcilingAnswer.value = true
+  const request = exams.retryAnswerReconciliation().catch((cause) => {
+    if (!isCurrent(expectedGeneration, expectedAttemptId, expectedUserId) || cause instanceof ExamContextInvalidated) return
+    // The store retains a sanitized, actionable reconciliation message.
+  }).finally(() => {
+    if (isCurrent(expectedGeneration, expectedAttemptId, expectedUserId)) reconcilingAnswer.value = false
+    if (answerReconciliationTask === request) answerReconciliationTask = null
+  })
+  answerReconciliationTask = request
   return request
 }
 
@@ -194,6 +226,7 @@ async function initialize(): Promise<void> {
   const expectedAttemptId = attemptId.value
   const expectedUserId = auth.user?.id
   cancelSpeech()
+  answerReconciliationTask = null
   currentIndex.value = 0
   loading.value = true
   loadError.value = null
@@ -205,6 +238,7 @@ async function initialize(): Promise<void> {
   timerLocked.value = false
   submitError.value = null
   retryAvailable.value = false
+  reconcilingAnswer.value = false
   submitOpen.value = false
   leavingForResult = false
 
@@ -348,6 +382,7 @@ function confirmSubmit(): void {
 }
 
 function onTimerLock(): void {
+  if (submitOpen.value) closeSubmit(false)
   timerLocked.value = true
   cancelSpeech()
 }
@@ -430,6 +465,10 @@ watch(() => auth.user?.id ?? null, (userId, previousUserId) => {
   submitOpen.value = false
   restoreAppBackground()
 })
+watch(() => exams.answerReconciliation, (reconciliation) => {
+  if (!reconciliation || !submitOpen.value) return
+  closeSubmit(false)
+})
 watch(() => exams.examResult?.attemptId ?? null, (resultAttemptId) => {
   if (resultAttemptId !== attemptId.value || leavingForResult || !alive) return
   cancelSpeech()
@@ -508,13 +547,25 @@ onBeforeUnmount(() => {
         </p>
         <p v-if="speechError" data-testid="speech-error" class="exam-page__alert" role="alert">{{ speechError }}</p>
         <p v-if="playError" class="exam-page__alert" role="alert">{{ playError }}</p>
-        <p v-if="answerError && !exams.answerRejection" class="exam-page__alert" role="alert">{{ answerError }}</p>
+        <p v-if="answerError && !exams.answerRejection && !exams.answerReconciliation" class="exam-page__alert" role="alert">{{ answerError }}</p>
+        <template v-if="exams.answerReconciliation">
+          <p data-testid="answer-reconciliation" class="exam-page__alert" role="alert">
+            Câu {{ exams.answerReconciliation.questionIndex + 1 }} chưa thể xác nhận. {{ exams.answerReconciliation.message }}
+          </p>
+          <HButton
+            data-testid="retry-answer-reconciliation"
+            type="button"
+            :disabled="reconcilingAnswer || exams.locked"
+            @click="retryAnswerReconciliation"
+          >{{ reconcilingAnswer ? 'Đang đồng bộ…' : 'Thử đồng bộ lại' }}</HButton>
+        </template>
         <p v-if="exams.answerRejection" data-testid="answer-rejected" class="exam-page__alert" role="alert">
           Máy chủ từ chối lựa chọn ở câu {{ exams.answerRejection.questionIndex + 1 }}. Lựa chọn không được lưu; trạng thái chính xác đã được tải lại.
         </p>
-        <p v-if="submitError" class="exam-page__alert" role="alert">{{ submitError }}</p>
+        <p v-if="submitError" data-testid="finalization-error" class="exam-page__alert" role="alert">{{ submitError }}</p>
         <HButton
           v-if="retryAvailable"
+          ref="retryFinalizationButton"
           data-testid="retry-finalization"
           type="button"
           :disabled="submitting"

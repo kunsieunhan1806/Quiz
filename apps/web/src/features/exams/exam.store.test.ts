@@ -39,6 +39,9 @@ const settlementRuns = lifecycleRuns.flatMap((run) => (
 const lateResponseRuns = lifecycleRuns.flatMap((run) => (
   (['resume', 'save', 'play', 'submit'] as const).map((action) => [action, run] as const)
 ))
+const reconciliationBoundaries = lifecycleRuns.flatMap((run) => (
+  (['logout', 'crossover', 'reset'] as const).map((boundary) => [boundary, run] as const)
+))
 let activeTestPinia: Pinia | null = null
 
 function uuid(group: number, index: number): string {
@@ -315,6 +318,153 @@ describe('resilient exam store', () => {
     expect(resume).toHaveBeenCalledTimes(3)
     expect(save).toHaveBeenCalledTimes(3)
     expect(store.activeAttempt?.questions[0].revision).toBeGreaterThanOrEqual(2)
+  })
+
+  it.each(lifecycleRuns)(
+    'blocks interactions and retries canonical reconciliation after a direct terminal rejection (run %i)',
+    async () => {
+      const initialRefreshFailure = new ExamApiError(503, 'REQUEST_FAILED', 'secret-initial-refresh')
+      const retryRefresh = deferred<ExamAttemptResponse>()
+      const successfulRefresh = deferred<ExamAttemptResponse>()
+      const resume = vi.spyOn(examApi, 'resume')
+        .mockResolvedValueOnce(attempt())
+        .mockRejectedValueOnce(initialRefreshFailure)
+        .mockImplementationOnce(() => retryRefresh.promise)
+        .mockImplementationOnce(() => successfulRefresh.promise)
+      const save = vi.spyOn(examApi, 'saveAnswer')
+        .mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+        .mockResolvedValueOnce(answerResponse(0, question(0).options[1]!.id, 1))
+      const play = vi.spyOn(examApi, 'play').mockResolvedValueOnce(playResponse())
+      const submit = vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result())
+      const store = useExamStore()
+      await store.resume(attemptId)
+
+      await expect(store.saveAnswer(0, question(0).options[0]!.id)).rejects.toBe(initialRefreshFailure)
+
+      expect(store.unsyncedCount).toBe(0)
+      expect(store.answerRejection).toBeNull()
+      expect(store.answerReconciliation).toMatchObject({
+        questionIndex: 0,
+        code: 'VALIDATION_ERROR',
+      })
+      expect(store.answerReconciliation?.message).toContain('Không thể đồng bộ')
+      expect(store.answerReconciliation?.message).not.toContain('secret-initial-refresh')
+      expect(() => store.saveAnswer(0, question(0).options[1]!.id)).toThrow(ExamInteractionConflict)
+      expect(() => store.play(0)).toThrow(ExamInteractionConflict)
+      expect(() => store.submit()).toThrow(ExamInteractionConflict)
+      expect(save).toHaveBeenCalledTimes(1)
+      expect(play).not.toHaveBeenCalled()
+      expect(submit).not.toHaveBeenCalled()
+
+      const firstRetry = store.retryAnswerReconciliation()
+      const duplicateRetry = store.retryAnswerReconciliation()
+      expect(resume).toHaveBeenCalledTimes(3)
+      retryRefresh.reject(new ExamApiError(0, 'NETWORK_ERROR', 'secret-retry-refresh'))
+      await expect(Promise.all([firstRetry, duplicateRetry])).rejects.toMatchObject({ status: 0 })
+
+      expect(store.answerReconciliation).toMatchObject({ questionIndex: 0, code: 'VALIDATION_ERROR' })
+      expect(store.answerReconciliation?.message).not.toContain('secret-retry-refresh')
+      expect(() => store.submit()).toThrow(ExamInteractionConflict)
+      expect(submit).not.toHaveBeenCalled()
+
+      const recovered = store.retryAnswerReconciliation()
+      successfulRefresh.resolve(attempt())
+      await recovered
+
+      expect(resume).toHaveBeenCalledTimes(4)
+      expect(store.answerReconciliation).toBeNull()
+      expect(store.answerRejection).toEqual({ questionIndex: 0, code: 'VALIDATION_ERROR' })
+      expect(store.activeAttempt?.questions[0].selectedOptionId).toBeNull()
+      await expect(store.submit()).resolves.toEqual(result())
+      expect(submit).toHaveBeenCalledTimes(1)
+    },
+  )
+
+  it.each(lifecycleRuns)(
+    'requires canonical reconciliation after an online flush terminal rejection (run %i)',
+    async () => {
+      const recoveredAttempt = deferred<ExamAttemptResponse>()
+      const resume = vi.spyOn(examApi, 'resume')
+        .mockResolvedValueOnce(attempt())
+        .mockRejectedValueOnce(new ExamApiError(503, 'REQUEST_FAILED', 'secret-flush-refresh'))
+        .mockImplementationOnce(() => recoveredAttempt.promise)
+      vi.spyOn(examApi, 'saveAnswer')
+        .mockRejectedValueOnce(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+        .mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+      const store = useExamStore()
+      await store.resume(attemptId)
+      await expect(store.saveAnswer(0, question(0).options[0]!.id)).rejects.toMatchObject({ status: 0 })
+      expect(store.unsyncedCount).toBe(1)
+
+      window.dispatchEvent(new Event('online'))
+      await vi.waitFor(() => expect(resume).toHaveBeenCalledTimes(2))
+      await vi.waitFor(() => expect(store.unsyncedCount).toBe(0))
+
+      expect(store.answerRejection).toBeNull()
+      expect(store.answerReconciliation).toMatchObject({ questionIndex: 0, code: 'VALIDATION_ERROR' })
+      expect(store.answerReconciliation?.message).not.toContain('secret-flush-refresh')
+      const retry = store.retryAnswerReconciliation()
+      const duplicate = store.retryAnswerReconciliation()
+      expect(resume).toHaveBeenCalledTimes(3)
+      recoveredAttempt.resolve(attempt())
+      await Promise.all([retry, duplicate])
+
+      expect(resume).toHaveBeenCalledTimes(3)
+      expect(store.answerReconciliation).toBeNull()
+      expect(store.answerRejection).toEqual({ questionIndex: 0, code: 'VALIDATION_ERROR' })
+      expect(store.activeAttempt?.questions[0].selectedOptionId).toBeNull()
+    },
+  )
+
+  it.each(reconciliationBoundaries)(
+    'suppresses a late reconciliation retry after %s (run %i)',
+    async (boundary) => {
+      const retryResponse = deferred<ExamAttemptResponse>()
+      vi.spyOn(examApi, 'resume')
+        .mockResolvedValueOnce(attempt())
+        .mockRejectedValueOnce(new ExamApiError(503, 'REQUEST_FAILED', 'refresh'))
+        .mockImplementationOnce(() => retryResponse.promise)
+      vi.spyOn(examApi, 'saveAnswer')
+        .mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+      const store = useExamStore()
+      await store.resume(attemptId)
+      await store.saveAnswer(0, question(0).options[0]!.id).catch(() => undefined)
+      const retry = store.retryAnswerReconciliation()
+
+      if (boundary === 'reset') store.reset()
+      else {
+        const auth = useAuthStore()
+        auth.user = boundary === 'logout' ? null : userB
+        auth.accessToken = boundary === 'logout' ? null : `token-${userB.id}`
+      }
+      retryResponse.resolve(attempt())
+
+      await expect(retry).rejects.toBeInstanceOf(ExamContextInvalidated)
+      expect(store.activeAttempt).toBeNull()
+      expect(store.answerReconciliation).toBeNull()
+      expect(store.answerRejection).toBeNull()
+    },
+  )
+
+  it.each(lifecycleRuns)('allows canonical expiry finalization while answer reconciliation is required (run %i)', async () => {
+    vi.spyOn(examApi, 'resume')
+      .mockResolvedValueOnce(attempt())
+      .mockRejectedValueOnce(new ExamApiError(503, 'REQUEST_FAILED', 'refresh'))
+    vi.spyOn(examApi, 'saveAnswer')
+      .mockRejectedValueOnce(new ExamApiError(400, 'VALIDATION_ERROR', 'bad'))
+    const submit = vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result('EXPIRED'))
+    const store = useExamStore()
+    await store.resume(attemptId)
+    await store.saveAnswer(0, question(0).options[0]!.id).catch(() => undefined)
+    expect(store.answerReconciliation).not.toBeNull()
+
+    await expect(store.expire()).resolves.toEqual(result('EXPIRED'))
+
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(store.examResult?.status).toBe('EXPIRED')
+    expect(store.answerReconciliation).toBeNull()
+    expect(store.answerRejection).toBeNull()
+    expect(store.locked).toBe(true)
   })
 
   it('reuses PLAY and SUBMIT keys after lost responses and rejects conflicting pending play payloads', async () => {
