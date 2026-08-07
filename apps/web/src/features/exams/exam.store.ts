@@ -43,6 +43,13 @@ type UserContext = Omit<Context, 'attemptId'>
 type Queue = ReturnType<typeof createExamQueue>
 type Operations = ReturnType<typeof createExamOperationStore>
 type RequestTiming = { sequence: number; requestStartedAt: number }
+type SubmitPending = {
+  finalizing: boolean
+  dispatched: boolean
+  promoted: Promise<void>
+  promote: () => void
+  request: Promise<ExamResultResponse>
+}
 
 export type ExamTimeSample = {
   generation: string
@@ -84,7 +91,7 @@ export const useExamStore = defineStore('exam', () => {
   let frozenUnsyncedCount: number | null = null
   let startPending: { identity: string; request: Promise<ExamAttemptResponse> } | null = null
   let playPending: { identity: string; request: Promise<ExamPlayResponse> } | null = null
-  let submitPending: Promise<ExamResultResponse> | null = null
+  let submitPending: SubmitPending | null = null
   let flushPending: Promise<{ sent: number; remaining: number }> | null = null
   let requestSequence = 0
   let acceptedSampleSequence = -1
@@ -526,27 +533,53 @@ export const useExamStore = defineStore('exam', () => {
   }
 
   function submitInternal(finalizing: boolean): Promise<ExamResultResponse> {
-    if (submitPending) return submitPending
+    if (submitPending) {
+      if (finalizing && !submitPending.finalizing && !submitPending.dispatched) {
+        submitPending.finalizing = true
+        submitPending.promote()
+      }
+      return submitPending.request
+    }
     const context = captureAttempt()
+    let promote!: () => void
+    const promoted = new Promise<void>((resolve) => { promote = resolve })
+    const pending = {
+      finalizing,
+      dispatched: false,
+      promoted,
+      promote,
+    } as SubmitPending
     const request = (async (): Promise<ExamResultResponse> => {
-      if (!finalizing) {
-        await Promise.allSettled([...answerPending.values()].map(({ request }) => request))
+      if (!pending.finalizing && answerPending.size > 0) {
+        const answersSettled = Promise.allSettled([...answerPending.values()].map(({ request }) => request))
+        await Promise.race([answersSettled, pending.promoted])
         assertAttempt(context)
         if (examResult.value) return examResult.value
-        if ((queue?.entries.length ?? 0) > 0) {
-          try { await flushQueue() } catch (cause) {
-            if (examResult.value) return examResult.value
-            if ((queue?.entries.length ?? 0) > 0) throw new ExamOfflinePending(cause)
-            throw cause
-          }
-        }
-        if ((queue?.entries.length ?? 0) > 0) throw new ExamOfflinePending()
       }
+      if (!pending.finalizing && (queue?.entries.length ?? 0) > 0) {
+        const flush = flushQueue()
+        const flushOutcome = await Promise.race([
+          flush.then(
+            () => ({ state: 'settled' as const }),
+            (cause: unknown) => ({ state: 'failed' as const, cause }),
+          ),
+          pending.promoted.then(() => ({ state: 'promoted' as const })),
+        ])
+        assertAttempt(context)
+        if (examResult.value) return examResult.value
+        if (!pending.finalizing && flushOutcome.state === 'failed') {
+          const { cause } = flushOutcome
+          if ((queue?.entries.length ?? 0) > 0) throw new ExamOfflinePending(cause)
+          throw cause
+        }
+      }
+      if (!pending.finalizing && (queue?.entries.length ?? 0) > 0) throw new ExamOfflinePending()
       if (!operations) throw new ExamContextInvalidated()
       let operation: ExamPendingOperation
       try { operation = operations.ensure({ kind: 'SUBMIT' }) } catch (cause) { return operationConflict(cause) }
       try {
         const timing = beginTiming()
+        pending.dispatched = true
         const response = await examApi.submit(context.attemptId, operation.idempotencyKey, controller.signal)
         assertAttempt(context)
         acceptTiming(context, response.attemptId, response.serverNow, timing)
@@ -559,9 +592,10 @@ export const useExamStore = defineStore('exam', () => {
         throw cause
       }
     })().finally(() => {
-      if (submitPending === request) submitPending = null
+      if (submitPending === pending) submitPending = null
     })
-    submitPending = request
+    pending.request = request
+    submitPending = pending
     return request
   }
 

@@ -507,6 +507,36 @@ describe('resilient exam store', () => {
     expect(submit).toHaveBeenCalledTimes(1)
   })
 
+  it.each(lifecycleRuns)('promotes a normal submit preflight when expiry locks (run %s)', async () => {
+    const saving = deferred<ExamAnswerResponse>()
+    const submitting = deferred<ExamResultResponse>()
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'saveAnswer').mockImplementationOnce(() => saving.promise)
+    const submit = vi.spyOn(examApi, 'submit').mockImplementationOnce(() => submitting.promise)
+    const store = useExamStore()
+    await store.resume(attemptId)
+
+    const answer = store.saveAnswer(0, question(0).options[0]!.id)
+    const normal = store.submit()
+    expect(submit).not.toHaveBeenCalled()
+    const expiring = store.expire()
+
+    await vi.waitFor(() => expect(submit).toHaveBeenCalledTimes(1))
+    expect(store.locked).toBe(true)
+    expect(store.unsyncedCount).toBe(1)
+    expect(localStorage.getItem(answerQueueKey(userA.id, attemptId))).not.toBeNull()
+    const stableKey = submit.mock.calls[0]![1]
+    expect(localStorage.getItem(operationStorageKey(userA.id, attemptId))).toContain(stableKey)
+
+    submitting.resolve(result('EXPIRED'))
+    await expect(Promise.all([normal, expiring])).resolves.toEqual([result('EXPIRED'), result('EXPIRED')])
+    expect(submit).toHaveBeenCalledTimes(1)
+    expect(store.resultUnsyncedCount).toBe(1)
+
+    saving.resolve(answerResponse(0, question(0).options[0]!.id, 1))
+    await answer
+  })
+
   it('returns the canonical result without submitting again when an in-flight answer finalizes first', async () => {
     const saving = deferred<ExamAnswerResponse>()
     vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
