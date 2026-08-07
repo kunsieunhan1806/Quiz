@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
 
 import {
@@ -20,16 +20,22 @@ async function writeJson(path: string, value: unknown) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
 }
 
-async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1' }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string } = {}) {
-  const root = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
-  fixtureRoots.push(root)
+async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1', publicRuntime = false, configuredRuntimePath }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string; publicRuntime?: boolean; configuredRuntimePath?: string } = {}) {
+  const workspace = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
+  fixtureRoots.push(workspace)
+  const root = join(workspace, 'content', 'courses')
   const courseRoot = join(root, 'hsk1')
   const mediaRoot = join(courseRoot, 'media')
   await mkdir(mediaRoot, { recursive: true })
 
   const audio = 'fixture audio'
   await writeFile(join(mediaRoot, 'source.mp3'), audio)
-  await writeFile(join(mediaRoot, 'runtime.mp3'), corruptRuntime ? 'changed audio' : audio)
+  const runtimePath = configuredRuntimePath ?? (publicRuntime ? 'course-media/hsk1/course/01-01.mp3' : 'media/runtime.mp3')
+  const runtimeFile = publicRuntime
+    ? join(workspace, 'apps', 'web', 'public', ...runtimePath.split('/'))
+    : join(courseRoot, runtimePath)
+  await mkdir(dirname(runtimeFile), { recursive: true })
+  await writeFile(runtimeFile, corruptRuntime ? 'changed audio' : audio)
 
   const cards = [{ id: 'hsk1-lesson-01-card-01', hanzi: '你', pinyin: 'nǐ', meaningVi: 'bạn', exampleZh: '你好', examplePinyin: 'nǐ hǎo', exampleVi: 'xin chào' }]
   const questions = [{
@@ -49,7 +55,7 @@ async function createFixture({ invalid = false, corruptRuntime = false, checkpoi
   await writeJson(join(courseRoot, 'course.json'), { id: documentCourseId, version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-15', lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: checkpointPath ? [{ id: 'hsk1-checkpoint-01', order: 1, path: checkpointPath }] : [] })
   await mkdir(join(courseRoot, 'lessons'))
   await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
-  await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : 'media/runtime.mp3', sha256: sha256(audio) }] })
+  await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : runtimePath, sha256: sha256(audio) }] })
   return root
 }
 
@@ -65,6 +71,16 @@ describe('course content loader', () => {
     expect(course.lessons[0]?.id).toBe('hsk1-lesson-01')
     expect(course.lessons[0]?.assessment.questions.every((question) => question.options.some((option) => option.id === question.correctOptionId))).toBe(true)
     expect(officialDeckSeeds(course)).toEqual([{ id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards: expect.arrayContaining([expect.objectContaining({ id: 'hsk1-lesson-01-card-01', hanzi: '你' })]) }])
+  })
+
+  it('loads runtime media from the trusted application public root', async () => {
+    const fixtureRoot = await createFixture({ publicRuntime: true })
+    await expect(loadCourse(fixtureRoot, 'hsk1')).resolves.toMatchObject({ id: 'hsk1' })
+  })
+
+  it('rejects a runtime media path that escapes the trusted application public root', async () => {
+    const fixtureRoot = await createFixture({ configuredRuntimePath: 'course-media/hsk1/../../outside.mp3' })
+    await expect(validateCourseRoot(fixtureRoot)).rejects.toThrow(/runtime audio asset.*escapes/i)
   })
 
   it('rejects duplicate IDs and missing media', async () => {

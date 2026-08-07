@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { readFile, readdir } from 'node:fs/promises'
+import { readFile, readdir, realpath } from 'node:fs/promises'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 import { Value } from '@sinclair/typebox/value'
 import type { TSchema } from '@sinclair/typebox'
@@ -20,17 +20,25 @@ function isWithin(root: string, candidate: string) {
   return rel === '' || (!rel.startsWith(`..${sep}`) && rel !== '..' && !isAbsolute(rel))
 }
 
-function assetPath(root: string, path: string, label: string, errors: string[]) {
+type ResolvedAsset = { path: string; root: string }
+
+function assetPath(root: string, path: string, label: string, errors: string[], rootLabel = 'course root'): ResolvedAsset | null {
   if (isAbsolute(path) || /^[a-z]:[\\/]/i.test(path)) {
     errors.push(`${label} must be a relative path`)
     return null
   }
   const result = resolve(root, path)
   if (!isWithin(root, result)) {
-    errors.push(`${label} escapes the course root`)
+    errors.push(`${label} escapes the ${rootLabel}`)
     return null
   }
-  return result
+  return { path: result, root }
+}
+
+function mediaAssetPath(courseRoot: string, runtimeMediaRoot: string, path: string, label: string, errors: string[]): ResolvedAsset | null {
+  const publicPrefix = 'course-media/'
+  if (!path.startsWith(publicPrefix)) return assetPath(courseRoot, path, label, errors)
+  return assetPath(runtimeMediaRoot, path.slice(publicPrefix.length), label, errors, 'trusted runtime media root')
 }
 
 async function parseFile<T>(path: string, schema: TSchema, label: string, errors: string[]): Promise<T | null> {
@@ -53,10 +61,15 @@ function addUnique(ids: Set<string>, id: string, label: string, errors: string[]
   ids.add(id)
 }
 
-async function verifyAsset(path: string, expectedHash: string, label: string, errors: string[]) {
+async function verifyAsset(asset: ResolvedAsset, expectedHash: string, label: string, errors: string[]) {
   let bytes: Buffer
   try {
-    bytes = await readFile(path)
+    const [resolvedRoot, resolvedAsset] = await Promise.all([realpath(asset.root), realpath(asset.path)])
+    if (!isWithin(resolvedRoot, resolvedAsset)) {
+      errors.push(`${label} escapes its trusted root through a symbolic link`)
+      return
+    }
+    bytes = await readFile(resolvedAsset)
   } catch {
     errors.push(label.startsWith('runtime audio asset') ? `missing audio asset (runtime): ${label.slice('runtime audio asset '.length)}` : `missing ${label}`)
     return
@@ -120,14 +133,15 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
     lessonPaths.add(registration.path)
     const lessonPath = assetPath(courseRoot, registration.path, `lesson ${registration.id} path`, errors)
     if (!lessonPath) continue
-    const lesson = await parseFile<PrivateLesson>(lessonPath, PrivateLessonSchema, `lesson ${registration.id}`, errors)
+    const lesson = await parseFile<PrivateLesson>(lessonPath.path, PrivateLessonSchema, `lesson ${registration.id}`, errors)
     if (!lesson) continue
     validateLesson(lesson, registration, media, ids, errors)
     lessons.push(lesson)
   }
+  const runtimeMediaRoot = resolve(contentRoot, '..', '..', 'apps', 'web', 'public', 'course-media')
   for (const asset of media.assets) {
-    const sourcePath = assetPath(courseRoot, asset.sourcePath, `source audio asset ${asset.id}`, errors)
-    const runtimePath = assetPath(courseRoot, asset.runtimePath, `runtime audio asset ${asset.id}`, errors)
+    const sourcePath = mediaAssetPath(courseRoot, runtimeMediaRoot, asset.sourcePath, `source audio asset ${asset.id}`, errors)
+    const runtimePath = mediaAssetPath(courseRoot, runtimeMediaRoot, asset.runtimePath, `runtime audio asset ${asset.id}`, errors)
     if (sourcePath) await verifyAsset(sourcePath, asset.sha256, `source audio asset ${asset.id}`, errors)
     if (runtimePath) await verifyAsset(runtimePath, asset.sha256, `runtime audio asset ${asset.id}`, errors)
   }
@@ -139,7 +153,7 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
     const checkpointPath = assetPath(courseRoot, checkpoint.path, `checkpoint ${checkpoint.id} path`, errors)
     if (!checkpointPath) continue
     try {
-      JSON.parse(await readFile(checkpointPath, 'utf8'))
+      JSON.parse(await readFile(checkpointPath.path, 'utf8'))
     } catch (error) {
       errors.push(`checkpoint ${checkpoint.id} could not be read: ${error instanceof Error ? error.message : String(error)}`)
     }

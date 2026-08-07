@@ -1,0 +1,14 @@
+{
+  "id": "hsk1",
+  "version": 1,
+  "title": "HSK 1",
+  "completionLessonId": "hsk1-lesson-15",
+  "lessons": [
+    {
+      "id": "hsk1-lesson-01",
+      "order": 1,
+      "path": "lessons/01-ni-hao.json"
+    }
+  ],
+  "checkpoints": []
+}

@@ -1,0 +1,21 @@
+{
+  "sourceRoot": "E:/STUDY IN HOME/Quiz/Quiz/HSK1",
+  "aggregateSha256": "e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca",
+  "inventory": { "fileCount": 129, "pdfCount": 5, "mp3Count": 123, "pageCount": 354, "audioDuration": "about 4h20m" },
+  "selectedAssets": [
+    { "sourcePath": "MP3 giáo trình HSK 1/01-1.mp3", "runtimePath": "course-media/hsk1/course/01-01.mp3", "sha256": "524d9f1faac6ed0055a305a00dff80c42ca455c655d8b0bcfc332baea638bfe1" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-2.mp3", "runtimePath": "course-media/hsk1/course/01-02.mp3", "sha256": "95a2308641cb33f515272f2c123e3987c18a99948a525ebfcdaa6dc3d28afbb9" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-3.mp3", "runtimePath": "course-media/hsk1/course/01-03.mp3", "sha256": "c63cce4e3283da1e627d6b6c7f6d67b187bc55b3577506e281afd913ad7c19e3" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-4.mp3", "runtimePath": "course-media/hsk1/course/01-04.mp3", "sha256": "b2543e48bbfdf6949ce2ce9d63b48cd07a75e795558eaa504f7ad8f65b499603" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-5.mp3", "runtimePath": "course-media/hsk1/course/01-05.mp3", "sha256": "34a30f5263f94df40230425a91edce029a7656147c8f48e7cb3c55eef1470f8f" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-6.mp3", "runtimePath": "course-media/hsk1/course/01-06.mp3", "sha256": "9cf5fc2bbe4a60896731a4fea30de7ec2e6fbdc30689bb3f9c0b0461806010f2" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-7.mp3", "runtimePath": "course-media/hsk1/course/01-07.mp3", "sha256": "30da08eb76938e7df6ffae700040b2a3f121ece8a593810f0d4b8ecd50850528" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-8.mp3", "runtimePath": "course-media/hsk1/course/01-08.mp3", "sha256": "f13f513a0e907f67c741bac77311fb01a0ee6fc8f691e89c8de00750c009dad3" },
+    { "sourcePath": "MP3 giáo trình HSK 1/01-9.mp3", "runtimePath": "course-media/hsk1/course/01-09.mp3", "sha256": "7d98052f2f5606f4269b584d3c11473544c59e1070a5ce5b3b93839deba30012" },
+    { "sourcePath": "MP3 bài tập HSK 1/01-1.mp3", "runtimePath": "course-media/hsk1/workbook/01-01.mp3", "sha256": "43261a10882106ec10597860c1efe5d6f44c424b9b723ac5c435b06ab2d90b51" },
+    { "sourcePath": "MP3 bài tập HSK 1/01-2.mp3", "runtimePath": "course-media/hsk1/workbook/01-02.mp3", "sha256": "0819acdd0572a9fee414872031f7e2c1fe843cd4a0523548a635d99220d7225f" },
+    { "sourcePath": "MP3 bài tập HSK 1/01-3.mp3", "runtimePath": "course-media/hsk1/workbook/01-03.mp3", "sha256": "f87e944af8d20b027e07302aba8ac321c4470d44b37d2d5e76d42163c3f28466" },
+    { "sourcePath": "MP3 bài tập HSK 1/01-4.mp3", "runtimePath": "course-media/hsk1/workbook/01-04.mp3", "sha256": "466d70c3f4cb75cc0244cd49aa41c390f93cda58f811d0158f54df09319b07ba" },
+    { "sourcePath": "MP3 bài tập HSK 1/01-5.mp3", "runtimePath": "course-media/hsk1/workbook/01-05.mp3", "sha256": "c907d2574b4501cbc345197976968b9ad1821adf1f77c218d21e835e1100a3c3" }
+  ]
+}
