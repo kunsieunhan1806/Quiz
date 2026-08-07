@@ -1,0 +1,84 @@
+import { createHash } from 'node:crypto'
+import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, describe, expect, it } from 'vitest'
+
+import {
+  loadCourse,
+  officialDeckSeeds,
+  validateCourseRoot,
+} from '../src/index.js'
+
+const fixtureRoots: string[] = []
+
+function sha256(value: string) {
+  return createHash('sha256').update(value).digest('hex')
+}
+
+async function writeJson(path: string, value: unknown) {
+  await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
+}
+
+async function createFixture({ invalid = false, corruptRuntime = false } = {}) {
+  const root = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
+  fixtureRoots.push(root)
+  const courseRoot = join(root, 'hsk1')
+  const mediaRoot = join(courseRoot, 'media')
+  await mkdir(mediaRoot, { recursive: true })
+
+  const audio = 'fixture audio'
+  await writeFile(join(mediaRoot, 'source.mp3'), audio)
+  await writeFile(join(mediaRoot, 'runtime.mp3'), corruptRuntime ? 'changed audio' : audio)
+
+  const cards = [{ id: 'hsk1-lesson-01-card-01', hanzi: '你', pinyin: 'nǐ', meaningVi: 'bạn', exampleZh: '你好', examplePinyin: 'nǐ hǎo', exampleVi: 'xin chào' }]
+  const questions = [{
+    id: 'hsk1-lesson-01-question-01', kind: 'VOCABULARY', prompt: 'Bạn nói “bạn” thế nào?',
+    options: [{ id: 'hsk1-lesson-01-option-01', text: '你' }, { id: 'hsk1-lesson-01-option-02', text: '好' }],
+    correctOptionId: 'hsk1-lesson-01-option-01', explanation: '你 means bạn.', sourceCardId: 'hsk1-lesson-01-card-01',
+  }]
+  const steps = [
+    { id: 'hsk1-lesson-01-step-overview', type: 'OVERVIEW', title: 'Overview', body: 'Welcome.' },
+    { id: 'hsk1-lesson-01-step-vocabulary', type: 'VOCABULARY', title: 'Vocabulary', cardIds: [cards[0].id] },
+    { id: 'hsk1-lesson-01-step-dialogue', type: 'DIALOGUE', title: 'Dialogue', lines: [{ speaker: 'A', text: '你好' }], audioAssetIds: ['hsk1-audio-01'] },
+    { id: 'hsk1-lesson-01-step-grammar', type: 'GRAMMAR', title: 'Grammar', explanation: 'A greeting.' },
+    { id: 'hsk1-lesson-01-step-pronunciation', type: 'PRONUNCIATION_WRITING', title: 'Pronunciation', prompts: ['Say nǐ.'] },
+    { id: invalid ? 'hsk1-lesson-01-step-overview' : 'hsk1-lesson-01-step-assessment', type: 'ASSESSMENT', title: 'Assessment', questionIds: [questions[0].id] },
+  ]
+
+  await writeJson(join(courseRoot, 'course.json'), { id: 'hsk1', version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-15', lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: [] })
+  await mkdir(join(courseRoot, 'lessons'))
+  await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
+  await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : 'media/runtime.mp3', sha256: sha256(audio) }] })
+  return root
+}
+
+afterEach(async () => {
+  await Promise.all(fixtureRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
+})
+
+describe('course content loader', () => {
+  it('loads one exact private lesson with validated assessment references', async () => {
+    const fixtureRoot = await createFixture()
+    const course = await loadCourse(fixtureRoot, 'hsk1')
+    expect(course.lessons).toHaveLength(1)
+    expect(course.lessons[0]?.id).toBe('hsk1-lesson-01')
+    expect(course.lessons[0]?.assessment.questions.every((question) => question.options.some((option) => option.id === question.correctOptionId))).toBe(true)
+    expect(officialDeckSeeds(course)).toEqual([{ id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards: expect.arrayContaining([expect.objectContaining({ id: 'hsk1-lesson-01-card-01', hanzi: '你' })]) }])
+  })
+
+  it('rejects duplicate IDs and missing media', async () => {
+    const invalidFixtureRoot = await createFixture({ invalid: true })
+    await expect(validateCourseRoot(invalidFixtureRoot)).rejects.toThrow(/duplicate step id.*missing audio asset/i)
+  })
+
+  it('rejects a runtime asset whose bytes do not match its SHA-256', async () => {
+    const fixtureRoot = await createFixture({ corruptRuntime: true })
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/SHA-256 mismatch.*runtime/i)
+  })
+
+  it('reports validated lesson, checkpoint, source audio, and runtime audio counts', async () => {
+    const fixtureRoot = await createFixture()
+    await expect(validateCourseRoot(fixtureRoot)).resolves.toEqual({ courseId: 'hsk1', lessonCount: 1, checkpointCount: 0, sourceAudioCount: 1, runtimeAudioCount: 1 })
+  })
+})
