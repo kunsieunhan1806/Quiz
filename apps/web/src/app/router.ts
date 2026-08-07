@@ -15,6 +15,9 @@ import FlashcardPage from '../features/study/FlashcardPage.vue'
 import QuizPage from '../features/study/QuizPage.vue'
 import ReviewPage from '../features/study/ReviewPage.vue'
 import WritingPage from '../features/writing/WritingPage.vue'
+import ExamSetupPage from '../features/exams/ExamSetupPage.vue'
+import ExamPage from '../features/exams/ExamPage.vue'
+import ExamResultPage from '../features/exams/ExamResultPage.vue'
 import { useAuthStore } from '../features/auth/auth.store'
 import { pinia } from './pinia'
 
@@ -46,6 +49,11 @@ const routes: RouteRecordRaw[] = [
   ] },
   { path: '/profile', component: AppLayout, meta: { requiresAuth: true }, children: [
     { path: '', name: 'profile', component: ProfilePage },
+  ] },
+  { path: '/exams', component: AppLayout, meta: { requiresAuth: true }, children: [
+    { path: '', name: 'exam-setup', component: ExamSetupPage },
+    { path: ':attemptId', name: 'exam', component: ExamPage },
+    { path: ':attemptId/result', name: 'exam-result', component: ExamResultPage },
   ] },
   { path: '/:pathMatch(.*)*', component: NotFoundPage },
 ]

@@ -33,6 +33,9 @@ describe('application routes', () => {
     expect(router.resolve({ name: 'study-writing', params: { deckId: 'starter' } }).path).toBe('/write/starter')
     expect(router.resolve({ name: 'review' }).path).toBe('/review')
     expect(router.resolve({ name: 'profile' }).path).toBe('/profile')
+    expect(router.resolve({ name: 'exam-setup' }).path).toBe('/exams')
+    expect(router.resolve({ name: 'exam', params: { attemptId: 'attempt-1' } }).path).toBe('/exams/attempt-1')
+    expect(router.resolve({ name: 'exam-result', params: { attemptId: 'attempt-1' } }).path).toBe('/exams/attempt-1/result')
   })
 
   it('scrolls landing hash navigation to its target section', async () => {
@@ -92,6 +95,9 @@ describe('application routes', () => {
     '/review?deckId=starter#due-card',
     '/app?period=7d#progress',
     '/profile?section=timezone#settings',
+    '/exams?length=20#setup',
+    '/exams/attempt-1?resume=1#question-4',
+    '/exams/attempt-1/result?from=expiry#answers',
   ])('redirects unauthenticated study visits to login with the complete target %s', async (target) => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(new Response(null, { status: 401 })))
     const auth = useAuthStore(pinia)
@@ -142,6 +148,23 @@ describe('application routes', () => {
     expect(resolved.matched.at(-1)?.name).toBe('study-writing')
     expect(resolved.matched.at(-1)?.components?.default).toBeTypeOf('object')
     expect(resolved.matched.some((record) => record.meta.requiresAuth)).toBe(true)
+  })
+
+  it('routes all exam screens through one protected AppLayout tree', () => {
+    const cases = [
+      ['/exams', 'exam-setup'],
+      ['/exams/attempt-1', 'exam'],
+      ['/exams/attempt-1/result', 'exam-result'],
+    ] as const
+
+    for (const [path, name] of cases) {
+      const resolved = router.resolve(path)
+      expect(resolved.matched).toHaveLength(2)
+      expect(resolved.matched[0]?.path).toBe('/exams')
+      expect(resolved.matched.at(-1)?.name).toBe(name)
+      expect(resolved.matched.at(-1)?.components?.default).toBeTypeOf('object')
+      expect(resolved.matched.some((record) => record.meta.requiresAuth)).toBe(true)
+    }
   })
 
   it('keeps public discovery and public deck detail available to guests', async () => {

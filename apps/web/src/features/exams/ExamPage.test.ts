@@ -1,0 +1,365 @@
+import type {
+  ExamAnswerResponse,
+  ExamAttemptResponse,
+  ExamPlayResponse,
+  ExamQuestionPublic,
+  ExamResultResponse,
+} from '@hanzi/shared'
+import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
+import { createPinia, disposePinia, type Pinia } from 'pinia'
+import { createMemoryHistory, createRouter } from 'vue-router'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { useAuthStore } from '../auth/auth.store'
+import { ExamApiError, examApi } from './exam.api'
+import ExamPage from './ExamPage.vue'
+
+const attemptId = '20000000-0000-4000-8000-000000000001'
+const userA = {
+  id: '10000000-0000-4000-8000-000000000001',
+  email: 'mai@example.com',
+  displayName: 'Mai',
+  timezone: 'Asia/Ho_Chi_Minh',
+}
+const userB = { ...userA, id: '10000000-0000-4000-8000-000000000002', email: 'lan@example.com' }
+const lifecycleRuns = Array.from({ length: 10 }, (_value, index) => index)
+const speechBoundaries = lifecycleRuns.flatMap((run) => (
+  (['question-change', 'route-leave', 'unmount', 'logout', 'crossover', 'submit'] as const)
+    .map((boundary) => [boundary, run] as const)
+))
+
+function question(index: number): ExamQuestionPublic {
+  return {
+    id: `30000000-0000-4000-8000-${String(index + 1).padStart(12, '0')}`,
+    index,
+    section: index < 5 ? 'LISTENING' : 'READING',
+    kind: index < 5 ? 'LISTENING_WORD' : 'READING_MEANING',
+    promptVi: index < 5 ? `Nghe và chọn nghĩa của câu ${index + 1}` : `你好 ${index + 1} nghĩa là gì?`,
+    options: Array.from({ length: 4 }, (_value, optionIndex) => ({
+      id: `${String(40000000 + index).padStart(8, '0')}-0000-4000-8000-${String(optionIndex + 1).padStart(12, '0')}`,
+      text: `Lựa chọn ${index + 1}.${optionIndex + 1}`,
+    })),
+    selectedOptionId: null,
+    revision: 0,
+    playCount: 0,
+  }
+}
+
+function attempt(overrides: Partial<ExamAttemptResponse> = {}): ExamAttemptResponse {
+  return {
+    attemptId,
+    hskLevel: 'HSK1',
+    questionCount: 10,
+    status: 'IN_PROGRESS',
+    effectiveStatus: 'IN_PROGRESS',
+    startedAt: '2026-08-07T00:00:00.000Z',
+    expiresAt: '2026-08-07T00:10:00.000Z',
+    finalizedAt: null,
+    finalizationRequired: false,
+    questions: Array.from({ length: 10 }, (_value, index) => question(index)),
+    serverNow: '2026-08-07T00:00:00.000Z',
+    ...overrides,
+  }
+}
+
+function answerResponse(index: number, selectedOptionId: string): ExamAnswerResponse {
+  return {
+    attemptId,
+    questionIndex: index,
+    selectedOptionId,
+    revision: 1,
+    answeredAt: '2026-08-07T00:00:01.000Z',
+    serverNow: '2026-08-07T00:00:01.000Z',
+  }
+}
+
+function playResponse(playCount = 1): ExamPlayResponse {
+  return {
+    speechText: '你好，欢迎学习中文。',
+    playCount,
+    remainingPlays: playCount === 1 ? 1 : 0,
+    serverNow: '2026-08-07T00:00:02.000Z',
+  }
+}
+
+function result(status: 'SUBMITTED' | 'EXPIRED' = 'SUBMITTED'): ExamResultResponse {
+  return {
+    attemptId,
+    status,
+    finalizedAt: '2026-08-07T00:08:00.000Z',
+    totalScore: 70,
+    listeningScore: 60,
+    readingScore: 80,
+    questions: attempt().questions.map((item) => ({
+      ...item,
+      speechText: item.section === 'LISTENING' ? '你好，欢迎学习中文。' : null,
+      correctOptionId: item.options[0]!.id,
+      explanation: `Giải thích câu ${item.index + 1}`,
+      isCorrect: item.index % 2 === 0,
+    })),
+    serverNow: '2026-08-07T00:08:00.000Z',
+  }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  let reject!: (reason: unknown) => void
+  return {
+    promise: new Promise<T>((done, fail) => { resolve = done; reject = fail }),
+    resolve,
+    reject,
+  }
+}
+
+function installSpeechSupport(throws = false) {
+  class Utterance {
+    text: string
+    lang = ''
+    rate = 1
+    voice: SpeechSynthesisVoice | null = null
+    constructor(text: string) { this.text = text }
+  }
+  const synthesis = {
+    cancel: vi.fn(),
+    speak: throws ? vi.fn(() => { throw new Error('runtime speech failed') }) : vi.fn(),
+    getVoices: vi.fn(() => []),
+    addEventListener: vi.fn(),
+    removeEventListener: vi.fn(),
+  }
+  vi.stubGlobal('SpeechSynthesisUtterance', Utterance)
+  vi.stubGlobal('speechSynthesis', synthesis)
+  return synthesis
+}
+
+let activePinia: Pinia | null = null
+let activeWrapper: VueWrapper | null = null
+
+async function mountExam(options: { speech?: 'supported' | 'throws' | 'unsupported' } = {}) {
+  const synthesis = options.speech === 'supported'
+    ? installSpeechSupport()
+    : options.speech === 'throws'
+      ? installSpeechSupport(true)
+      : null
+  const pinia = createPinia()
+  activePinia = pinia
+  const auth = useAuthStore(pinia)
+  auth.user = userA
+  auth.accessToken = 'active-token'
+  auth.isBootstrapped = true
+  const router = createRouter({ history: createMemoryHistory(), routes: [
+    { path: '/exams', name: 'exam-setup', component: { template: '<div data-testid="setup-route" />' } },
+    { path: '/exams/:attemptId', name: 'exam', component: ExamPage },
+    { path: '/exams/:attemptId/result', name: 'exam-result', component: { template: '<div data-testid="result-route" />' } },
+    { path: '/login', name: 'login', component: { template: '<div data-testid="login-route" />' } },
+  ] })
+  await router.push(`/exams/${attemptId}`)
+  await router.isReady()
+  const wrapper = mount(
+    { template: '<RouterView />' },
+    { attachTo: document.body, global: { plugins: [pinia, router] } },
+  )
+  activeWrapper = wrapper
+  await flushPromises()
+  return { wrapper, router, pinia, auth, synthesis }
+}
+
+function keydown(key: string, target: Element = window.document.body, overrides: KeyboardEventInit = {}): void {
+  target.dispatchEvent(new KeyboardEvent('keydown', {
+    key,
+    bubbles: true,
+    cancelable: true,
+    ...overrides,
+  }))
+}
+
+describe('exam page', () => {
+  beforeEach(() => localStorage.clear())
+
+  afterEach(() => {
+    activeWrapper?.unmount()
+    activeWrapper = null
+    if (activePinia) disposePinia(activePinia)
+    activePinia = null
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+    localStorage.clear()
+  })
+
+  it('resumes sanitized questions without speech support and keeps reading answers and submit usable', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'saveAnswer').mockImplementation(async (_attemptId, index, input) => answerResponse(index, input.selectedOptionId))
+    vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result())
+    const { wrapper, router } = await mountExam()
+
+    expect(wrapper.get('[data-testid="speech-unavailable"]').text()).toContain('không hỗ trợ phát âm')
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="play-question"]').element.disabled).toBe(true)
+    const html = wrapper.html()
+    for (const hidden of ['correctOptionId', 'explanation', 'speechText', 'sourceCardId', 'Giải thích câu']) {
+      expect(html).not.toContain(hidden)
+    }
+    expect(wrapper.text()).not.toMatch(/chính xác|chưa đúng/i)
+
+    for (let index = 0; index < 5; index += 1) await wrapper.get('[data-testid="next-question"]').trigger('click')
+    expect(wrapper.get('[data-testid="question-section"]').text()).toContain('Đọc')
+    await wrapper.get('[data-testid="question-option-0"]').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[data-testid="question-status"]').text()).toContain('Đã lưu')
+
+    await wrapper.get('[data-testid="open-submit"]').trigger('click')
+    await wrapper.get('[data-testid="confirm-submit"]').trigger('click')
+    await flushPromises()
+    expect(router.currentRoute.value).toMatchObject({ name: 'exam-result', params: { attemptId } })
+  })
+
+  it('waits for each successful server play before speaking and disables a third distinct play', async () => {
+    const first = deferred<ExamPlayResponse>()
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'play')
+      .mockImplementationOnce(() => first.promise)
+      .mockResolvedValueOnce(playResponse(2))
+    const { wrapper, synthesis } = await mountExam({ speech: 'supported' })
+
+    await wrapper.get('[data-testid="play-question"]').trigger('click')
+    expect(synthesis?.speak).not.toHaveBeenCalled()
+    first.resolve(playResponse(1))
+    await flushPromises()
+    expect(synthesis?.speak).toHaveBeenCalledTimes(1)
+    expect(synthesis?.speak.mock.calls[0]?.[0]).toMatchObject({ text: '你好，欢迎学习中文。' })
+    expect(wrapper.get('[data-testid="play-count"]').text()).toContain('1 / 2')
+
+    await wrapper.get('[data-testid="play-question"]').trigger('click')
+    await flushPromises()
+    expect(synthesis?.speak).toHaveBeenCalledTimes(2)
+    expect(wrapper.get('[data-testid="play-count"]').text()).toContain('2 / 2')
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="play-question"]').element.disabled).toBe(true)
+  })
+
+  it('reports runtime speech failure without refunding the server-recorded play', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'play').mockResolvedValueOnce(playResponse(1))
+    const { wrapper } = await mountExam({ speech: 'throws' })
+
+    await wrapper.get('[data-testid="play-question"]').trigger('click')
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="speech-error"]').text()).toContain('Lượt nghe đã được ghi nhận')
+    expect(wrapper.get('[data-testid="speech-error"]').text()).toContain('không được hoàn lại')
+    expect(wrapper.get('[data-testid="play-count"]').text()).toContain('1 / 2')
+    expect(wrapper.get<HTMLButtonElement>('[data-testid="play-question"]').element.disabled).toBe(false)
+    expect(wrapper.text()).not.toMatch(/đã hoàn lại|không tính lượt/i)
+  })
+
+  it('keeps the selected answer and shows pending then offline state without correctness feedback', async () => {
+    const saving = deferred<ExamAnswerResponse>()
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'saveAnswer').mockImplementationOnce(() => saving.promise)
+    const { wrapper } = await mountExam({ speech: 'supported' })
+
+    await wrapper.get('[data-testid="question-option-1"]').trigger('click')
+    expect(wrapper.get('[data-testid="question-status"]').text()).toContain('Đang lưu')
+    expect(wrapper.get('[data-testid="question-option-1"]').attributes('aria-pressed')).toBe('true')
+    saving.reject(new ExamApiError(0, 'NETWORK_ERROR', 'offline'))
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="question-status"]').text()).toContain('1 câu chưa đồng bộ')
+    expect(wrapper.get('[data-testid="question-option-1"]').attributes('aria-pressed')).toBe('true')
+    expect(wrapper.text()).not.toMatch(/chính xác|chưa đúng/i)
+  })
+
+  it('guards shortcuts and provides an inert focus-trapped submit dialog with Escape restoration', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    const save = vi.spyOn(examApi, 'saveAnswer').mockImplementation(async (_attemptId, index, input) => answerResponse(index, input.selectedOptionId))
+    const play = vi.spyOn(examApi, 'play').mockResolvedValueOnce(playResponse(1))
+    const { wrapper } = await mountExam({ speech: 'supported' })
+
+    keydown('2')
+    await flushPromises()
+    expect(save).toHaveBeenCalledTimes(1)
+    keydown('ArrowRight')
+    await flushPromises()
+    expect(wrapper.get('h2').text()).toContain('câu 2')
+    keydown('ArrowLeft')
+    await flushPromises()
+    expect(wrapper.get('h2').text()).toContain('câu 1')
+    keydown('p')
+    await flushPromises()
+    expect(play).toHaveBeenCalledTimes(1)
+    const interactiveChild = document.createElement('span')
+    wrapper.get('[data-testid="next-question"]').element.append(interactiveChild)
+    keydown('3', interactiveChild)
+    keydown('4', document.body, { repeat: true })
+    keydown('1', document.body, { isComposing: true })
+    keydown('2', document.body, { altKey: true })
+    await flushPromises()
+    expect(save).toHaveBeenCalledTimes(1)
+
+    const opener = wrapper.get<HTMLButtonElement>('[data-testid="open-submit"]')
+    opener.element.focus()
+    keydown('Enter', document.body, { ctrlKey: true })
+    await flushPromises()
+    expect(wrapper.get('[role="dialog"]').attributes('aria-modal')).toBe('true')
+    expect(wrapper.get('[data-testid="exam-content"]').attributes()).toHaveProperty('inert')
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="confirm-submit"]').element)
+
+    const cancel = wrapper.get<HTMLButtonElement>('[data-testid="cancel-submit"]')
+    cancel.element.focus()
+    keydown('Tab', cancel.element)
+    expect(document.activeElement).toBe(wrapper.get('[data-testid="confirm-submit"]').element)
+    keydown('Escape')
+    await flushPromises()
+    expect(wrapper.find('[role="dialog"]').exists()).toBe(false)
+    expect(document.activeElement).toBe(opener.element)
+  })
+
+  it('routes to the canonical result when an in-flight play records finalization first', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+    vi.spyOn(examApi, 'play').mockRejectedValueOnce(new ExamApiError(409, 'EXAM_FINISHED', 'finished'))
+    vi.spyOn(examApi, 'result').mockResolvedValueOnce(result('EXPIRED'))
+    const { wrapper, router, synthesis } = await mountExam({ speech: 'supported' })
+
+    await wrapper.get('[data-testid="play-question"]').trigger('click')
+    await flushPromises()
+
+    expect(synthesis?.speak).not.toHaveBeenCalled()
+    expect(router.currentRoute.value).toMatchObject({ name: 'exam-result', params: { attemptId } })
+  })
+
+  it('immediately finalizes a resumed attempt whose effective expiry requires submission', async () => {
+    vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt({
+      effectiveStatus: 'EXPIRED',
+      finalizationRequired: true,
+      serverNow: '2026-08-07T00:10:00.000Z',
+    }))
+    const submit = vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result('EXPIRED'))
+    const { router } = await mountExam({ speech: 'supported' })
+
+    await vi.waitFor(() => expect(router.currentRoute.value.name).toBe('exam-result'))
+    expect(submit).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(speechBoundaries)(
+    'suppresses a late play and cancels speech across %s (run %s)',
+    async (boundary) => {
+      const playing = deferred<ExamPlayResponse>()
+      vi.spyOn(examApi, 'resume').mockResolvedValueOnce(attempt())
+      vi.spyOn(examApi, 'play').mockImplementationOnce(() => playing.promise)
+      vi.spyOn(examApi, 'submit').mockResolvedValueOnce(result())
+      const { wrapper, router, auth, synthesis } = await mountExam({ speech: 'supported' })
+      await wrapper.get('[data-testid="play-question"]').trigger('click')
+
+      if (boundary === 'question-change') await wrapper.get('[data-testid="next-question"]').trigger('click')
+      else if (boundary === 'route-leave') await router.push('/exams')
+      else if (boundary === 'unmount') wrapper.unmount()
+      else if (boundary === 'logout') await auth.logout()
+      else if (boundary === 'crossover') auth.user = userB
+      else {
+        await wrapper.get('[data-testid="open-submit"]').trigger('click')
+        await wrapper.get('[data-testid="confirm-submit"]').trigger('click')
+      }
+
+      playing.resolve(playResponse(1))
+      await flushPromises()
+      expect(synthesis?.speak).not.toHaveBeenCalled()
+      expect(synthesis?.cancel).toHaveBeenCalled()
+    },
+  )
+})

@@ -382,6 +382,11 @@ export const useExamStore = defineStore('exam', () => {
     return acceptResult(context, response)
   }
 
+  function loadResult(): Promise<ExamResultResponse> {
+    if (examResult.value) return Promise.resolve(examResult.value)
+    return loadCanonicalResult(captureAttempt())
+  }
+
   async function dispatchAnswer(context: Context, queued: ExamQueuedAnswer): Promise<void> {
     const activeQueue = queue
     if (!activeQueue) throw new ExamContextInvalidated()
@@ -687,6 +692,7 @@ export const useExamStore = defineStore('exam', () => {
     submit,
     expire,
     retryFinalization,
+    loadResult,
     handleStorageEvent,
     reset,
   }
