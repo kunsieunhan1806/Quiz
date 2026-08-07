@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import test from 'node:test'
 import {
   assertE2ELoginRetryBudget,
@@ -9,6 +10,20 @@ import {
 } from './test-account.js'
 
 const apiId = 'a'.repeat(64)
+
+test('accepts bridge sessions only inside exactly two validated UI login journeys', () => {
+  const source = readFileSync(new URL('./exams.spec.ts', import.meta.url), 'utf8')
+  const helperStart = source.indexOf('async function loginThroughPage(')
+  const helperEnd = source.indexOf('async function seedStartOperation(', helperStart)
+  assert.notEqual(helperStart, -1)
+  assert.notEqual(helperEnd, -1)
+
+  const helper = source.slice(helperStart, helperEnd)
+  assert.match(helper, /bridge\.acceptValidatedLogin\(session, account\)/u)
+  assert.equal([...source.matchAll(/\.acceptValidatedLogin\(/gu)].length, 1)
+  assert.equal([...source.matchAll(/await loginThroughPage\(/gu)].length, 2)
+  assert.doesNotMatch(source, /loginThroughApi/u)
+})
 
 test('keeps one CI retry plus the other suite login within the live five-login limit', () => {
   assert.equal(assertE2ELoginRetryBudget(2), 5)

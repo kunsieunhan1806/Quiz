@@ -257,6 +257,11 @@ function assertRevealedValuesWerePrivate(
 
 async function installSpeechStub(target: BrowserContext): Promise<void> {
   await target.addInitScript(() => {
+    if (new URL(window.location.href).searchParams.get('hanzi-e2e-no-speech') === '1') {
+      Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: undefined })
+      Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: undefined })
+      return
+    }
     type MutableWindow = Window & typeof globalThis & { __examSpeechEvents: SpeechEvent[] }
     const mutableWindow = window as MutableWindow
     mutableWindow.__examSpeechEvents = []
@@ -349,23 +354,6 @@ function recordRealLoginRequest(): void {
   expect(realLoginRequests, 'exam suite exceeded its retry-safe real-login budget').toBeLessThanOrEqual(2)
 }
 
-async function loginThroughApi(
-  target: BrowserContext,
-  account: E2ETestAccount,
-  bridge: AuthRefreshBridge,
-): Promise<AuthResponse> {
-  recordRealLoginRequest()
-  const response = await target.request.post('/api/v1/auth/login', {
-    data: { email: account.email, password: account.password },
-  })
-  const raw = await response.text()
-  expect(response.status(), raw).toBe(200)
-  expect(response.headers()['x-hanzi-e2e-auth-bridge']).toBeUndefined()
-  const session = validatedLoginResponse(raw, account)
-  bridge.acceptValidatedLogin(session, account)
-  return session
-}
-
 async function loginThroughPage(
   target: Page,
   account: E2ETestAccount,
@@ -451,13 +439,13 @@ test.beforeAll(async ({ browser }) => {
   authBridge = createAuthRefreshBridge([primaryAccount, secondAccount])
   await authBridge.install(context)
   await installSpeechStub(context)
-  learner = await loginThroughApi(context, primaryAccount, authBridge)
   page = await context.newPage()
   observeLocalRequests(page)
   const refreshMark = authBridge.mark()
-  await page.goto('/exams')
-  await expectBridgedStatuses(authBridge, refreshMark, [200])
-  await expect(page.getByTestId('exam-setup-page')).toBeVisible()
+  await page.goto('/login')
+  await expectBridgedStatuses(authBridge, refreshMark, [401])
+  await expect(page.getByRole('heading', { name: 'Đăng nhập', exact: true })).toBeVisible()
+  learner = await loginThroughPage(page, primaryAccount, authBridge)
 
   const rejectedMark = authBridge.rejectedMark()
   const rejected = await page.evaluate(async () => {
@@ -857,7 +845,7 @@ test('expires once from a request-scoped clock and replays the canonical submit 
   }
 })
 
-test('blocks no-speech starts and isolates queued state across route, logout, and account scopes', async ({ browser }) => {
+test('blocks no-speech starts and isolates queued state across route, logout, and account scopes', async () => {
   const { attempt } = await startExam(lifecycleStartKey)
   const currentOption = attempt.questions[0]!.options[0]!.id
   const answerPattern = `**/api/v1/exams/${attempt.attemptId}/answers/*`
@@ -901,15 +889,7 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
   await expect(page.getByTestId('question-status')).toContainText('1 câu chưa đồng bộ')
   expect(await page.evaluate((key) => localStorage.getItem(key), realQueueKey)).toBe(primaryQueue)
 
-  const noSpeechContext = await browser.newContext({ baseURL: appOrigin })
-  const noSpeechAuthBridge = createAuthRefreshBridge([primaryAccount, secondAccount])
-  noSpeechAuthBridge.acceptValidatedLogin(learner, primaryAccount)
-  await noSpeechAuthBridge.install(noSpeechContext)
-  await noSpeechContext.addInitScript(() => {
-    Object.defineProperty(window, 'SpeechSynthesisUtterance', { configurable: true, value: undefined })
-    Object.defineProperty(window, 'speechSynthesis', { configurable: true, value: undefined })
-  })
-  const noSpeechPage = await noSpeechContext.newPage()
+  const noSpeechPage = await context.newPage()
   const noSpeechExternal: string[] = []
   const startRequests: string[] = []
   noSpeechPage.on('request', (request) => {
@@ -926,9 +906,9 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
     await route.fallback()
   })
   try {
-    const signedInMark = noSpeechAuthBridge.mark()
-    await noSpeechPage.goto('/exams')
-    await expectBridgedStatuses(noSpeechAuthBridge, signedInMark, [200])
+    const signedInMark = authBridge.mark()
+    await noSpeechPage.goto('/exams?hanzi-e2e-no-speech=1')
+    await expectBridgedStatuses(authBridge, signedInMark, [200])
     await expect(noSpeechPage.getByTestId('speech-unavailable')).toContainText('Cần trình duyệt hỗ trợ')
     await expect(noSpeechPage.getByTestId('start-exam')).toBeDisabled()
     await noSpeechPage.getByTestId('start-exam').evaluate((button: HTMLButtonElement) => button.click())
@@ -936,8 +916,7 @@ test('blocks no-speech starts and isolates queued state across route, logout, an
     expect(startRequests).toEqual([])
     expect(noSpeechExternal, 'no-speech exam E2E must not request any external origin').toEqual([])
   } finally {
-    noSpeechAuthBridge.assertNoBackendRefresh()
-    await noSpeechContext.close()
+    await noSpeechPage.close()
   }
 
   let releasePendingPlay = (): void => undefined
