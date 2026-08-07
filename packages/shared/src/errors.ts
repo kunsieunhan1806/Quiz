@@ -3,7 +3,7 @@ export type ApiValidationField =
   | 'title' | 'description' | 'visibility' | 'hskLevel' | 'tags' | 'cards' | 'id' | 'version'
   | 'hanzi' | 'pinyin' | 'meaningVi' | 'exampleZh' | 'examplePinyin' | 'exampleVi'
   | 'deckId' | 'cardId' | 'sessionId' | 'mode' | 'rating' | 'completedItems' | 'limit'
-  | 'questionCount' | 'questionToken' | 'selectedOptionId' | 'idempotency-key'
+  | 'questionCount' | 'questionToken' | 'selectedOptionId' | 'revision' | 'attemptId' | 'questionIndex' | 'idempotency-key'
   | 'character' | 'strokeCount' | 'mistakes' | 'hints' | 'completed'
 
 export type ApiValidationDetail = {

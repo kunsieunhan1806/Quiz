@@ -73,6 +73,7 @@ export async function buildApp(
   })
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('x-request-id', request.id)
+    if (request.url.startsWith('/api/v1/exams')) reply.header('cache-control', 'no-store')
     return payload
   })
   app.get('/api/health', async () => {
@@ -83,12 +84,13 @@ export async function buildApp(
   if (jwtAccessSecret) {
     await registerSecurity(app, { jwtAccessSecret })
     registerAuthentication(app)
-    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }, { registerWritingRoutes }] = await Promise.all([
+    const [{ registerAuthRoutes }, { registerUserRoutes }, { registerDeckRoutes }, { registerStudyRoutes }, { registerWritingRoutes }, { registerExamRoutes }] = await Promise.all([
       import('./modules/auth/auth.routes.js'),
       import('./modules/users/user.routes.js'),
       import('./modules/decks/deck.routes.js'),
       import('./modules/study/study.routes.js'),
       import('./modules/writing/writing.routes.js'),
+      import('./modules/exams/exam.routes.js'),
     ])
     await registerAuthRoutes(app, { nodeEnv })
     await registerUserRoutes(app)
@@ -101,6 +103,7 @@ export async function buildApp(
       clock,
       jwtAccessSecret,
     })
+    await registerExamRoutes(app, { clock })
   }
   return app
 }
