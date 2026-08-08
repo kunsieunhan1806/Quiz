@@ -1,0 +1,40 @@
+{
+  "id": "hsk1-lesson-02",
+  "version": 1,
+  "order": 2,
+  "titleZh": "谢谢你",
+  "titleVi": "Cảm ơn bạn",
+  "description": "Cảm ơn, đáp lời cảm ơn, chào tạm biệt, thanh nhẹ và nhóm âm pinyin thứ hai.",
+  "deck": {
+    "id": "10000000-0000-4000-8102-000000000001",
+    "title": "HSK 1 - Bài 2: 谢谢你",
+    "description": "Bốn từ vựng chính thức của Bài 2.",
+    "cards": [
+      { "id": "10000000-0000-4000-8202-000000000001", "hanzi": "谢谢", "pinyin": "xièxie", "meaningVi": "cảm ơn", "exampleZh": "谢谢你！", "examplePinyin": "xièxie nǐ!", "exampleVi": "Cảm ơn bạn!" },
+      { "id": "10000000-0000-4000-8202-000000000002", "hanzi": "不", "pinyin": "bù", "meaningVi": "không; không phải", "exampleZh": "不谢！", "examplePinyin": "bú xiè!", "exampleVi": "Không có gì!" },
+      { "id": "10000000-0000-4000-8202-000000000003", "hanzi": "不客气", "pinyin": "bú kèqi", "meaningVi": "không có gì; đừng khách sáo", "exampleZh": "不客气！", "examplePinyin": "bú kèqi!", "exampleVi": "Không có gì!" },
+      { "id": "10000000-0000-4000-8202-000000000004", "hanzi": "再见", "pinyin": "zàijiàn", "meaningVi": "tạm biệt; hẹn gặp lại", "exampleZh": "再见！", "examplePinyin": "zàijiàn!", "exampleVi": "Tạm biệt!" }
+    ]
+  },
+  "steps": [
+    { "id": "hsk1-lesson-02-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ biết cảm ơn, đáp lời cảm ơn và chào tạm biệt; đồng thời luyện nhóm thanh mẫu, vận mẫu tiếp theo và thanh nhẹ.", "audioAssetIds": ["hsk1-audio-course-intro", "hsk1-audio-course-02-01"] },
+    { "id": "hsk1-lesson-02-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng cảm ơn và tạm biệt", "cardIds": ["10000000-0000-4000-8202-000000000001", "10000000-0000-4000-8202-000000000002", "10000000-0000-4000-8202-000000000003", "10000000-0000-4000-8202-000000000004"], "audioAssetIds": ["hsk1-audio-course-02-01", "hsk1-audio-course-02-02", "hsk1-audio-course-02-03"] },
+    { "id": "hsk1-lesson-02-step-dialogue", "type": "DIALOGUE", "title": "Hội thoại và nghe", "lines": [
+      { "speaker": "A", "hanzi": "谢谢！", "pinyin": "xièxie!", "vietnamese": "Cảm ơn!" },
+      { "speaker": "B", "hanzi": "不谢！", "pinyin": "bú xiè!", "vietnamese": "Không có gì!" },
+      { "speaker": "A", "hanzi": "谢谢你！", "pinyin": "xièxie nǐ!", "vietnamese": "Cảm ơn bạn!" },
+      { "speaker": "B", "hanzi": "不客气！", "pinyin": "bú kèqi!", "vietnamese": "Không có gì!" },
+      { "speaker": "A", "hanzi": "再见！", "pinyin": "zàijiàn!", "vietnamese": "Tạm biệt!" },
+      { "speaker": "B", "hanzi": "再见！", "pinyin": "zàijiàn!", "vietnamese": "Tạm biệt!" }
+    ], "audioAssetIds": ["hsk1-audio-course-02-01", "hsk1-audio-course-02-02", "hsk1-audio-course-02-03"] },
+    { "id": "hsk1-lesson-02-step-grammar", "type": "GRAMMAR", "title": "Pinyin và thanh nhẹ", "explanation": "Luyện nhóm âm thứ hai, âm tiết đơn và đôi, vị trí dấu thanh, dạng viết tắt của một số vận mẫu và thanh nhẹ. Âm tiết nhẹ không mang dấu thanh, như âm tiết thứ hai trong 谢谢 và 客气.", "audioAssetIds": ["hsk1-audio-course-02-04", "hsk1-audio-course-02-05", "hsk1-audio-course-02-06", "hsk1-audio-course-02-07", "hsk1-audio-course-02-08", "hsk1-audio-course-02-09"] },
+    { "id": "hsk1-lesson-02-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Đọc đúng thanh nhẹ trong xièxie và kèqi.", "Ôn cách ghi dấu thanh và các dạng vận mẫu viết tắt.", "Luyện các nét ngang gập, sổ gập, sổ móc và viết sáu chữ mục tiêu."], "writingTargets": ["谢", "不", "客", "气", "再", "见"], "audioAssetIds": ["hsk1-audio-course-02-10", "hsk1-audio-workbook-02-01", "hsk1-audio-workbook-02-02", "hsk1-audio-workbook-02-03", "hsk1-audio-workbook-02-04"] },
+    { "id": "hsk1-lesson-02-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-02-question-listening", "hsk1-lesson-02-question-reading", "hsk1-lesson-02-question-vocabulary", "hsk1-lesson-02-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-02-05"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-02-question-listening", "kind": "LISTENING", "prompt": "Nghe phần hội thoại luyện tập rồi chọn lời đáp cho 谢谢你！", "audioAssetIds": ["hsk1-audio-workbook-02-05"], "options": [{ "id": "hsk1-lesson-02-option-listening-a", "text": "不客气！" }, { "id": "hsk1-lesson-02-option-listening-b", "text": "再见！" }, { "id": "hsk1-lesson-02-option-listening-c", "text": "你好！" }], "correctOptionId": "hsk1-lesson-02-option-listening-a", "explanation": "不客气 là lời đáp được dùng trong hội thoại sau 谢谢你.", "sourceCardId": "10000000-0000-4000-8202-000000000003" },
+    { "id": "hsk1-lesson-02-question-reading", "kind": "READING", "prompt": "Chọn cặp câu dùng khi chào tạm biệt.", "options": [{ "id": "hsk1-lesson-02-option-reading-a", "text": "再见！— 再见！" }, { "id": "hsk1-lesson-02-option-reading-b", "text": "谢谢！— 你好！" }, { "id": "hsk1-lesson-02-option-reading-c", "text": "不谢！— 对不起！" }], "correctOptionId": "hsk1-lesson-02-option-reading-a", "explanation": "Hội thoại thứ ba của bài dùng 再见 ở cả hai lượt lời.", "sourceCardId": "10000000-0000-4000-8202-000000000004" },
+    { "id": "hsk1-lesson-02-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào nghĩa là “cảm ơn”?", "options": [{ "id": "hsk1-lesson-02-option-vocabulary-a", "text": "谢谢" }, { "id": "hsk1-lesson-02-option-vocabulary-b", "text": "再见" }, { "id": "hsk1-lesson-02-option-vocabulary-c", "text": "不" }], "correctOptionId": "hsk1-lesson-02-option-vocabulary-a", "explanation": "谢谢 có nghĩa là cảm ơn.", "sourceCardId": "10000000-0000-4000-8202-000000000001" },
+    { "id": "hsk1-lesson-02-question-grammar", "kind": "GRAMMAR", "prompt": "Âm tiết nào được đọc thanh nhẹ trong 谢谢 xièxie?", "options": [{ "id": "hsk1-lesson-02-option-grammar-a", "text": "Âm tiết thứ hai xie" }, { "id": "hsk1-lesson-02-option-grammar-b", "text": "Âm tiết thứ nhất xiè" }, { "id": "hsk1-lesson-02-option-grammar-c", "text": "Cả hai âm tiết" }], "correctOptionId": "hsk1-lesson-02-option-grammar-a", "explanation": "Pinyin của từ là xièxie: âm tiết thứ hai không mang dấu thanh.", "sourceCardId": "10000000-0000-4000-8202-000000000001" }
+  ] }
+}

@@ -1,0 +1,45 @@
+{
+  "id": "hsk1-lesson-03",
+  "version": 1,
+  "order": 3,
+  "titleZh": "你叫什么名字",
+  "titleVi": "Bạn tên là gì?",
+  "description": "Hỏi tên, giới thiệu thân phận và quốc tịch; dùng 什么, câu chữ 是 và câu hỏi với 吗.",
+  "deck": {
+    "id": "10000000-0000-4000-8103-000000000001",
+    "title": "HSK 1 - Bài 3: 你叫什么名字",
+    "description": "Chín từ vựng chính thức của Bài 3.",
+    "cards": [
+      { "id": "10000000-0000-4000-8203-000000000001", "hanzi": "叫", "pinyin": "jiào", "meaningVi": "gọi; tên là", "exampleZh": "我叫李月。", "examplePinyin": "wǒ jiào Lǐ Yuè.", "exampleVi": "Tôi tên là Lý Nguyệt." },
+      { "id": "10000000-0000-4000-8203-000000000002", "hanzi": "什么", "pinyin": "shénme", "meaningVi": "gì; cái gì", "exampleZh": "你叫什么名字？", "examplePinyin": "nǐ jiào shénme míngzi?", "exampleVi": "Bạn tên là gì?" },
+      { "id": "10000000-0000-4000-8203-000000000003", "hanzi": "名字", "pinyin": "míngzi", "meaningVi": "tên", "exampleZh": "你叫什么名字？", "examplePinyin": "nǐ jiào shénme míngzi?", "exampleVi": "Bạn tên là gì?" },
+      { "id": "10000000-0000-4000-8203-000000000004", "hanzi": "我", "pinyin": "wǒ", "meaningVi": "tôi; mình", "exampleZh": "我叫李月。", "examplePinyin": "wǒ jiào Lǐ Yuè.", "exampleVi": "Tôi tên là Lý Nguyệt." },
+      { "id": "10000000-0000-4000-8203-000000000005", "hanzi": "是", "pinyin": "shì", "meaningVi": "là; phải", "exampleZh": "我是学生。", "examplePinyin": "wǒ shì xuésheng.", "exampleVi": "Tôi là học sinh." },
+      { "id": "10000000-0000-4000-8203-000000000006", "hanzi": "老师", "pinyin": "lǎoshī", "meaningVi": "giáo viên", "exampleZh": "你是老师吗？", "examplePinyin": "nǐ shì lǎoshī ma?", "exampleVi": "Bạn là giáo viên phải không?" },
+      { "id": "10000000-0000-4000-8203-000000000007", "hanzi": "吗", "pinyin": "ma", "meaningVi": "trợ từ nghi vấn", "exampleZh": "你是中国人吗？", "examplePinyin": "nǐ shì Zhōngguó rén ma?", "exampleVi": "Bạn là người Trung Quốc phải không?" },
+      { "id": "10000000-0000-4000-8203-000000000008", "hanzi": "学生", "pinyin": "xuésheng", "meaningVi": "học sinh; sinh viên", "exampleZh": "我是学生。", "examplePinyin": "wǒ shì xuésheng.", "exampleVi": "Tôi là học sinh." },
+      { "id": "10000000-0000-4000-8203-000000000009", "hanzi": "人", "pinyin": "rén", "meaningVi": "người", "exampleZh": "我是美国人。", "examplePinyin": "wǒ shì Měiguó rén.", "exampleVi": "Tôi là người Mỹ." }
+    ]
+  },
+  "steps": [
+    { "id": "hsk1-lesson-03-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ hỏi và nói tên, xác nhận nghề nghiệp hoặc thân phận, rồi giới thiệu quốc tịch bằng ba hội thoại của bài.", "audioAssetIds": ["hsk1-audio-course-03-01"] },
+    { "id": "hsk1-lesson-03-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng tên và thân phận", "cardIds": ["10000000-0000-4000-8203-000000000001", "10000000-0000-4000-8203-000000000002", "10000000-0000-4000-8203-000000000003", "10000000-0000-4000-8203-000000000004", "10000000-0000-4000-8203-000000000005", "10000000-0000-4000-8203-000000000006", "10000000-0000-4000-8203-000000000007", "10000000-0000-4000-8203-000000000008", "10000000-0000-4000-8203-000000000009"], "audioAssetIds": ["hsk1-audio-course-03-01", "hsk1-audio-course-03-02", "hsk1-audio-course-03-03"] },
+    { "id": "hsk1-lesson-03-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại giới thiệu", "lines": [
+      { "speaker": "A", "hanzi": "你叫什么名字？", "pinyin": "nǐ jiào shénme míngzi?", "vietnamese": "Bạn tên là gì?" },
+      { "speaker": "B", "hanzi": "我叫李月。", "pinyin": "wǒ jiào Lǐ Yuè.", "vietnamese": "Tôi tên là Lý Nguyệt." },
+      { "speaker": "A", "hanzi": "你是老师吗？", "pinyin": "nǐ shì lǎoshī ma?", "vietnamese": "Bạn là giáo viên phải không?" },
+      { "speaker": "B", "hanzi": "我不是老师，我是学生。", "pinyin": "wǒ bú shì lǎoshī, wǒ shì xuésheng.", "vietnamese": "Tôi không phải giáo viên, tôi là học sinh." },
+      { "speaker": "A", "hanzi": "你是中国人吗？", "pinyin": "nǐ shì Zhōngguó rén ma?", "vietnamese": "Bạn là người Trung Quốc phải không?" },
+      { "speaker": "B", "hanzi": "我不是中国人，我是美国人。", "pinyin": "wǒ bú shì Zhōngguó rén, wǒ shì Měiguó rén.", "vietnamese": "Tôi không phải người Trung Quốc, tôi là người Mỹ." }
+    ], "audioAssetIds": ["hsk1-audio-course-03-01", "hsk1-audio-course-03-02", "hsk1-audio-course-03-03"] },
+    { "id": "hsk1-lesson-03-step-grammar", "type": "GRAMMAR", "title": "什么, 是 và 吗", "explanation": "什么 đứng ở vị trí thông tin cần hỏi. 是 nối chủ ngữ với danh từ chỉ thân phận hoặc quốc tịch; thêm 不 trước 是 để phủ định. Đặt 吗 cuối câu trần thuật để tạo câu hỏi có-không.", "audioAssetIds": ["hsk1-audio-course-03-04", "hsk1-audio-course-03-05"] },
+    { "id": "hsk1-lesson-03-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Phân biệt j, q, x với z, c, s.", "Đọc đúng biến điệu của 不 trước thanh 4.", "Ôn quy tắc viết ü sau j, q, x và luyện mười ba chữ mục tiêu."], "writingTargets": ["叫", "什", "么", "名", "字", "我", "是", "老", "师", "吗", "学", "生", "人"], "audioAssetIds": ["hsk1-audio-course-03-06", "hsk1-audio-course-03-07", "hsk1-audio-workbook-03-02"] },
+    { "id": "hsk1-lesson-03-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-03-question-listening", "hsk1-lesson-03-question-reading", "hsk1-lesson-03-question-vocabulary", "hsk1-lesson-03-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-03-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-03-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn câu hỏi dùng để hỏi tên.", "audioAssetIds": ["hsk1-audio-workbook-03-01"], "options": [{ "id": "hsk1-lesson-03-option-listening-a", "text": "你叫什么名字？" }, { "id": "hsk1-lesson-03-option-listening-b", "text": "你是老师吗？" }, { "id": "hsk1-lesson-03-option-listening-c", "text": "你是中国人吗？" }], "correctOptionId": "hsk1-lesson-03-option-listening-a", "explanation": "你叫什么名字？ là câu hỏi tên trong hội thoại thứ nhất.", "sourceCardId": "10000000-0000-4000-8203-000000000003" },
+    { "id": "hsk1-lesson-03-question-reading", "kind": "READING", "prompt": "Chọn câu phù hợp với nghĩa “Tôi không phải giáo viên, tôi là học sinh.”", "options": [{ "id": "hsk1-lesson-03-option-reading-a", "text": "我不是老师，我是学生。" }, { "id": "hsk1-lesson-03-option-reading-b", "text": "我是老师，我不是学生。" }, { "id": "hsk1-lesson-03-option-reading-c", "text": "你是学生吗？" }], "correctOptionId": "hsk1-lesson-03-option-reading-a", "explanation": "Câu dùng 不 phủ định 是 ở vế đầu và dùng 是 khẳng định ở vế sau.", "sourceCardId": "10000000-0000-4000-8203-000000000008" },
+    { "id": "hsk1-lesson-03-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào nghĩa là “giáo viên”?", "options": [{ "id": "hsk1-lesson-03-option-vocabulary-a", "text": "老师" }, { "id": "hsk1-lesson-03-option-vocabulary-b", "text": "学生" }, { "id": "hsk1-lesson-03-option-vocabulary-c", "text": "名字" }], "correctOptionId": "hsk1-lesson-03-option-vocabulary-a", "explanation": "老师 có nghĩa là giáo viên.", "sourceCardId": "10000000-0000-4000-8203-000000000006" },
+    { "id": "hsk1-lesson-03-question-grammar", "kind": "GRAMMAR", "prompt": "Muốn đổi 你是老师 thành câu hỏi có-không, cần thêm gì?", "options": [{ "id": "hsk1-lesson-03-option-grammar-a", "text": "吗 ở cuối câu" }, { "id": "hsk1-lesson-03-option-grammar-b", "text": "什么 ở đầu câu" }, { "id": "hsk1-lesson-03-option-grammar-c", "text": "不 sau 老师" }], "correctOptionId": "hsk1-lesson-03-option-grammar-a", "explanation": "你是老师吗？ là câu hỏi có-không với trợ từ 吗 ở cuối.", "sourceCardId": "10000000-0000-4000-8203-000000000007" }
+  ] }
+}

@@ -1,0 +1,48 @@
+{
+  "id": "hsk1-lesson-05",
+  "version": 1,
+  "order": 5,
+  "titleZh": "她女儿今年二十岁",
+  "titleVi": "Con gái cô ấy năm nay hai mươi tuổi",
+  "description": "Nói về gia đình, hỏi và trả lời tuổi; dùng 几, số dưới 100, 了 và 多大.",
+  "deck": {
+    "id": "10000000-0000-4000-8105-000000000001",
+    "title": "HSK 1 - Bài 5: 她女儿今年二十岁",
+    "description": "Mười từ vựng chính thức của Bài 5.",
+    "cards": [
+      { "id": "10000000-0000-4000-8205-000000000001", "hanzi": "家", "pinyin": "jiā", "meaningVi": "nhà; gia đình", "exampleZh": "你家有几口人？", "examplePinyin": "nǐ jiā yǒu jǐ kǒu rén?", "exampleVi": "Gia đình bạn có mấy người?" },
+      { "id": "10000000-0000-4000-8205-000000000002", "hanzi": "有", "pinyin": "yǒu", "meaningVi": "có", "exampleZh": "我家有三口人。", "examplePinyin": "wǒ jiā yǒu sān kǒu rén.", "exampleVi": "Gia đình tôi có ba người." },
+      { "id": "10000000-0000-4000-8205-000000000003", "hanzi": "口", "pinyin": "kǒu", "meaningVi": "khẩu; lượng từ cho người trong gia đình", "exampleZh": "我家有三口人。", "examplePinyin": "wǒ jiā yǒu sān kǒu rén.", "exampleVi": "Gia đình tôi có ba người." },
+      { "id": "10000000-0000-4000-8205-000000000004", "hanzi": "女儿", "pinyin": "nǚ'ér", "meaningVi": "con gái", "exampleZh": "你女儿几岁了？", "examplePinyin": "nǐ nǚ'ér jǐ suì le?", "exampleVi": "Con gái bạn mấy tuổi rồi?" },
+      { "id": "10000000-0000-4000-8205-000000000005", "hanzi": "几", "pinyin": "jǐ", "meaningVi": "mấy; bao nhiêu", "exampleZh": "你女儿几岁了？", "examplePinyin": "nǐ nǚ'ér jǐ suì le?", "exampleVi": "Con gái bạn mấy tuổi rồi?" },
+      { "id": "10000000-0000-4000-8205-000000000006", "hanzi": "岁", "pinyin": "suì", "meaningVi": "tuổi", "exampleZh": "她今年四岁了。", "examplePinyin": "tā jīnnián sì suì le.", "exampleVi": "Năm nay cô bé bốn tuổi rồi." },
+      { "id": "10000000-0000-4000-8205-000000000007", "hanzi": "了", "pinyin": "le", "meaningVi": "trợ từ biểu thị tình trạng mới", "exampleZh": "她今年四岁了。", "examplePinyin": "tā jīnnián sì suì le.", "exampleVi": "Năm nay cô bé bốn tuổi rồi." },
+      { "id": "10000000-0000-4000-8205-000000000008", "hanzi": "今年", "pinyin": "jīnnián", "meaningVi": "năm nay", "exampleZh": "她今年二十岁。", "examplePinyin": "tā jīnnián èrshí suì.", "exampleVi": "Năm nay cô ấy hai mươi tuổi." },
+      { "id": "10000000-0000-4000-8205-000000000009", "hanzi": "多", "pinyin": "duō", "meaningVi": "nhiều; bao nhiêu", "exampleZh": "李老师多大了？", "examplePinyin": "Lǐ lǎoshī duō dà le?", "exampleVi": "Cô giáo Lý bao nhiêu tuổi rồi?" },
+      { "id": "10000000-0000-4000-8205-000000000010", "hanzi": "大", "pinyin": "dà", "meaningVi": "lớn; lớn tuổi", "exampleZh": "李老师多大了？", "examplePinyin": "Lǐ lǎoshī duō dà le?", "exampleVi": "Cô giáo Lý bao nhiêu tuổi rồi?" }
+    ]
+  },
+  "steps": [
+    { "id": "hsk1-lesson-05-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ hỏi số người trong gia đình, hỏi tuổi của trẻ em và người lớn, nói các số dưới 100 và hiểu lưu ý văn hóa khi hỏi tuổi.", "audioAssetIds": ["hsk1-audio-course-05-01"] },
+    { "id": "hsk1-lesson-05-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng gia đình và tuổi", "cardIds": ["10000000-0000-4000-8205-000000000001", "10000000-0000-4000-8205-000000000002", "10000000-0000-4000-8205-000000000003", "10000000-0000-4000-8205-000000000004", "10000000-0000-4000-8205-000000000005", "10000000-0000-4000-8205-000000000006", "10000000-0000-4000-8205-000000000007", "10000000-0000-4000-8205-000000000008", "10000000-0000-4000-8205-000000000009", "10000000-0000-4000-8205-000000000010"], "audioAssetIds": ["hsk1-audio-course-05-01", "hsk1-audio-course-05-02", "hsk1-audio-course-05-03"] },
+    { "id": "hsk1-lesson-05-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về gia đình và tuổi", "lines": [
+      { "speaker": "A", "hanzi": "你家有几口人？", "pinyin": "nǐ jiā yǒu jǐ kǒu rén?", "vietnamese": "Gia đình bạn có mấy người?" },
+      { "speaker": "B", "hanzi": "我家有三口人。", "pinyin": "wǒ jiā yǒu sān kǒu rén.", "vietnamese": "Gia đình tôi có ba người." },
+      { "speaker": "A", "hanzi": "你女儿几岁了？", "pinyin": "nǐ nǚ'ér jǐ suì le?", "vietnamese": "Con gái bạn mấy tuổi rồi?" },
+      { "speaker": "B", "hanzi": "她今年四岁了。", "pinyin": "tā jīnnián sì suì le.", "vietnamese": "Năm nay con bé bốn tuổi rồi." },
+      { "speaker": "A", "hanzi": "李老师多大了？", "pinyin": "Lǐ lǎoshī duō dà le?", "vietnamese": "Cô giáo Lý bao nhiêu tuổi rồi?" },
+      { "speaker": "B", "hanzi": "她今年五十岁了。", "pinyin": "tā jīnnián wǔshí suì le.", "vietnamese": "Năm nay cô ấy năm mươi tuổi rồi." },
+      { "speaker": "A", "hanzi": "她女儿呢？", "pinyin": "tā nǚ'ér ne?", "vietnamese": "Còn con gái cô ấy?" },
+      { "speaker": "B", "hanzi": "她女儿今年二十岁。", "pinyin": "tā nǚ'ér jīnnián èrshí suì.", "vietnamese": "Con gái cô ấy năm nay hai mươi tuổi." }
+    ], "audioAssetIds": ["hsk1-audio-course-05-01", "hsk1-audio-course-05-02", "hsk1-audio-course-05-03"] },
+    { "id": "hsk1-lesson-05-step-grammar", "type": "GRAMMAR", "title": "几, số dưới 100, 了 và 多大", "explanation": "几 hỏi một số lượng nhỏ chưa biết và đi với lượng từ, như 几口人, hoặc với 岁 khi hỏi trẻ em. Số hàng chục tạo bằng số + 十 + số. 了 trong câu tuổi biểu thị tình trạng mới; 多大 dùng để hỏi tuổi người lớn. Khi giao tiếp cần cân nhắc quan hệ và hoàn cảnh trước khi hỏi tuổi.", "audioAssetIds": ["hsk1-audio-course-05-04"] },
+    { "id": "hsk1-lesson-05-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Luyện âm cuốn lưỡi 儿化 và các cặp vận mẫu dễ nhầm.", "Phân biệt âm bật hơi, không bật hơi và dấu tách âm tiết.", "Luyện chữ về gia đình, tuổi và các số từ một đến mười."], "writingTargets": ["家", "有", "口", "女", "儿", "几", "岁", "了", "今", "年", "多", "大", "一", "二", "三", "四", "五", "六", "七", "八", "九", "十"], "audioAssetIds": ["hsk1-audio-course-05-05", "hsk1-audio-course-05-06", "hsk1-audio-course-05-07", "hsk1-audio-course-05-08", "hsk1-audio-course-05-09", "hsk1-audio-course-05-10", "hsk1-audio-workbook-05-02"] },
+    { "id": "hsk1-lesson-05-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-05-question-listening", "hsk1-lesson-05-question-reading", "hsk1-lesson-05-question-vocabulary", "hsk1-lesson-05-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-05-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-05-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn câu hỏi về số người trong gia đình.", "audioAssetIds": ["hsk1-audio-workbook-05-01"], "options": [{ "id": "hsk1-lesson-05-option-listening-a", "text": "你家有几口人？" }, { "id": "hsk1-lesson-05-option-listening-b", "text": "你女儿几岁了？" }, { "id": "hsk1-lesson-05-option-listening-c", "text": "李老师多大了？" }], "correctOptionId": "hsk1-lesson-05-option-listening-a", "explanation": "几口人 hỏi số thành viên trong gia đình.", "sourceCardId": "10000000-0000-4000-8205-000000000003" },
+    { "id": "hsk1-lesson-05-question-reading", "kind": "READING", "prompt": "Chọn câu phù hợp với nghĩa “Con gái cô ấy năm nay hai mươi tuổi.”", "options": [{ "id": "hsk1-lesson-05-option-reading-a", "text": "她女儿今年二十岁。" }, { "id": "hsk1-lesson-05-option-reading-b", "text": "她今年五十岁了。" }, { "id": "hsk1-lesson-05-option-reading-c", "text": "我家有三口人。" }], "correctOptionId": "hsk1-lesson-05-option-reading-a", "explanation": "Đây là câu kết của hội thoại thứ ba và là tiêu đề bài.", "sourceCardId": "10000000-0000-4000-8205-000000000004" },
+    { "id": "hsk1-lesson-05-question-vocabulary", "kind": "VOCABULARY", "prompt": "Lượng từ nào dùng để đếm người trong gia đình?", "options": [{ "id": "hsk1-lesson-05-option-vocabulary-a", "text": "口" }, { "id": "hsk1-lesson-05-option-vocabulary-b", "text": "岁" }, { "id": "hsk1-lesson-05-option-vocabulary-c", "text": "年" }], "correctOptionId": "hsk1-lesson-05-option-vocabulary-a", "explanation": "口 là lượng từ dùng trong 三口人.", "sourceCardId": "10000000-0000-4000-8205-000000000003" },
+    { "id": "hsk1-lesson-05-question-grammar", "kind": "GRAMMAR", "prompt": "Cách hỏi tuổi người lớn được giới thiệu trong bài là gì?", "options": [{ "id": "hsk1-lesson-05-option-grammar-a", "text": "多大" }, { "id": "hsk1-lesson-05-option-grammar-b", "text": "几口" }, { "id": "hsk1-lesson-05-option-grammar-c", "text": "哪国" }], "correctOptionId": "hsk1-lesson-05-option-grammar-a", "explanation": "李老师多大了？ dùng 多大 để hỏi tuổi người lớn.", "sourceCardId": "10000000-0000-4000-8205-000000000010" }
+  ] }
+}

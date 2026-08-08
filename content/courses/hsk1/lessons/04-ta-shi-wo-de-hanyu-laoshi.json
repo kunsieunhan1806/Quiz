@@ -1,0 +1,49 @@
+{
+  "id": "hsk1-lesson-04",
+  "version": 1,
+  "order": 4,
+  "titleZh": "她是我的汉语老师",
+  "titleVi": "Cô ấy là giáo viên tiếng Trung của tôi",
+  "description": "Hỏi người và quốc tịch, nói quan hệ sở hữu; dùng 谁, 哪, 的 và 呢.",
+  "deck": {
+    "id": "10000000-0000-4000-8104-000000000001",
+    "title": "HSK 1 - Bài 4: 她是我的汉语老师",
+    "description": "Mười từ vựng chính thức của Bài 4.",
+    "cards": [
+      { "id": "10000000-0000-4000-8204-000000000001", "hanzi": "她", "pinyin": "tā", "meaningVi": "cô ấy; bà ấy", "exampleZh": "她是谁？", "examplePinyin": "tā shì shéi?", "exampleVi": "Cô ấy là ai?" },
+      { "id": "10000000-0000-4000-8204-000000000002", "hanzi": "谁", "pinyin": "shéi", "meaningVi": "ai", "exampleZh": "她是谁？", "examplePinyin": "tā shì shéi?", "exampleVi": "Cô ấy là ai?" },
+      { "id": "10000000-0000-4000-8204-000000000003", "hanzi": "的", "pinyin": "de", "meaningVi": "trợ từ sở hữu", "exampleZh": "她是我的汉语老师。", "examplePinyin": "tā shì wǒ de Hànyǔ lǎoshī.", "exampleVi": "Cô ấy là giáo viên tiếng Trung của tôi." },
+      { "id": "10000000-0000-4000-8204-000000000004", "hanzi": "汉语", "pinyin": "Hànyǔ", "meaningVi": "tiếng Trung", "exampleZh": "她是我的汉语老师。", "examplePinyin": "tā shì wǒ de Hànyǔ lǎoshī.", "exampleVi": "Cô ấy là giáo viên tiếng Trung của tôi." },
+      { "id": "10000000-0000-4000-8204-000000000005", "hanzi": "哪", "pinyin": "nǎ", "meaningVi": "nào", "exampleZh": "你是哪国人？", "examplePinyin": "nǐ shì nǎ guó rén?", "exampleVi": "Bạn là người nước nào?" },
+      { "id": "10000000-0000-4000-8204-000000000006", "hanzi": "国", "pinyin": "guó", "meaningVi": "nước; quốc gia", "exampleZh": "你是哪国人？", "examplePinyin": "nǐ shì nǎ guó rén?", "exampleVi": "Bạn là người nước nào?" },
+      { "id": "10000000-0000-4000-8204-000000000007", "hanzi": "呢", "pinyin": "ne", "meaningVi": "còn… thì sao?", "exampleZh": "你呢？", "examplePinyin": "nǐ ne?", "exampleVi": "Còn bạn thì sao?" },
+      { "id": "10000000-0000-4000-8204-000000000008", "hanzi": "他", "pinyin": "tā", "meaningVi": "anh ấy; ông ấy", "exampleZh": "他是谁？", "examplePinyin": "tā shì shéi?", "exampleVi": "Anh ấy là ai?" },
+      { "id": "10000000-0000-4000-8204-000000000009", "hanzi": "同学", "pinyin": "tóngxué", "meaningVi": "bạn học", "exampleZh": "他是我同学。", "examplePinyin": "tā shì wǒ tóngxué.", "exampleVi": "Anh ấy là bạn học của tôi." },
+      { "id": "10000000-0000-4000-8204-000000000010", "hanzi": "朋友", "pinyin": "péngyou", "meaningVi": "bạn; bạn bè", "exampleZh": "她是我朋友。", "examplePinyin": "tā shì wǒ péngyou.", "exampleVi": "Cô ấy là bạn của tôi." }
+    ]
+  },
+  "steps": [
+    { "id": "hsk1-lesson-04-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ hỏi một người là ai, hỏi quốc tịch, nói về giáo viên, bạn học và bạn bè, rồi chuyển câu hỏi bằng 呢.", "audioAssetIds": ["hsk1-audio-course-04-01"] },
+    { "id": "hsk1-lesson-04-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng người và quan hệ", "cardIds": ["10000000-0000-4000-8204-000000000001", "10000000-0000-4000-8204-000000000002", "10000000-0000-4000-8204-000000000003", "10000000-0000-4000-8204-000000000004", "10000000-0000-4000-8204-000000000005", "10000000-0000-4000-8204-000000000006", "10000000-0000-4000-8204-000000000007", "10000000-0000-4000-8204-000000000008", "10000000-0000-4000-8204-000000000009", "10000000-0000-4000-8204-000000000010"], "audioAssetIds": ["hsk1-audio-course-04-01", "hsk1-audio-course-04-02", "hsk1-audio-course-04-03"] },
+    { "id": "hsk1-lesson-04-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về người quen", "lines": [
+      { "speaker": "A", "hanzi": "她是谁？", "pinyin": "tā shì shéi?", "vietnamese": "Cô ấy là ai?" },
+      { "speaker": "B", "hanzi": "她是我的汉语老师，她叫李月。", "pinyin": "tā shì wǒ de Hànyǔ lǎoshī, tā jiào Lǐ Yuè.", "vietnamese": "Cô ấy là giáo viên tiếng Trung của tôi, cô ấy tên Lý Nguyệt." },
+      { "speaker": "A", "hanzi": "你是哪国人？", "pinyin": "nǐ shì nǎ guó rén?", "vietnamese": "Bạn là người nước nào?" },
+      { "speaker": "B", "hanzi": "我是美国人。你呢？", "pinyin": "wǒ shì Měiguó rén. nǐ ne?", "vietnamese": "Tôi là người Mỹ. Còn bạn?" },
+      { "speaker": "A", "hanzi": "我是中国人。", "pinyin": "wǒ shì Zhōngguó rén.", "vietnamese": "Tôi là người Trung Quốc." },
+      { "speaker": "A", "hanzi": "他是谁？", "pinyin": "tā shì shéi?", "vietnamese": "Anh ấy là ai?" },
+      { "speaker": "B", "hanzi": "他是我同学。", "pinyin": "tā shì wǒ tóngxué.", "vietnamese": "Anh ấy là bạn học của tôi." },
+      { "speaker": "A", "hanzi": "她呢？她是你同学吗？", "pinyin": "tā ne? tā shì nǐ tóngxué ma?", "vietnamese": "Còn cô ấy? Cô ấy là bạn học của bạn phải không?" },
+      { "speaker": "B", "hanzi": "她不是我同学，她是我朋友。", "pinyin": "tā bú shì wǒ tóngxué, tā shì wǒ péngyou.", "vietnamese": "Cô ấy không phải bạn học của tôi, cô ấy là bạn của tôi." }
+    ], "audioAssetIds": ["hsk1-audio-course-04-01", "hsk1-audio-course-04-02", "hsk1-audio-course-04-03"] },
+    { "id": "hsk1-lesson-04-step-grammar", "type": "GRAMMAR", "title": "谁, 哪, 的 và 呢", "explanation": "谁 hỏi về người; 哪 đứng trước danh từ để hỏi lựa chọn, như 哪国. 的 nối người sở hữu với danh từ, như 我的汉语老师. 呢 dùng để hỏi lại cùng chủ đề: 你呢？", "audioAssetIds": ["hsk1-audio-course-04-04", "hsk1-audio-course-04-05"] },
+    { "id": "hsk1-lesson-04-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Phân biệt zh, ch, sh, r và luyện vận mẫu kết thúc bằng n/ng.", "Đọc đúng biến điệu của 一 và ôn cách viết y, w trong pinyin.", "Luyện nét sổ cong móc, ngang gập cong móc và mười ba chữ mục tiêu."], "writingTargets": ["她", "谁", "的", "汉", "语", "哪", "国", "呢", "他", "同", "学", "朋", "友"], "audioAssetIds": ["hsk1-audio-course-04-06", "hsk1-audio-course-04-07", "hsk1-audio-workbook-04-02"] },
+    { "id": "hsk1-lesson-04-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-04-question-listening", "hsk1-lesson-04-question-reading", "hsk1-lesson-04-question-vocabulary", "hsk1-lesson-04-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-04-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-04-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn câu trả lời cho 她是谁？", "audioAssetIds": ["hsk1-audio-workbook-04-01"], "options": [{ "id": "hsk1-lesson-04-option-listening-a", "text": "她是我的汉语老师。" }, { "id": "hsk1-lesson-04-option-listening-b", "text": "我是美国人。" }, { "id": "hsk1-lesson-04-option-listening-c", "text": "他是我同学。" }], "correctOptionId": "hsk1-lesson-04-option-listening-a", "explanation": "Đây là lời đáp trong hội thoại đầu tiên của bài.", "sourceCardId": "10000000-0000-4000-8204-000000000001" },
+    { "id": "hsk1-lesson-04-question-reading", "kind": "READING", "prompt": "Chọn câu hỏi có nghĩa “Bạn là người nước nào?”", "options": [{ "id": "hsk1-lesson-04-option-reading-a", "text": "你是哪国人？" }, { "id": "hsk1-lesson-04-option-reading-b", "text": "她是谁？" }, { "id": "hsk1-lesson-04-option-reading-c", "text": "你呢？" }], "correctOptionId": "hsk1-lesson-04-option-reading-a", "explanation": "哪国 hỏi quốc gia hoặc quốc tịch.", "sourceCardId": "10000000-0000-4000-8204-000000000005" },
+    { "id": "hsk1-lesson-04-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào nghĩa là “bạn học”?", "options": [{ "id": "hsk1-lesson-04-option-vocabulary-a", "text": "同学" }, { "id": "hsk1-lesson-04-option-vocabulary-b", "text": "朋友" }, { "id": "hsk1-lesson-04-option-vocabulary-c", "text": "老师" }], "correctOptionId": "hsk1-lesson-04-option-vocabulary-a", "explanation": "同学 có nghĩa là bạn học.", "sourceCardId": "10000000-0000-4000-8204-000000000009" },
+    { "id": "hsk1-lesson-04-question-grammar", "kind": "GRAMMAR", "prompt": "Trong 我的汉语老师, 的 biểu thị quan hệ gì?", "options": [{ "id": "hsk1-lesson-04-option-grammar-a", "text": "Sở hữu hoặc thuộc về" }, { "id": "hsk1-lesson-04-option-grammar-b", "text": "Phủ định" }, { "id": "hsk1-lesson-04-option-grammar-c", "text": "Câu hỏi có-không" }], "correctOptionId": "hsk1-lesson-04-option-grammar-a", "explanation": "我的汉语老师 nghĩa là giáo viên tiếng Trung của tôi.", "sourceCardId": "10000000-0000-4000-8204-000000000003" }
+  ] }
+}

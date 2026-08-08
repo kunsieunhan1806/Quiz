@@ -115,10 +115,50 @@ describe('course content loader', () => {
     const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
     const plannedLessons = course.stages.flatMap((stage) => stage.lessons)
 
+    expect(course.version).toBe(2)
     expect(course.stages).toHaveLength(3)
+    expect(course.stages.map((stage) => stage.titleVi)).toEqual(['Nền tảng', 'Giao tiếp hằng ngày', 'Vận dụng'])
     expect(plannedLessons.map((lesson) => lesson.order)).toEqual(Array.from({ length: 15 }, (_, index) => index + 1))
     expect(plannedLessons.map((lesson) => lesson.id)).toEqual(Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`))
-    expect(course.lessons.map((lesson) => (lesson as typeof lesson & { version?: number }).version)).toEqual([1])
+    expect(plannedLessons.map((lesson) => lesson.titleZh)).toEqual([
+      '你好', '谢谢你', '你叫什么名字', '她是我的汉语老师', '她女儿今年二十岁',
+      '我会说汉语', '今天几号', '我想喝茶', '你儿子在哪儿工作', '我能坐这儿吗',
+      '现在几点', '明天天气怎么样', '他在学做中国菜呢', '她买了不少衣服', '我是坐飞机来的',
+    ])
+    expect(course.lessons.map((lesson) => (lesson as typeof lesson & { version?: number }).version)).toEqual([1, 1, 1, 1, 1])
+  })
+
+  it('loads the exact first five canonical lessons and their complete public audio inventory', async () => {
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+
+    expect(course.lessons.map((lesson) => [lesson.order, lesson.titleZh])).toEqual([
+      [1, '你好'],
+      [2, '谢谢你'],
+      [3, '你叫什么名字'],
+      [4, '她是我的汉语老师'],
+      [5, '她女儿今年二十岁'],
+    ])
+    expect(course.lessons.every((lesson) => lesson.steps.map((step) => step.type).join(',') === 'OVERVIEW,VOCABULARY,DIALOGUE,GRAMMAR,PRONUNCIATION_WRITING,ASSESSMENT')).toBe(true)
+    expect(course.lessons.map((lesson) => lesson.deck.cards.length)).toEqual([6, 4, 9, 10, 10])
+    expect(course.lessons.map((lesson) => lesson.steps.find((step) => step.type === 'PRONUNCIATION_WRITING')?.writingTargets.length)).toEqual([10, 6, 13, 13, 22])
+    expect(course.lessons.every((lesson) => lesson.assessment.questions.length === 4)).toBe(true)
+    expect(course.lessons.every((lesson) => lesson.assessment.questions.map((question) => question.kind).join(',') === 'LISTENING,READING,VOCABULARY,GRAMMAR')).toBe(true)
+
+    const intro = course.audio.filter((asset) => asset.id === 'hsk1-audio-course-intro')
+    const lessonAudio = course.audio.filter((asset) => asset.id !== 'hsk1-audio-course-intro')
+    expect(lessonAudio).toHaveLength(59)
+    expect(intro).toEqual([{ id: 'hsk1-audio-course-intro', runtimePath: 'course-media/hsk1/course/00-intro.mp3' }])
+    expect(course.audio).toHaveLength(60)
+    expect(new Set(course.audio.map((asset) => asset.runtimePath)).size).toBe(60)
+    expect(course.audio.every((asset) => /^course-media\/hsk1\/(?:course|workbook)\/[a-z0-9-]+\.mp3$/.test(asset.runtimePath))).toBe(true)
+
+    const runtimeById = new Map(course.audio.map((asset) => [asset.id, asset.runtimePath]))
+    const declaredAudioIds = course.lessons.flatMap((lesson) => [
+      ...lesson.steps.flatMap((step) => step.audioAssetIds ?? []),
+      ...lesson.assessment.questions.flatMap((question) => question.audioAssetIds ?? []),
+    ])
+    expect(declaredAudioIds.every((id) => runtimeById.has(id))).toBe(true)
+    expect(declaredAudioIds.every((id) => runtimeById.get(id)?.startsWith('course-media/hsk1/'))).toBe(true)
   })
 
   it('loads one exact private lesson with validated assessment references', async () => {

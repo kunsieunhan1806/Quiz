@@ -39,17 +39,44 @@ function sourceFile(sourceRoot: string, folder: string, lesson: number, track: n
   return resolve(sourceRoot, folder, `${String(lesson).padStart(2, '0')}-${track}.mp3`)
 }
 
-export async function buildMediaSyncPlan(sourceRoot: string, destinationRoot: string, lessons: number[]): Promise<MediaSyncPlanItem[]> {
+const trackCounts: Record<number, { course: number; workbook: number }> = {
+  1: { course: 9, workbook: 5 },
+  2: { course: 10, workbook: 5 },
+  3: { course: 7, workbook: 2 },
+  4: { course: 7, workbook: 2 },
+  5: { course: 10, workbook: 2 },
+}
+
+export async function buildMediaSyncPlan(
+  sourceRoot: string,
+  destinationRoot: string,
+  lessons: number[],
+  options: { includeIntro?: boolean } = {},
+): Promise<MediaSyncPlanItem[]> {
   const resolvedSource = resolve(sourceRoot)
   const resolvedDestination = assertRuntimeRoot(destinationRoot)
   const uniqueLessons = [...new Set(lessons)].sort((left, right) => left - right)
   if (uniqueLessons.length === 0 || uniqueLessons.some((lesson) => !Number.isInteger(lesson) || lesson < 1 || lesson > 15)) throw new Error('lessons must contain HSK lesson numbers from 1 through 15')
 
   const plan: MediaSyncPlanItem[] = []
+  if (options.includeIntro) {
+    const sourcePath = resolve(resolvedSource, 'MP3 giáo trình HSK 1', '00 HSK标准教程1--片头.mp3')
+    const destinationName = 'course/00-intro.mp3'
+    const destinationPath = resolve(resolvedDestination, destinationName)
+    plan.push({
+      id: 'hsk1-audio-course-intro',
+      sourcePath,
+      runtimePath: `course-media/hsk1/${destinationName}`,
+      destinationPath,
+      destinationName,
+      sha256: await hashFile(sourcePath),
+    })
+  }
   for (const lesson of uniqueLessons) {
+    const counts = trackCounts[lesson] ?? { course: 0, workbook: 0 }
     const groups = [
-      { folder: 'MP3 giáo trình HSK 1', destinationFolder: 'course', count: lesson === 1 ? 9 : 0 },
-      { folder: 'MP3 bài tập HSK 1', destinationFolder: 'workbook', count: lesson === 1 ? 5 : 0 },
+      { folder: 'MP3 giáo trình HSK 1', destinationFolder: 'course', count: counts.course },
+      { folder: 'MP3 bài tập HSK 1', destinationFolder: 'workbook', count: counts.workbook },
     ]
     for (const group of groups) {
       for (let track = 1; track <= group.count; track += 1) {
@@ -76,8 +103,8 @@ function toManifestEntry(item: MediaSyncPlanItem): MediaManifestEntry {
   return { id: item.id, sourcePath: item.runtimePath, runtimePath: item.runtimePath, sha256: item.sha256 }
 }
 
-export async function syncLessons(options: { sourceRoot: string; destinationRoot: string; lessons: number[] }): Promise<MediaManifestEntry[]> {
-  const plan = await buildMediaSyncPlan(options.sourceRoot, options.destinationRoot, options.lessons)
+export async function syncLessons(options: { sourceRoot: string; destinationRoot: string; lessons: number[]; includeIntro?: boolean }): Promise<MediaManifestEntry[]> {
+  const plan = await buildMediaSyncPlan(options.sourceRoot, options.destinationRoot, options.lessons, { includeIntro: options.includeIntro })
   for (const item of plan) {
     await mkdir(dirname(item.destinationPath), { recursive: true })
     await copyFile(item.sourcePath, item.destinationPath, constants.COPYFILE_EXCL)
@@ -96,7 +123,13 @@ function lessonsFromArguments(argumentsList: string[]): number[] {
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   try {
-    const manifest = await syncLessons({ sourceRoot: sourceRootFromEnvironment(), destinationRoot: runtimeRootFromWorkspace(), lessons: lessonsFromArguments(process.argv.slice(2)) })
+    const argumentsList = process.argv.slice(2)
+    const manifest = await syncLessons({
+      sourceRoot: sourceRootFromEnvironment(),
+      destinationRoot: runtimeRootFromWorkspace(),
+      lessons: lessonsFromArguments(argumentsList),
+      includeIntro: argumentsList.includes('--include-intro'),
+    })
     console.log(JSON.stringify(manifest, null, 2))
   } catch (error) {
     console.error(error instanceof Error ? error.message : String(error))

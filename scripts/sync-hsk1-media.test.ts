@@ -38,6 +38,30 @@ describe('HSK 1 media sync', () => {
     expect(await snapshotTree(sourceRoot)).toEqual(before)
   })
 
+  it('maps Lessons 2–5 and the introduction to 46 stable destinations in numeric track order', async () => {
+    const before = await snapshotTree(sourceRoot)
+
+    const plan = await buildMediaSyncPlan(sourceRoot, runtimeRoot, [5, 2, 4, 3], { includeIntro: true })
+
+    expect(plan).toHaveLength(46)
+    expect(plan.map((item) => item.destinationName)).toEqual([
+      'course/00-intro.mp3',
+      ...Array.from({ length: 10 }, (_, index) => `course/02-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 5 }, (_, index) => `workbook/02-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 7 }, (_, index) => `course/03-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/03-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 7 }, (_, index) => `course/04-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/04-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 10 }, (_, index) => `course/05-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/05-${String(index + 1).padStart(2, '0')}.mp3`),
+    ])
+    expect(plan[0]).toMatchObject({
+      id: 'hsk1-audio-course-intro',
+      runtimePath: 'course-media/hsk1/course/00-intro.mp3',
+    })
+    expect(await snapshotTree(sourceRoot)).toEqual(before)
+  })
+
   it('keeps duplicate basenames distinct across source directories', async () => {
     const fixtureRoot = await mkdtemp(join(tmpdir(), 'hanzi-hsk1-snapshot-'))
     try {
