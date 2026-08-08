@@ -215,7 +215,7 @@ describe('course content loader', () => {
     const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
     const plannedLessons = course.stages.flatMap((stage) => stage.lessons)
 
-    expect(course.version).toBe(3)
+    expect(course.version).toBe(4)
     expect(course.stages).toHaveLength(3)
     expect(course.stages.map((stage) => stage.titleVi)).toEqual(['Nền tảng', 'Giao tiếp hằng ngày', 'Vận dụng'])
     expect(plannedLessons.map((lesson) => lesson.order)).toEqual(Array.from({ length: 15 }, (_, index) => index + 1))
@@ -225,13 +225,110 @@ describe('course content loader', () => {
       '我会说汉语', '今天几号', '我想喝茶', '你儿子在哪儿工作', '我能坐这儿吗',
       '现在几点', '明天天气怎么样', '他在学做中国菜呢', '她买了不少衣服', '我是坐飞机来的',
     ])
-    expect(course.lessons.map((lesson) => (lesson as typeof lesson & { version?: number }).version)).toEqual(Array(10).fill(1))
+    expect(course.lessons.map((lesson) => (lesson as typeof lesson & { version?: number }).version)).toEqual(Array(15).fill(1))
+  })
+
+  it('loads Lessons 11–15 with exact titles, six-step progression, writing, grammar, and deterministic IDs', async () => {
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    const lessons = course.lessons.slice(10)
+
+    expect(lessons.map((lesson) => lesson.titleZh)).toEqual([
+      '现在几点', '明天天气怎么样', '他在学做中国菜呢', '她买了不少衣服', '我是坐飞机来的',
+    ])
+    expect(lessons.map((lesson) => lesson.deck.cards.map((card) => card.hanzi))).toEqual([
+      ['现在', '点', '分', '中午', '吃饭', '时候', '回', '我们', '电影', '住', '前'],
+      ['天气', '怎么样', '太', '热', '冷', '下雨', '小姐', '来', '身体', '爱', '些', '水果', '水'],
+      ['喂', '也', '学习', '上午', '睡觉', '电视', '喜欢', '给', '打电话', '吧'],
+      ['东西', '一点儿', '苹果', '看见', '先生', '开', '车', '回来', '分钟', '后', '衣服', '漂亮', '啊', '少', '这些', '都'],
+      ['认识', '年', '大学', '饭店', '出租车', '一起', '高兴', '听', '飞机'],
+    ])
+    const lessonFifteenYearCard = lessons[4]?.deck.cards.find((card) => card.hanzi === '年')
+    const lessonFifteenDateLine = lessons[4]?.steps
+      .find((step) => step.type === 'DIALOGUE')
+      ?.lines?.find((line) => line.hanzi === '我们是2011年9月认识的。')
+    expect(lessonFifteenYearCard?.examplePinyin).toBe('wǒmen shì èr líng yī yī nián jiǔ yuè rènshi de.')
+    expect(lessonFifteenDateLine?.pinyin).toBe('wǒmen shì èr líng yī yī nián jiǔ yuè rènshi de.')
+    expect(lessons.every((lesson) => lesson.steps.map((step) => step.type).join(',') === 'OVERVIEW,VOCABULARY,DIALOGUE,GRAMMAR,PRONUNCIATION_WRITING,ASSESSMENT')).toBe(true)
+    const pronunciation = lessons.map((lesson) => lesson.steps.find((candidate) => candidate.type === 'PRONUNCIATION_WRITING'))
+    expect(pronunciation.every((step) => Boolean(step && step.writingTargets.length > 0))).toBe(true)
+    expect(pronunciation[0]?.prompts.join('\n')).toMatch(/thanh nhẹ/i)
+    expect(pronunciation[0]?.prompts.join('\n')).not.toMatch(/ba âm tiết/i)
+    expect(pronunciation.slice(1).map((step) => step?.prompts[0])).toEqual([
+      'Luyện các tổ hợp ba âm tiết bắt đầu bằng thanh 1, rồi kết hợp lần lượt với thanh 1, 2, 3 và 4 theo bảng trong bài.',
+      'Luyện các tổ hợp ba âm tiết bắt đầu bằng thanh 2, rồi kết hợp lần lượt với thanh 1, 2, 3 và 4 theo bảng trong bài.',
+      'Luyện các tổ hợp ba âm tiết bắt đầu bằng thanh 3, rồi kết hợp lần lượt với thanh 1, 2, 3 và 4 theo bảng trong bài.',
+      'Luyện các tổ hợp ba âm tiết bắt đầu bằng thanh 4, rồi kết hợp lần lượt với thanh 1, 2, 3 và 4 theo bảng trong bài.',
+    ])
+    expect(pronunciation.map((step) => step?.writingTargets)).toEqual([
+      ['现', '在', '点', '分', '中', '午', '吃', '饭', '时', '候', '回', '我', '们', '电', '影', '住', '前'],
+      ['天', '气', '怎', '么', '样', '太', '了', '热', '冷', '下', '雨', '小', '姐', '来', '身', '体', '爱', '些', '水', '果'],
+      ['喂', '也', '学', '习', '上', '午', '睡', '觉', '电', '视', '喜', '欢', '给', '打', '话', '吧'],
+      ['东', '西', '一', '点', '儿', '苹', '果', '看', '见', '先', '生', '开', '车', '回', '来', '分', '钟', '后', '衣', '服', '漂', '亮', '啊', '不', '少', '这', '些', '都'],
+      ['认', '识', '年', '大', '学', '饭', '店', '出', '租', '车', '一', '起', '高', '兴', '听', '飞', '机'],
+    ])
+
+    const grammar = lessons.map((lesson) => {
+      const step = lesson.steps.find((candidate) => candidate.type === 'GRAMMAR')
+      return `${step?.title ?? ''}\n${step?.explanation ?? ''}`
+    })
+    expect(grammar[0]).toMatch(/giờ|thời gian.*前|前.*thời gian/is)
+    expect(grammar[1]).toMatch(/天气.*怎么样.*太.*会/s)
+    expect(grammar[2]).toMatch(/在.*呢.*điện thoại.*吧/is)
+    expect(grammar[3]).toMatch(/了.*后.*啊.*都/s)
+    expect(grammar[4]).toMatch(/是.*的.*ngày|ngày.*是.*的/is)
+    expect(grammar[4]).toMatch(/7–8.*2027816.*82304156.*11.*13576983311.*3-4-4.*139-0107-8866.*yāo/s)
+
+    const allVocabulary = course.lessons.flatMap((lesson) => lesson.deck.cards.map((card) => card.hanzi))
+    const explicitlyOutOfLevel = new Set(['啊', '吧', '给', '好吃', '口', '您', '身体', '问', '也', '一起'])
+    expect(allVocabulary).toHaveLength(163)
+    expect([...new Set(allVocabulary.filter((hanzi) => explicitlyOutOfLevel.has(hanzi)))].sort()).toEqual([...explicitlyOutOfLevel].sort())
+    expect(allVocabulary.filter((hanzi) => !explicitlyOutOfLevel.has(hanzi))).toHaveLength(153)
+    expect(new Set(allVocabulary.filter((hanzi) => !explicitlyOutOfLevel.has(hanzi)).map((hanzi) => hanzi === '这儿' ? '这' : hanzi)).size).toBe(150)
+
+    expect(lessons.every((lesson) => {
+      const lessonNumber = String(lesson.order).padStart(2, '0')
+      return lesson.deck.id === `10000000-0000-4000-81${lessonNumber}-000000000001`
+        && lesson.deck.cards.every((card, index) => card.id === `10000000-0000-4000-82${lessonNumber}-${String(index + 1).padStart(12, '0')}`)
+        && lesson.steps.every((step) => step.id.startsWith(`hsk1-lesson-${lessonNumber}-step-`))
+        && lesson.assessment.questions.every((question) => question.id.startsWith(`hsk1-lesson-${lessonNumber}-question-`)
+          && question.options.every((option) => option.id.startsWith(`hsk1-lesson-${lessonNumber}-option-`)))
+    })).toBe(true)
+    expect(lessons.every((lesson) => lesson.assessment.questions.length === 4)).toBe(true)
+
+    expect(lessons.map((lesson) => {
+      const assessmentStep = lesson.steps.find((step) => step.type === 'ASSESSMENT')
+      const question = lesson.assessment.questions.find((candidate) => candidate.kind === 'LISTENING')
+      return {
+        prompt: question?.prompt,
+        questionAudio: question?.audioAssetIds,
+        correctText: question?.options.find((option) => option.id === question.correctOptionId)?.text,
+        assessmentAudio: assessmentStep?.audioAssetIds,
+      }
+    })).toEqual([
+      { prompt: 'Nghe hội thoại về giờ bố về nhà và giờ đi xem phim. Hai người đi xem phim lúc mấy giờ?', questionAudio: ['hsk1-audio-course-11-02'], correctText: '六点三十分', assessmentAudio: ['hsk1-audio-workbook-11-01', 'hsk1-audio-course-11-02'] },
+      { prompt: 'Nghe hội thoại về thời tiết hôm qua và ngày mai. Thời tiết ngày mai thế nào?', questionAudio: ['hsk1-audio-course-12-01'], correctText: '不冷不热', assessmentAudio: ['hsk1-audio-workbook-12-01', 'hsk1-audio-course-12-01'] },
+      { prompt: 'Nghe câu trả lời cho “喂，你在做什么呢？”. Người nói đang làm gì?', questionAudio: ['hsk1-audio-course-13-01'], correctText: '在看书', assessmentAudio: ['hsk1-audio-workbook-13-01', 'hsk1-audio-course-13-01'] },
+      { prompt: 'Nghe hội thoại về chuyến đi cửa hàng sáng hôm qua. Người nói đã mua gì?', questionAudio: ['hsk1-audio-course-14-01'], correctText: '一点儿苹果', assessmentAudio: ['hsk1-audio-workbook-14-01', 'hsk1-audio-course-14-01'] },
+      { prompt: 'Nghe hội thoại trong công ty có câu “听张先生说”. Vị khách đã đến Bắc Kinh bằng gì?', questionAudio: ['hsk1-audio-course-15-03'], correctText: '坐飞机', assessmentAudio: ['hsk1-audio-workbook-15-01', 'hsk1-audio-course-15-03'] },
+    ])
+  })
+
+  it('loads the final 121 lesson tracks plus one intro without exposing or selecting the mock track', async () => {
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    const lessonAudio = course.audio.filter((asset) => asset.id !== 'hsk1-audio-course-intro')
+    const completionAudio = course.audio.filter((asset) => /^hsk1-audio-(?:course|workbook)-(?:1[1-5])-/.test(asset.id))
+
+    expect(completionAudio).toHaveLength(30)
+    expect(lessonAudio).toHaveLength(121)
+    expect(course.audio).toHaveLength(122)
+    expect(course.audio.some((asset) => /(?:mock|16)/i.test(`${asset.id}\n${asset.runtimePath}`))).toBe(false)
+    expect(new Set(course.audio.map((asset) => asset.runtimePath)).size).toBe(122)
   })
 
   it('loads the exact first ten canonical lessons and their complete public audio inventory', async () => {
     const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
 
-    expect(course.lessons.map((lesson) => [lesson.order, lesson.titleZh])).toEqual([
+    expect(course.lessons.slice(0, 10).map((lesson) => [lesson.order, lesson.titleZh])).toEqual([
       [1, '你好'],
       [2, '谢谢你'],
       [3, '你叫什么名字'],
@@ -247,7 +344,7 @@ describe('course content loader', () => {
     expect(course.lessons.map((lesson) => lesson.deck.cards.length).slice(0, 5)).toEqual([6, 4, 9, 10, 10])
     expect(course.lessons.every((lesson) => lesson.deck.cards.length > 0)).toBe(true)
     expect(course.lessons.map((lesson) => lesson.steps.find((step) => step.type === 'PRONUNCIATION_WRITING')?.writingTargets.length).slice(0, 5)).toEqual([10, 6, 13, 13, 22])
-    const taskFourPronunciation = course.lessons.slice(5).map((lesson) => lesson.steps.find((step) => step.type === 'PRONUNCIATION_WRITING'))
+    const taskFourPronunciation = course.lessons.slice(5, 10).map((lesson) => lesson.steps.find((step) => step.type === 'PRONUNCIATION_WRITING'))
     expect(taskFourPronunciation.map((step) => step?.writingTargets)).toEqual([
       ['会', '说', '妈', '菜', '很', '好', '吃', '做', '写', '汉', '字', '怎', '么', '读'],
       ['请', '问', '今', '天', '号', '月', '星', '期', '昨', '明', '去', '学', '校', '看', '书'],
@@ -262,7 +359,7 @@ describe('course content loader', () => {
       'Luyện các tổ hợp hai âm tiết thanh 4 + thanh 1, 2, 3 và 4 theo mẫu trong bài.',
       'Luyện hai âm tiết trong các từ có âm tiết nhẹ như 桌子, 盘子, 椅子 và 裤子.',
     ])
-    const taskFourGrammar = course.lessons.slice(5).map((lesson) => {
+    const taskFourGrammar = course.lessons.slice(5, 10).map((lesson) => {
       const step = lesson.steps.find((candidate) => candidate.type === 'GRAMMAR')
       return `${step?.title ?? ''}\n${step?.explanation ?? ''}`
     })
@@ -283,13 +380,13 @@ describe('course content loader', () => {
     expect(course.lessons.every((lesson) => lesson.assessment.questions.map((question) => question.kind).join(',') === 'LISTENING,READING,VOCABULARY,GRAMMAR')).toBe(true)
 
     const intro = course.audio.filter((asset) => asset.id === 'hsk1-audio-course-intro')
-    const lessonAudio = course.audio.filter((asset) => asset.id !== 'hsk1-audio-course-intro')
+    const lessonAudio = course.audio.filter((asset) => /^hsk1-audio-(?:course|workbook)-(?:0[1-9]|10)-/.test(asset.id))
     const newLessonAudio = course.audio.filter((asset) => /^hsk1-audio-(?:course|workbook)-(?:0[6-9]|10)-/.test(asset.id))
     expect(newLessonAudio).toHaveLength(32)
     expect(lessonAudio).toHaveLength(91)
     expect(intro).toEqual([{ id: 'hsk1-audio-course-intro', runtimePath: 'course-media/hsk1/course/00-intro.mp3' }])
-    expect(course.audio).toHaveLength(92)
-    expect(new Set(course.audio.map((asset) => asset.runtimePath)).size).toBe(92)
+    expect(course.audio).toHaveLength(122)
+    expect(new Set(course.audio.map((asset) => asset.runtimePath)).size).toBe(122)
     expect(course.audio.every((asset) => /^course-media\/hsk1\/(?:course|workbook)\/[a-z0-9-]+\.mp3$/.test(asset.runtimePath))).toBe(true)
 
     const runtimeById = new Map(course.audio.map((asset) => [asset.id, asset.runtimePath]))

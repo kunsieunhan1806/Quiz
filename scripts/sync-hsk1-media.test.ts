@@ -83,18 +83,35 @@ describe('HSK 1 media sync', () => {
     expect(await snapshotTree(sourceRoot)).toEqual(before)
   })
 
-  it('rejects Lesson 11 because its track configuration is not registered through the plan and CLI', async () => {
-    await expect(buildMediaSyncPlan(sourceRoot, runtimeRoot, [11]))
-      .rejects.toThrow('track configuration is not registered for HSK lesson 11')
-    await expect(execFileAsync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/sync-hsk1-media.ts', '--lessons', '11'], { cwd: process.cwd() }))
-      .rejects.toMatchObject({ stderr: expect.stringMatching(/track configuration is not registered for HSK lesson 11/i) })
+  it('maps Lessons 11–15 to exactly 30 stable destinations and explicitly reserves the mock track', async () => {
+    const before = await snapshotTree(sourceRoot)
+    const module = await import('./sync-hsk1-media.js')
+
+    const plan = await buildMediaSyncPlan(sourceRoot, runtimeRoot, [15, 12, 11, 14, 13])
+
+    expect(plan).toHaveLength(30)
+    expect(plan.map((item) => item.destinationName)).toEqual([
+      ...Array.from({ length: 5 }, (_, lessonOffset) => {
+        const lesson = String(lessonOffset + 11).padStart(2, '0')
+        return [
+          ...Array.from({ length: 4 }, (_, index) => `course/${lesson}-${String(index + 1).padStart(2, '0')}.mp3`),
+          ...Array.from({ length: 2 }, (_, index) => `workbook/${lesson}-${String(index + 1).padStart(2, '0')}.mp3`),
+        ]
+      }).flat(),
+    ])
+    expect(module).toHaveProperty('reservedSourceTracks', [{
+      sourcePath: 'MP3 bài tập HSK 1/16 HSK（一级）模拟试卷.mp3',
+      classification: 'reserved-for-hsk1-mock',
+    }])
+    expect(plan.some((item) => /16 HSK|mock/i.test(item.sourcePath))).toBe(false)
+    expect(await snapshotTree(sourceRoot)).toEqual(before)
   })
 
-  it('rejects a mixed configured and unconfigured request before copying any file', async () => {
+  it('rejects a mixed valid and out-of-range request before copying any file', async () => {
     const destinationRoot = await mkdtemp(join(runtimeRoot, '.sync-atomic-'))
     try {
-      await expect(syncLessons({ sourceRoot, destinationRoot, lessons: [1, 11] }))
-        .rejects.toThrow('track configuration is not registered for HSK lesson 11')
+      await expect(syncLessons({ sourceRoot, destinationRoot, lessons: [1, 16] }))
+        .rejects.toThrow('lessons must contain HSK lesson numbers from 1 through 15')
       expect(await readdir(destinationRoot)).toEqual([])
     } finally {
       await rm(destinationRoot, { recursive: true, force: true })

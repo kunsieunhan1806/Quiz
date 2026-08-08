@@ -1,0 +1,46 @@
+{
+  "id": "hsk1-lesson-11", "version": 1, "order": 11,
+  "titleZh": "现在几点", "titleVi": "Bây giờ là mấy giờ?",
+  "description": "Hỏi và nói giờ, sắp xếp hoạt động theo thời gian và dùng 前 để nói trước một mốc.",
+  "deck": { "id": "10000000-0000-4000-8111-000000000001", "title": "HSK 1 - Bài 11: 现在几点", "description": "Mười một mục từ của Bài 11.", "cards": [
+    { "id": "10000000-0000-4000-8211-000000000001", "hanzi": "现在", "pinyin": "xiànzài", "meaningVi": "bây giờ; hiện tại", "exampleZh": "现在几点？", "examplePinyin": "xiànzài jǐ diǎn?", "exampleVi": "Bây giờ là mấy giờ?" },
+    { "id": "10000000-0000-4000-8211-000000000002", "hanzi": "点", "pinyin": "diǎn", "meaningVi": "giờ; điểm", "exampleZh": "现在十点十分。", "examplePinyin": "xiànzài shí diǎn shí fēn.", "exampleVi": "Bây giờ là mười giờ mười phút." },
+    { "id": "10000000-0000-4000-8211-000000000003", "hanzi": "分", "pinyin": "fēn", "meaningVi": "phút", "exampleZh": "六点三十分。", "examplePinyin": "liù diǎn sānshí fēn.", "exampleVi": "Sáu giờ ba mươi phút." },
+    { "id": "10000000-0000-4000-8211-000000000004", "hanzi": "中午", "pinyin": "zhōngwǔ", "meaningVi": "buổi trưa", "exampleZh": "中午几点吃饭？", "examplePinyin": "zhōngwǔ jǐ diǎn chīfàn?", "exampleVi": "Buổi trưa mấy giờ ăn cơm?" },
+    { "id": "10000000-0000-4000-8211-000000000005", "hanzi": "吃饭", "pinyin": "chīfàn", "meaningVi": "ăn cơm", "exampleZh": "十二点吃饭。", "examplePinyin": "shí'èr diǎn chīfàn.", "exampleVi": "Mười hai giờ ăn cơm." },
+    { "id": "10000000-0000-4000-8211-000000000006", "hanzi": "时候", "pinyin": "shíhou", "meaningVi": "lúc; khi", "exampleZh": "爸爸什么时候回家？", "examplePinyin": "bàba shénme shíhou huí jiā?", "exampleVi": "Bố lúc nào về nhà?" },
+    { "id": "10000000-0000-4000-8211-000000000007", "hanzi": "回", "pinyin": "huí", "meaningVi": "về; quay lại", "exampleZh": "下午五点回家。", "examplePinyin": "xiàwǔ wǔ diǎn huí jiā.", "exampleVi": "Năm giờ chiều về nhà." },
+    { "id": "10000000-0000-4000-8211-000000000008", "hanzi": "我们", "pinyin": "wǒmen", "meaningVi": "chúng ta; chúng tôi", "exampleZh": "我们什么时候去看电影？", "examplePinyin": "wǒmen shénme shíhou qù kàn diànyǐng?", "exampleVi": "Chúng ta lúc nào đi xem phim?" },
+    { "id": "10000000-0000-4000-8211-000000000009", "hanzi": "电影", "pinyin": "diànyǐng", "meaningVi": "phim", "exampleZh": "我们六点三十分去看电影。", "examplePinyin": "wǒmen liù diǎn sānshí fēn qù kàn diànyǐng.", "exampleVi": "Chúng ta sáu giờ ba mươi đi xem phim." },
+    { "id": "10000000-0000-4000-8211-000000000010", "hanzi": "住", "pinyin": "zhù", "meaningVi": "ở; lưu lại", "exampleZh": "我在北京住三天。", "examplePinyin": "wǒ zài Běijīng zhù sān tiān.", "exampleVi": "Tôi ở Bắc Kinh ba ngày." },
+    { "id": "10000000-0000-4000-8211-000000000011", "hanzi": "前", "pinyin": "qián", "meaningVi": "trước", "exampleZh": "星期五前能回家吗？", "examplePinyin": "xīngqīwǔ qián néng huí jiā ma?", "exampleVi": "Có thể về nhà trước thứ Sáu không?" }
+  ] },
+  "steps": [
+    { "id": "hsk1-lesson-11-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ hỏi giờ hiện tại, nói giờ diễn ra hoạt động và dùng 前 để đặt một thời hạn.", "audioAssetIds": ["hsk1-audio-course-11-01"] },
+    { "id": "hsk1-lesson-11-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng thời gian và lịch trình", "cardIds": ["10000000-0000-4000-8211-000000000001", "10000000-0000-4000-8211-000000000002", "10000000-0000-4000-8211-000000000003", "10000000-0000-4000-8211-000000000004", "10000000-0000-4000-8211-000000000005", "10000000-0000-4000-8211-000000000006", "10000000-0000-4000-8211-000000000007", "10000000-0000-4000-8211-000000000008", "10000000-0000-4000-8211-000000000009", "10000000-0000-4000-8211-000000000010", "10000000-0000-4000-8211-000000000011"], "audioAssetIds": ["hsk1-audio-course-11-01", "hsk1-audio-course-11-02", "hsk1-audio-course-11-03"] },
+    { "id": "hsk1-lesson-11-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về giờ và kế hoạch", "lines": [
+      { "speaker": "A", "hanzi": "现在几点？", "pinyin": "xiànzài jǐ diǎn?", "vietnamese": "Bây giờ là mấy giờ?" },
+      { "speaker": "B", "hanzi": "现在十点十分。", "pinyin": "xiànzài shí diǎn shí fēn.", "vietnamese": "Bây giờ là mười giờ mười phút." },
+      { "speaker": "A", "hanzi": "中午几点吃饭？", "pinyin": "zhōngwǔ jǐ diǎn chīfàn?", "vietnamese": "Buổi trưa mấy giờ ăn cơm?" },
+      { "speaker": "B", "hanzi": "十二点吃饭。", "pinyin": "shí'èr diǎn chīfàn.", "vietnamese": "Mười hai giờ ăn cơm." },
+      { "speaker": "A", "hanzi": "爸爸什么时候回家？", "pinyin": "bàba shénme shíhou huí jiā?", "vietnamese": "Bố lúc nào về nhà?" },
+      { "speaker": "B", "hanzi": "下午五点。", "pinyin": "xiàwǔ wǔ diǎn.", "vietnamese": "Năm giờ chiều." },
+      { "speaker": "A", "hanzi": "我们什么时候去看电影？", "pinyin": "wǒmen shénme shíhou qù kàn diànyǐng?", "vietnamese": "Chúng ta lúc nào đi xem phim?" },
+      { "speaker": "B", "hanzi": "六点三十分。", "pinyin": "liù diǎn sānshí fēn.", "vietnamese": "Sáu giờ ba mươi phút." },
+      { "speaker": "A", "hanzi": "我星期一去北京。", "pinyin": "wǒ xīngqīyī qù Běijīng.", "vietnamese": "Thứ Hai tôi đi Bắc Kinh." },
+      { "speaker": "B", "hanzi": "你想在北京住几天？", "pinyin": "nǐ xiǎng zài Běijīng zhù jǐ tiān?", "vietnamese": "Bạn muốn ở Bắc Kinh mấy ngày?" },
+      { "speaker": "A", "hanzi": "住三天。", "pinyin": "zhù sān tiān.", "vietnamese": "Ở ba ngày." },
+      { "speaker": "B", "hanzi": "星期五前能回家吗？", "pinyin": "xīngqīwǔ qián néng huí jiā ma?", "vietnamese": "Có thể về nhà trước thứ Sáu không?" },
+      { "speaker": "A", "hanzi": "能。", "pinyin": "néng.", "vietnamese": "Có thể." }
+    ], "audioAssetIds": ["hsk1-audio-course-11-01", "hsk1-audio-course-11-02", "hsk1-audio-course-11-03"] },
+    { "id": "hsk1-lesson-11-step-grammar", "type": "GRAMMAR", "title": "Giờ, từ chỉ thời gian và 前", "explanation": "Nói giờ theo thứ tự 点 rồi 分: 十点十分. Các từ chỉ thời gian như 现在、中午、下午、星期一 thường làm trạng ngữ và có thể đứng trước chủ ngữ hoặc sau chủ ngữ. Mốc thời gian + 前 nghĩa là trước mốc đó, như 星期五前能回家吗？" },
+    { "id": "hsk1-lesson-11-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Thanh nhẹ và luyện viết", "prompts": ["Nghe và nhận biết thanh nhẹ trong các từ như 时候、爸爸、妈妈 dùng trong hội thoại.", "Đọc theo course 11-4 và workbook 11-2; Bài 11 giữ đúng nội dung luyện thanh nhẹ của nguồn, chưa chuyển sang dạng tổ hợp kế tiếp.", "Luyện mười bảy chữ mục tiêu theo đúng thứ tự của tập viết."], "writingTargets": ["现", "在", "点", "分", "中", "午", "吃", "饭", "时", "候", "回", "我", "们", "电", "影", "住", "前"], "audioAssetIds": ["hsk1-audio-course-11-04", "hsk1-audio-workbook-11-02"] },
+    { "id": "hsk1-lesson-11-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-11-question-listening", "hsk1-lesson-11-question-reading", "hsk1-lesson-11-question-vocabulary", "hsk1-lesson-11-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-11-01", "hsk1-audio-course-11-02"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-11-question-listening", "kind": "LISTENING", "prompt": "Nghe hội thoại về giờ bố về nhà và giờ đi xem phim. Hai người đi xem phim lúc mấy giờ?", "audioAssetIds": ["hsk1-audio-course-11-02"], "options": [{ "id": "hsk1-lesson-11-option-listening-a", "text": "十点十分" }, { "id": "hsk1-lesson-11-option-listening-b", "text": "十二点" }, { "id": "hsk1-lesson-11-option-listening-c", "text": "六点三十分" }], "correctOptionId": "hsk1-lesson-11-option-listening-c", "explanation": "Trong hội thoại này, hai người hẹn đi xem phim lúc 六点三十分, tức sáu giờ ba mươi.", "sourceCardId": "10000000-0000-4000-8211-000000000003" },
+    { "id": "hsk1-lesson-11-question-reading", "kind": "READING", "prompt": "Câu nào hỏi bố lúc nào về nhà?", "options": [{ "id": "hsk1-lesson-11-option-reading-a", "text": "爸爸什么时候回家？" }, { "id": "hsk1-lesson-11-option-reading-b", "text": "中午几点吃饭？" }, { "id": "hsk1-lesson-11-option-reading-c", "text": "你想住几天？" }], "correctOptionId": "hsk1-lesson-11-option-reading-a", "explanation": "什么时候 dùng để hỏi thời điểm.", "sourceCardId": "10000000-0000-4000-8211-000000000006" },
+    { "id": "hsk1-lesson-11-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào có nghĩa là phim?", "options": [{ "id": "hsk1-lesson-11-option-vocabulary-a", "text": "电影" }, { "id": "hsk1-lesson-11-option-vocabulary-b", "text": "时候" }, { "id": "hsk1-lesson-11-option-vocabulary-c", "text": "中午" }], "correctOptionId": "hsk1-lesson-11-option-vocabulary-a", "explanation": "电影 có nghĩa là phim.", "sourceCardId": "10000000-0000-4000-8211-000000000009" },
+    { "id": "hsk1-lesson-11-question-grammar", "kind": "GRAMMAR", "prompt": "Chọn câu đúng để hỏi có thể về nhà trước thứ Sáu không.", "options": [{ "id": "hsk1-lesson-11-option-grammar-a", "text": "星期五前能回家吗？" }, { "id": "hsk1-lesson-11-option-grammar-b", "text": "前星期五能回家吗？" }, { "id": "hsk1-lesson-11-option-grammar-c", "text": "能前星期五回家吗？" }], "correctOptionId": "hsk1-lesson-11-option-grammar-a", "explanation": "前 đứng sau mốc thời gian: 星期五前.", "sourceCardId": "10000000-0000-4000-8211-000000000011" }
+  ] }
+}

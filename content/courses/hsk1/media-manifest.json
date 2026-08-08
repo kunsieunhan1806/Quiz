@@ -1,5 +1,5 @@
 {
-  "sourceMappingSha256": "c146645c1aabd22b411e7586fa3c7283b6180044c049b2e215c327141d1a007e",
+  "sourceMappingSha256": "66810b85f4bae3120238e86d5238a284441d655d7a1178b6e617622fbd44118c",
   "assets": [
     {
       "id": "hsk1-audio-course-01-01",
@@ -392,6 +392,36 @@
     { "id": "hsk1-audio-course-10-05", "sourcePath": "course-media/hsk1/course/10-05.mp3", "runtimePath": "course-media/hsk1/course/10-05.mp3", "sha256": "ccd605740af73e62aaba015920dd085b466b3dd06bb79b7101efd03bc3b07b7a" },
     { "id": "hsk1-audio-course-10-06", "sourcePath": "course-media/hsk1/course/10-06.mp3", "runtimePath": "course-media/hsk1/course/10-06.mp3", "sha256": "c4ee5d11f7157468ef4feb1decb17ab930fee4728da269373fe9de7b63dc67c8" },
     { "id": "hsk1-audio-workbook-10-01", "sourcePath": "course-media/hsk1/workbook/10-01.mp3", "runtimePath": "course-media/hsk1/workbook/10-01.mp3", "sha256": "d82e8b1e83a7f4e9bd46b92cbae651053e40053c353510d1c641e4578b573262" },
-    { "id": "hsk1-audio-workbook-10-02", "sourcePath": "course-media/hsk1/workbook/10-02.mp3", "runtimePath": "course-media/hsk1/workbook/10-02.mp3", "sha256": "c1eb093fc8fd57d370fa7fa7380875837a135f1602309eb176ec6b480cfc8829" }
+    { "id": "hsk1-audio-workbook-10-02", "sourcePath": "course-media/hsk1/workbook/10-02.mp3", "runtimePath": "course-media/hsk1/workbook/10-02.mp3", "sha256": "c1eb093fc8fd57d370fa7fa7380875837a135f1602309eb176ec6b480cfc8829" },
+    { "id": "hsk1-audio-course-11-01", "sourcePath": "course-media/hsk1/course/11-01.mp3", "runtimePath": "course-media/hsk1/course/11-01.mp3", "sha256": "871ec7f4d499fea574ebf7eac7d69e9d8e0effa2a6d5dd4a2b6caaabb980a7b8" },
+    { "id": "hsk1-audio-course-11-02", "sourcePath": "course-media/hsk1/course/11-02.mp3", "runtimePath": "course-media/hsk1/course/11-02.mp3", "sha256": "dd005a994e885258e9a850ffb7d2119d569139c76859c0580b1f77913ae16527" },
+    { "id": "hsk1-audio-course-11-03", "sourcePath": "course-media/hsk1/course/11-03.mp3", "runtimePath": "course-media/hsk1/course/11-03.mp3", "sha256": "62b9deac61b793604129a786d5b842c92728ebc3d7cb2c10f2731c2b033e79b7" },
+    { "id": "hsk1-audio-course-11-04", "sourcePath": "course-media/hsk1/course/11-04.mp3", "runtimePath": "course-media/hsk1/course/11-04.mp3", "sha256": "3c4014de95ce95361d027226607f70083a437bd9bf0c0f4407523aad61512919" },
+    { "id": "hsk1-audio-workbook-11-01", "sourcePath": "course-media/hsk1/workbook/11-01.mp3", "runtimePath": "course-media/hsk1/workbook/11-01.mp3", "sha256": "603053389995d7217be31fa8c5ba84c8325e95d58b288dc1b2152644be32f8ba" },
+    { "id": "hsk1-audio-workbook-11-02", "sourcePath": "course-media/hsk1/workbook/11-02.mp3", "runtimePath": "course-media/hsk1/workbook/11-02.mp3", "sha256": "e87fa1b42999f348f352ca988199ac5caa2af2638dba0c36d4807ff59cacfa73" },
+    { "id": "hsk1-audio-course-12-01", "sourcePath": "course-media/hsk1/course/12-01.mp3", "runtimePath": "course-media/hsk1/course/12-01.mp3", "sha256": "2f369da7d8da10e71886ccf7d1849eb7483e175310f4af54edb902ab7dfa0080" },
+    { "id": "hsk1-audio-course-12-02", "sourcePath": "course-media/hsk1/course/12-02.mp3", "runtimePath": "course-media/hsk1/course/12-02.mp3", "sha256": "3ec394fb9ea2fa5a9b1350ebf816a8d95d210d7d08a3cf3b4a867885e8a5a16e" },
+    { "id": "hsk1-audio-course-12-03", "sourcePath": "course-media/hsk1/course/12-03.mp3", "runtimePath": "course-media/hsk1/course/12-03.mp3", "sha256": "6408544cb9652b062331a5b1f53f9d27b83dc3d503c509dcf7932bc2a1706a16" },
+    { "id": "hsk1-audio-course-12-04", "sourcePath": "course-media/hsk1/course/12-04.mp3", "runtimePath": "course-media/hsk1/course/12-04.mp3", "sha256": "f73a6730614c2215c8015690b371b153e4790385f3d05d3930bb01d35028dd04" },
+    { "id": "hsk1-audio-workbook-12-01", "sourcePath": "course-media/hsk1/workbook/12-01.mp3", "runtimePath": "course-media/hsk1/workbook/12-01.mp3", "sha256": "8b7de221eed3ee5af129a914638c476aff1d09c8c10220ca796cdab323fe9944" },
+    { "id": "hsk1-audio-workbook-12-02", "sourcePath": "course-media/hsk1/workbook/12-02.mp3", "runtimePath": "course-media/hsk1/workbook/12-02.mp3", "sha256": "51cfef3b96d5e9b5a8c3103dfc2a659345586a33866c0be8dcd926aff97d5683" },
+    { "id": "hsk1-audio-course-13-01", "sourcePath": "course-media/hsk1/course/13-01.mp3", "runtimePath": "course-media/hsk1/course/13-01.mp3", "sha256": "42dbdc50471b681e0398608ac8bbb6124f8e4d0c80544fbba2a80c35f2450c5f" },
+    { "id": "hsk1-audio-course-13-02", "sourcePath": "course-media/hsk1/course/13-02.mp3", "runtimePath": "course-media/hsk1/course/13-02.mp3", "sha256": "9a2e21d3cca47a7b87ae320c3bfbd28fea23772e4bd7b5bf8350ef99658e3959" },
+    { "id": "hsk1-audio-course-13-03", "sourcePath": "course-media/hsk1/course/13-03.mp3", "runtimePath": "course-media/hsk1/course/13-03.mp3", "sha256": "3e71e3a775602722bd3753ebfc65e994260ae8abf4a6c6305fa56a977a771401" },
+    { "id": "hsk1-audio-course-13-04", "sourcePath": "course-media/hsk1/course/13-04.mp3", "runtimePath": "course-media/hsk1/course/13-04.mp3", "sha256": "0287985b3f8c8a28ab5f480d041a059e24ca2741b98b81578e3b8f0f556a2037" },
+    { "id": "hsk1-audio-workbook-13-01", "sourcePath": "course-media/hsk1/workbook/13-01.mp3", "runtimePath": "course-media/hsk1/workbook/13-01.mp3", "sha256": "8f11e387ea1f436ad418238b5e1c9c41e3bad4977ae62f4e95775d6a064ff2a3" },
+    { "id": "hsk1-audio-workbook-13-02", "sourcePath": "course-media/hsk1/workbook/13-02.mp3", "runtimePath": "course-media/hsk1/workbook/13-02.mp3", "sha256": "640f7b44e46cd3ab85e24b8293f94042aaea8294d931dde406f523fe0fb15903" },
+    { "id": "hsk1-audio-course-14-01", "sourcePath": "course-media/hsk1/course/14-01.mp3", "runtimePath": "course-media/hsk1/course/14-01.mp3", "sha256": "75666bf587ac615a43a3c8abf89a8ff2528ba292e16dba18039b31374c9f44ab" },
+    { "id": "hsk1-audio-course-14-02", "sourcePath": "course-media/hsk1/course/14-02.mp3", "runtimePath": "course-media/hsk1/course/14-02.mp3", "sha256": "37db8aa07c998f25051cacc244dc9d78b30cbee9664caf8f933ca96e2f05f59e" },
+    { "id": "hsk1-audio-course-14-03", "sourcePath": "course-media/hsk1/course/14-03.mp3", "runtimePath": "course-media/hsk1/course/14-03.mp3", "sha256": "09726fec64a8143bfa209479451e060eafbd0fb93cbd3f93790688d3bd1bc149" },
+    { "id": "hsk1-audio-course-14-04", "sourcePath": "course-media/hsk1/course/14-04.mp3", "runtimePath": "course-media/hsk1/course/14-04.mp3", "sha256": "2275cff1a69edb521badba53b8a05f166afaded96e2170868cc5fbe8557d61f0" },
+    { "id": "hsk1-audio-workbook-14-01", "sourcePath": "course-media/hsk1/workbook/14-01.mp3", "runtimePath": "course-media/hsk1/workbook/14-01.mp3", "sha256": "9d3bf35d5273f9893bb9ab4a5c145705bc7bb1bf9d99e988026c481e2e6fde69" },
+    { "id": "hsk1-audio-workbook-14-02", "sourcePath": "course-media/hsk1/workbook/14-02.mp3", "runtimePath": "course-media/hsk1/workbook/14-02.mp3", "sha256": "6171a4fd29b347581107a8eaa6720dae1def7caa4043ce45e0d6b7c8b45555f3" },
+    { "id": "hsk1-audio-course-15-01", "sourcePath": "course-media/hsk1/course/15-01.mp3", "runtimePath": "course-media/hsk1/course/15-01.mp3", "sha256": "eb1c484748d154f6ccef605fee3d1cc9f0a2501b9eec7482b429497027e16079" },
+    { "id": "hsk1-audio-course-15-02", "sourcePath": "course-media/hsk1/course/15-02.mp3", "runtimePath": "course-media/hsk1/course/15-02.mp3", "sha256": "974822548ca315868e9c6b73fbe5d3748e9cbea6d04ffd17b699bccc2dce006c" },
+    { "id": "hsk1-audio-course-15-03", "sourcePath": "course-media/hsk1/course/15-03.mp3", "runtimePath": "course-media/hsk1/course/15-03.mp3", "sha256": "62b1c5dc59d8a3f46d2605138ec23f26f82c456110a9260c1d9fddf013fbd6b3" },
+    { "id": "hsk1-audio-course-15-04", "sourcePath": "course-media/hsk1/course/15-04.mp3", "runtimePath": "course-media/hsk1/course/15-04.mp3", "sha256": "327342ca152cd525a34c5ab162e7312df0dbb280f34bf922e0083ee08978d4a8" },
+    { "id": "hsk1-audio-workbook-15-01", "sourcePath": "course-media/hsk1/workbook/15-01.mp3", "runtimePath": "course-media/hsk1/workbook/15-01.mp3", "sha256": "2b88008271a61138695d789b7e040ccd518ca6454eaf36d1b3148acec96a52b3" },
+    { "id": "hsk1-audio-workbook-15-02", "sourcePath": "course-media/hsk1/workbook/15-02.mp3", "runtimePath": "course-media/hsk1/workbook/15-02.mp3", "sha256": "b610fa01ecdb2efb93addcb162d3317bb704ddd0326b1411a736af7e59cc5abd" }
   ]
 }

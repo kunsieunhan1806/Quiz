@@ -87,11 +87,11 @@ describe('course content API', () => {
       expect(containsForbiddenPrivateKey(response.json())).toBe(false)
     }
     expect(responses[0].json()).toEqual({
-      courses: [{ id: 'hsk1', version: 3, title: 'HSK 1', lessonCount: 10 }],
+      courses: [{ id: 'hsk1', version: 4, title: 'HSK 1', lessonCount: 15 }],
     })
     const detail = responses[1].json()
     expect(detail).toMatchObject({
-      courseId: 'hsk1', version: 3, title: 'HSK 1',
+      courseId: 'hsk1', version: 4, title: 'HSK 1',
       lessons: [
         { id: 'hsk1-lesson-01', order: 1 },
         { id: 'hsk1-lesson-02', order: 2 },
@@ -103,6 +103,11 @@ describe('course content API', () => {
         { id: 'hsk1-lesson-08', order: 8 },
         { id: 'hsk1-lesson-09', order: 9 },
         { id: 'hsk1-lesson-10', order: 10 },
+        { id: 'hsk1-lesson-11', order: 11 },
+        { id: 'hsk1-lesson-12', order: 12 },
+        { id: 'hsk1-lesson-13', order: 13 },
+        { id: 'hsk1-lesson-14', order: 14 },
+        { id: 'hsk1-lesson-15', order: 15 },
       ],
       checkpoints: [{
         id: 'hsk1-checkpoint-01', order: 1, titleVi: 'Checkpoint 1: Bài 1-5',
@@ -128,7 +133,7 @@ describe('course content API', () => {
       expect.objectContaining({ id: 'hsk1-lesson-02', order: 2, available: true }),
     ]))
     expect(responses[2].json()).toMatchObject({
-      courseId: 'hsk1', courseVersion: 3,
+      courseId: 'hsk1', courseVersion: 4,
       lesson: {
         id: 'hsk1-lesson-01',
         assessment: { questionCount: 4, kinds: ['LISTENING', 'READING', 'VOCABULARY', 'GRAMMAR'] },

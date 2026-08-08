@@ -50,7 +50,17 @@ const trackCounts: Partial<Record<number, { course: number; workbook: number }>>
   8: { course: 4, workbook: 2 },
   9: { course: 4, workbook: 2 },
   10: { course: 6, workbook: 2 },
+  11: { course: 4, workbook: 2 },
+  12: { course: 4, workbook: 2 },
+  13: { course: 4, workbook: 2 },
+  14: { course: 4, workbook: 2 },
+  15: { course: 4, workbook: 2 },
 }
+
+export const reservedSourceTracks = [{
+  sourcePath: 'MP3 bài tập HSK 1/16 HSK（一级）模拟试卷.mp3',
+  classification: 'reserved-for-hsk1-mock',
+}] as const
 
 export async function buildMediaSyncPlan(
   sourceRoot: string,
