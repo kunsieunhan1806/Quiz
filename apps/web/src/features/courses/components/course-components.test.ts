@@ -125,6 +125,32 @@ describe('lesson workspace components', () => {
     expect(FakeAudio.instances.map(({ url }) => url)).toEqual(['/course-media/hsk1/workbook/01-04.mp3'])
   })
 
+  it('keeps a rapid assessment choice unchecked until canonical success and disables every mutation control while pending', async () => {
+    const attempt = {
+      attemptId: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1,
+      lessonId: 'hsk1-lesson-01', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
+      startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, serverNow: '2026-08-08T00:00:00.000Z',
+      questions: [{
+        id: '10000000-0000-4000-8000-000000000002', index: 0, kind: 'READING', prompt: 'Chọn.', audio: [],
+        options: [
+          { id: '10000000-0000-4000-8000-000000000003', text: 'A' },
+          { id: '10000000-0000-4000-8000-000000000004', text: 'B' },
+        ],
+        selectedOptionId: null, revision: 0,
+      }],
+    } as never
+    const wrapper = mount(LessonAssessmentStep, { props: { attempt, loading: false, error: null, result: null } })
+    const choices = wrapper.findAll('input[type="radio"]')
+
+    await choices[0]!.trigger('click')
+
+    expect((choices[0]!.element as HTMLInputElement).checked).toBe(false)
+    expect(wrapper.emitted('answer')).toEqual([[0, '10000000-0000-4000-8000-000000000003']])
+    await wrapper.setProps({ loading: true })
+    expect(wrapper.findAll('input[type="radio"]').every((choice) => choice.attributes('disabled') !== undefined)).toBe(true)
+    expect(wrapper.get('button[type="button"]:last-of-type').attributes('disabled')).not.toBeUndefined()
+  })
+
   it('ignores a deferred play resolution after disposal', async () => {
     let resolve!: () => void
     vi.stubGlobal('Audio', FakeAudio)

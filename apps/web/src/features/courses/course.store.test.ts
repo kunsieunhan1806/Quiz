@@ -222,6 +222,60 @@ describe('course store', () => {
     expect(store.assessment?.revision).toBe(2)
   })
 
+  it('serializes rapid choices for the current attempt and sends the second with the latest canonical revision', async () => {
+    const attemptId = '50000000-0000-4000-8000-000000000001'
+    const optionA = '60000000-0000-4000-8000-000000000001'
+    const optionB = '60000000-0000-4000-8000-000000000002'
+    const started = { attemptId, courseId: 'hsk1', courseVersion: 1, lessonId: 'lesson-1', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: '70000000-0000-4000-8000-000000000001', index: 0, kind: 'READING', prompt: 'Question', audio: [], options: [{ id: optionA, text: 'A' }, { id: optionB, text: 'B' }], selectedOptionId: null, revision: 0 }], serverNow: '2026-08-08T00:00:00.000Z' }
+    const first = deferred<Response>(); const second = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(started), { headers: { 'content-type': 'application/json' } }))
+      .mockReturnValueOnce(first.promise)
+      .mockReturnValueOnce(second.promise)
+    const store = useCourseStore()
+    await store.startAssessment('hsk1', 'lesson-1')
+
+    const chooseA = store.saveAssessmentAnswer(attemptId, 0, { expectedRevision: 0, selectedOptionId: optionA })
+    const chooseB = store.saveAssessmentAnswer(attemptId, 0, { expectedRevision: 0, selectedOptionId: optionB })
+    await vi.waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2))
+    first.resolve(new Response(JSON.stringify({ attemptId, questionIndex: 0, selectedOptionId: optionA, revision: 1, answeredAt: '2026-08-08T00:00:01.000Z', serverNow: '2026-08-08T00:00:01.000Z' }), { headers: { 'content-type': 'application/json' } }))
+    await vi.waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(3))
+
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[1]?.[1]?.body))).toMatchObject({ expectedRevision: 0, selectedOptionId: optionA })
+    expect(JSON.parse(String(vi.mocked(fetch).mock.calls[2]?.[1]?.body))).toMatchObject({ expectedRevision: 1, selectedOptionId: optionB })
+    second.resolve(new Response(JSON.stringify({ attemptId, questionIndex: 0, selectedOptionId: optionB, revision: 2, answeredAt: '2026-08-08T00:00:02.000Z', serverNow: '2026-08-08T00:00:02.000Z' }), { headers: { 'content-type': 'application/json' } }))
+    await Promise.all([chooseA, chooseB])
+
+    expect(store.assessment?.questions[0]?.selectedOptionId).toBe(optionB)
+    expect(store.assessment?.revision).toBe(2)
+  })
+
+  it.each(['user-switch', 'attempt-clear'] as const)('does not dispatch a queued rapid choice after %s invalidates its attempt', async (invalidation) => {
+    const attemptId = '50000000-0000-4000-8000-000000000001'
+    const optionA = '60000000-0000-4000-8000-000000000001'
+    const optionB = '60000000-0000-4000-8000-000000000002'
+    const started = { attemptId, courseId: 'hsk1', courseVersion: 1, lessonId: 'lesson-1', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: '70000000-0000-4000-8000-000000000001', index: 0, kind: 'READING', prompt: 'Question', audio: [], options: [{ id: optionA, text: 'A' }, { id: optionB, text: 'B' }], selectedOptionId: null, revision: 0 }], serverNow: '2026-08-08T00:00:00.000Z' }
+    const pending = deferred<Response>()
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(new Response(JSON.stringify(started), { headers: { 'content-type': 'application/json' } }))
+      .mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    await store.startAssessment('hsk1', 'lesson-1')
+    const first = store.saveAssessmentAnswer(attemptId, 0, { expectedRevision: 0, selectedOptionId: optionA }).catch((cause) => cause)
+    const queued = store.saveAssessmentAnswer(attemptId, 0, { expectedRevision: 0, selectedOptionId: optionB }).catch((cause) => cause)
+    await vi.waitFor(() => expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2))
+    if (invalidation === 'user-switch') useAuthStore().user = { ...user, id: '10000000-0000-4000-8000-000000000002' }
+    else store.clearAssessment()
+    pending.resolve(new Response(JSON.stringify({ attemptId, questionIndex: 0, selectedOptionId: optionA, revision: 1, answeredAt: '2026-08-08T00:00:01.000Z', serverNow: '2026-08-08T00:00:01.000Z' }), { headers: { 'content-type': 'application/json' } }))
+
+    const outcomes = await Promise.all([first, queued])
+
+    expect(vi.mocked(fetch)).toHaveBeenCalledTimes(2)
+    expect(outcomes).toEqual([expect.objectContaining({ code: 'COURSE_CONTEXT_INVALIDATED' }), expect.objectContaining({ code: 'COURSE_CONTEXT_INVALIDATED' })])
+    expect(store.assessment).toBeNull()
+    expect(store.error).toBeNull()
+  })
+
   it('sanitizes a malicious backend failure when starting a course session', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'Bearer secret /private/source', details: { token: 'secret' }, requestId: 'leak' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
     const store = useCourseStore()

@@ -62,7 +62,14 @@ export const useCourseStore = defineStore('courses', () => {
   let progressController: AbortController | null = null
   let lessonRequestVersion = 0
   let lessonController: AbortController | null = null
+  let assessmentMutationGeneration = 0
+  let assessmentAnswerTail: Promise<void> = Promise.resolve()
   const controllers = new Set<AbortController>()
+
+  function invalidateAssessmentMutations(): void {
+    assessmentMutationGeneration += 1
+    assessmentAnswerTail = Promise.resolve()
+  }
 
   function context(): UserContext {
     const userId = auth.user?.id
@@ -79,6 +86,7 @@ export const useCourseStore = defineStore('courses', () => {
     catalog.value = []; course.value = null; lesson.value = null; progress.value = null
     assessment.value = null; assessmentResult.value = null; courseSession.value = null; syncStatus.value = 'IDLE'
     loading.value = false; error.value = null; sessionCompletion = null; sessionStart = null; sessionCompleted = false; sessionGeneration += 1
+    invalidateAssessmentMutations()
     queue = null; queueCourseId = null
   }
   function removeOnlineListener(): void {
@@ -115,6 +123,7 @@ export const useCourseStore = defineStore('courses', () => {
       assertCurrent(value, controller.signal.reason)
       return result
     } catch (cause) {
+      if (cause instanceof CourseContextInvalidated) throw cause
       if (!current(value) || controller.signal.aborted || isAbort(cause)) throw new CourseContextInvalidated(cause)
       error.value = cause instanceof Error ? cause.message : 'Không thể hoàn tất yêu cầu. Vui lòng thử lại.'
       throw cause
@@ -176,7 +185,7 @@ export const useCourseStore = defineStore('courses', () => {
       if (progressController === requestController) progressController = null
     })
   }
-  function clearAssessment(): void { assessment.value = null; assessmentResult.value = null }
+  function clearAssessment(): void { invalidateAssessmentMutations(); assessment.value = null; assessmentResult.value = null }
   async function loadLesson(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseLessonResponse> {
     const requestVersion = ++lessonRequestVersion
     lessonController?.abort(new CourseContextInvalidated())
@@ -286,25 +295,35 @@ export const useCourseStore = defineStore('courses', () => {
   async function startAssessment(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseAssessmentAttemptResponse> {
     return run(async (requestSignal, value) => {
       const result = await courseApi.startAssessment(courseId, lessonId, crypto.randomUUID().toLowerCase(), requestSignal)
-      assertCurrent(value); assessment.value = result; assessmentResult.value = null; return result
+      assertCurrent(value); invalidateAssessmentMutations(); assessment.value = result; assessmentResult.value = null; return result
     }, signal)
   }
-  async function saveAssessmentAnswer(attemptId: string, questionIndex: number, input: SaveCourseAssessmentAnswerInput, signal?: AbortSignal): Promise<CourseAssessmentAnswerResponse> {
-    return run(async (requestSignal, value) => {
-      const result = await courseApi.saveAssessmentAnswer(attemptId, questionIndex, input, crypto.randomUUID().toLowerCase(), requestSignal)
+  function saveAssessmentAnswer(attemptId: string, questionIndex: number, input: SaveCourseAssessmentAnswerInput, signal?: AbortSignal): Promise<CourseAssessmentAnswerResponse> {
+    const value = context()
+    const expectedAssessmentGeneration = assessmentMutationGeneration
+    if (assessment.value?.attemptId !== attemptId) return Promise.reject(new CourseContextInvalidated())
+    const execute = async (): Promise<CourseAssessmentAnswerResponse> => {
       assertCurrent(value)
-      if (assessment.value?.attemptId === attemptId) {
+      if (assessmentMutationGeneration !== expectedAssessmentGeneration || assessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated()
+      const latestInput = { ...input, expectedRevision: assessment.value.revision }
+      return run(async (requestSignal, requestContext) => {
+        const result = await courseApi.saveAssessmentAnswer(attemptId, questionIndex, latestInput, crypto.randomUUID().toLowerCase(), requestSignal)
+        assertCurrent(requestContext)
+        if (assessmentMutationGeneration !== expectedAssessmentGeneration || assessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated()
         assessment.value.revision = result.revision
         const question = assessment.value.questions[questionIndex]
         if (question) { question.selectedOptionId = result.selectedOptionId; question.revision = result.revision }
-      }
-      return result
-    }, signal)
+        return result
+      }, signal)
+    }
+    const request = assessmentAnswerTail.catch(() => undefined).then(execute)
+    assessmentAnswerTail = request.then(() => undefined, () => undefined)
+    return request
   }
   async function submitAssessment(attemptId: string, expectedSessionId: string, signal?: AbortSignal): Promise<CourseAssessmentResultResponse> {
     const result = await run(async (requestSignal, value) => {
       const submitted = await courseApi.submitAssessment(attemptId, crypto.randomUUID().toLowerCase(), requestSignal)
-      assertCurrent(value); if (assessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated(); assessmentResult.value = submitted; return submitted
+      assertCurrent(value); if (assessment.value?.attemptId !== attemptId) throw new CourseContextInvalidated(); invalidateAssessmentMutations(); assessmentResult.value = submitted; return submitted
     }, signal)
     await completeCourseSession(expectedSessionId, signal)
     return result

@@ -84,7 +84,16 @@ async function save(completed: boolean, leave = false): Promise<void> {
   }
 }
 async function startAssessment(): Promise<void> { actionError.value=null; try { await store.startAssessment(courseId.value, lessonId.value) } catch { actionError.value='Không thể bắt đầu kiểm tra.' } }
-async function answer(index:number, optionId:string, _revision:number): Promise<void> { if (!currentAssessment.value) return; try { await store.saveAssessmentAnswer(currentAssessment.value.attemptId,index,{expectedRevision:currentAssessment.value.revision,selectedOptionId:optionId}) } catch { actionError.value='Không thể lưu đáp án.' } }
+async function answer(index:number, optionId:string): Promise<void> {
+  const attemptId = currentAssessment.value?.attemptId; const expected = actionIdentity()
+  if (!attemptId) return
+  actionError.value = null
+  try {
+    await store.saveAssessmentAnswer(attemptId,index,{expectedRevision:currentAssessment.value?.revision ?? 0,selectedOptionId:optionId},controller?.signal)
+  } catch (cause) {
+    if (isActionCurrent(expected, attemptId) && !isDiscardedAction(cause)) actionError.value='Không thể lưu đáp án.'
+  }
+}
 async function submit(): Promise<void> {
   const attemptId = currentAssessment.value?.attemptId; const expected = actionIdentity()
   if (!attemptId || !expected.sessionId) return
