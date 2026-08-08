@@ -62,9 +62,22 @@ export const useCourseStore = defineStore('courses', () => {
   let progressController: AbortController | null = null
   let lessonRequestVersion = 0
   let lessonController: AbortController | null = null
+  let assessmentStartGeneration = 0
+  let assessmentStartController: AbortController | null = null
   let assessmentMutationGeneration = 0
   let assessmentAnswerTail: Promise<void> = Promise.resolve()
   const controllers = new Set<AbortController>()
+
+  function refreshLoading(): void {
+    loading.value = [...controllers].some((controller) => !controller.signal.aborted)
+  }
+
+  function invalidateAssessmentStart(): void {
+    assessmentStartGeneration += 1
+    assessmentStartController?.abort(new CourseContextInvalidated())
+    assessmentStartController = null
+    refreshLoading()
+  }
 
   function invalidateAssessmentMutations(): void {
     assessmentMutationGeneration += 1
@@ -101,6 +114,7 @@ export const useCourseStore = defineStore('courses', () => {
     progressController = null
     lessonController?.abort(new CourseContextInvalidated())
     lessonController = null
+    invalidateAssessmentStart()
     for (const controller of controllers) controller.abort(new CourseContextInvalidated())
     controllers.clear()
     removeOnlineListener()
@@ -114,10 +128,10 @@ export const useCourseStore = defineStore('courses', () => {
   async function run<T>(operation: (signal: AbortSignal, value: UserContext) => Promise<T>, signal?: AbortSignal): Promise<T> {
     const value = context()
     const controller = new AbortController()
-    const abort = (): void => controller.abort(signal?.reason)
+    const abort = (): void => { controller.abort(signal?.reason); refreshLoading() }
     if (signal?.aborted) abort()
     else signal?.addEventListener('abort', abort, { once: true })
-    controllers.add(controller); loading.value = true; error.value = null
+    controllers.add(controller); refreshLoading(); error.value = null
     try {
       const result = await operation(controller.signal, value)
       assertCurrent(value, controller.signal.reason)
@@ -130,7 +144,7 @@ export const useCourseStore = defineStore('courses', () => {
     } finally {
       controllers.delete(controller)
       signal?.removeEventListener('abort', abort)
-      if (current(value)) loading.value = controllers.size > 0
+      if (current(value)) refreshLoading()
     }
   }
 
@@ -185,7 +199,7 @@ export const useCourseStore = defineStore('courses', () => {
       if (progressController === requestController) progressController = null
     })
   }
-  function clearAssessment(): void { invalidateAssessmentMutations(); assessment.value = null; assessmentResult.value = null }
+  function clearAssessment(): void { invalidateAssessmentStart(); invalidateAssessmentMutations(); assessment.value = null; assessmentResult.value = null }
   async function loadLesson(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseLessonResponse> {
     const requestVersion = ++lessonRequestVersion
     lessonController?.abort(new CourseContextInvalidated())
@@ -293,10 +307,24 @@ export const useCourseStore = defineStore('courses', () => {
     }), signal).then((result) => { syncStatus.value = result.remaining > 0 ? 'PENDING' : 'SAVED'; return result })
   }
   async function startAssessment(courseId: string, lessonId: string, signal?: AbortSignal): Promise<CourseAssessmentAttemptResponse> {
+    invalidateAssessmentStart()
+    invalidateAssessmentMutations()
+    const requestGeneration = assessmentStartGeneration
+    const requestController = new AbortController()
+    assessmentStartController = requestController
+    const abort = (): void => { requestController.abort(signal?.reason); refreshLoading() }
+    if (signal?.aborted) abort()
+    else signal?.addEventListener('abort', abort, { once: true })
     return run(async (requestSignal, value) => {
       const result = await courseApi.startAssessment(courseId, lessonId, crypto.randomUUID().toLowerCase(), requestSignal)
-      assertCurrent(value); invalidateAssessmentMutations(); assessment.value = result; assessmentResult.value = null; return result
-    }, signal)
+      assertCurrent(value)
+      if (requestController.signal.aborted || assessmentStartGeneration !== requestGeneration || assessmentStartController !== requestController || result.courseId !== courseId || result.lessonId !== lessonId) throw new CourseContextInvalidated()
+      assessment.value = result; assessmentResult.value = null; return result
+    }, requestController.signal).finally(() => {
+      signal?.removeEventListener('abort', abort)
+      if (assessmentStartController === requestController) assessmentStartController = null
+      refreshLoading()
+    })
   }
   function saveAssessmentAnswer(attemptId: string, questionIndex: number, input: SaveCourseAssessmentAnswerInput, signal?: AbortSignal): Promise<CourseAssessmentAnswerResponse> {
     const value = context()

@@ -8,9 +8,15 @@ const course = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [], chec
 
 function deferred<T>() {
   let resolve!: (value: T) => void
-  const promise = new Promise<T>((done) => { resolve = done })
-  return { promise, resolve }
+  let reject!: (cause: unknown) => void
+  const promise = new Promise<T>((done, fail) => { resolve = done; reject = fail })
+  return { promise, resolve, reject }
 }
+
+const assessmentAttempt = (lessonId: string, attemptId: string) => ({
+  attemptId, courseId: 'hsk1', courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
+  startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [], serverNow: '2026-08-08T00:00:00.000Z',
+})
 
 describe('course store', () => {
   beforeEach(() => {
@@ -200,6 +206,59 @@ describe('course store', () => {
 
     await expect((store as typeof store & { completeCourseSession(expectedId: string): Promise<unknown> }).completeCourseSession('40000000-0000-4000-8000-000000000099')).rejects.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
     expect(vi.mocked(fetch)).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    ['clear', 'resolve'],
+    ['clear', 'reject'],
+    ['auth-change', 'resolve'],
+    ['auth-change', 'reject'],
+  ] as const)('does not finalize a deferred assessment start after %s on late %s', async (invalidation, settlement) => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    const request = store.startAssessment('hsk1', 'lesson-1').catch((cause) => cause)
+    const signal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal
+    expect(store.loading).toBe(true)
+
+    if (invalidation === 'clear') store.clearAssessment()
+    else useAuthStore().user = { ...user, id: '10000000-0000-4000-8000-000000000002' }
+
+    expect(signal?.aborted).toBe(true)
+    expect(store.loading).toBe(false)
+    if (settlement === 'resolve') pending.resolve(new Response(JSON.stringify(assessmentAttempt('lesson-1', '50000000-0000-4000-8000-000000000001')), { headers: { 'content-type': 'application/json' } }))
+    else pending.reject(new Error('late assessment start failure'))
+    const outcome = await request
+
+    expect(outcome).toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.assessment).toBeNull()
+    expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
+  })
+
+  it.each(['resolve', 'reject'] as const)('keeps a newer assessment start authoritative when the older request settles by %s', async (settlement) => {
+    const older = deferred<Response>()
+    const newer = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)
+    const store = useCourseStore()
+    const oldRequest = store.startAssessment('hsk1', 'lesson-1').catch((cause) => cause)
+    const oldSignal = vi.mocked(fetch).mock.calls[0]?.[1]?.signal
+    const newRequest = store.startAssessment('hsk1', 'lesson-2')
+    const newAttempt = assessmentAttempt('lesson-2', '50000000-0000-4000-8000-000000000002')
+    newer.resolve(new Response(JSON.stringify(newAttempt), { headers: { 'content-type': 'application/json' } }))
+    await newRequest
+
+    expect(oldSignal?.aborted).toBe(true)
+    expect(store.assessment).toEqual(newAttempt)
+    expect(store.loading).toBe(false)
+    if (settlement === 'resolve') older.resolve(new Response(JSON.stringify(assessmentAttempt('lesson-1', '50000000-0000-4000-8000-000000000001')), { headers: { 'content-type': 'application/json' } }))
+    else older.reject(new Error('late assessment start failure'))
+    const outcome = await oldRequest
+
+    expect(outcome).toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.assessment).toEqual(newAttempt)
+    expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
   })
 
   it('publishes the server assessment revision before saving the next answer', async () => {

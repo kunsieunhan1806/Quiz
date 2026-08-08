@@ -83,7 +83,16 @@ async function save(completed: boolean, leave = false): Promise<void> {
     if (isActionCurrent(expected) && !isDiscardedAction(cause)) actionError.value = 'Không thể lưu tiến độ. Vui lòng thử lại.'
   }
 }
-async function startAssessment(): Promise<void> { actionError.value=null; try { await store.startAssessment(courseId.value, lessonId.value) } catch { actionError.value='Không thể bắt đầu kiểm tra.' } }
+async function startAssessment(): Promise<void> {
+  const expected = actionIdentity()
+  actionError.value = null
+  try {
+    const started = await store.startAssessment(expected.courseId, expected.lessonId, controller?.signal)
+    if (!isActionCurrent(expected, started.attemptId)) throw new CourseContextInvalidated()
+  } catch (cause) {
+    if (isActionCurrent(expected) && !isDiscardedAction(cause)) actionError.value = 'Không thể bắt đầu kiểm tra.'
+  }
+}
 async function answer(index:number, optionId:string): Promise<void> {
   const attemptId = currentAssessment.value?.attemptId; const expected = actionIdentity()
   if (!attemptId) return

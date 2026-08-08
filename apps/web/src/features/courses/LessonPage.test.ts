@@ -94,6 +94,42 @@ describe('LessonPage', () => {
     expect(wrapper.get('[aria-label="Phát âm thanh"]').attributes('type')).toBe('button')
   })
 
+  it.each(['resolve', 'reject'] as const)('discards a deferred assessment start after route replacement on late %s', async (settlement) => {
+    const pendingStart = deferred<Response>()
+    let sessionStarts = 0
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Assessment A', 'ASSESSMENT'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 0))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return pendingStart.promise
+      if (path === '/api/v1/courses/course-b/lessons/lesson-b') return json(lesson('course-b', 'lesson-b', 'Lesson B'))
+      if (path === '/api/v1/courses/course-b/progress') return json(routeProgress('course-b', 'lesson-b', 7))
+      if (path === '/api/v1/study/sessions') return json(session(++sessionStarts === 1 ? sessionAId : sessionBId, useAuthStore().user!.id))
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { router, wrapper, store } = await mountLesson('/courses/course-a/lessons/lesson-a')
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await vi.waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([input]) => String(input).endsWith('/lesson-a/assessments'))).toBe(true))
+    const startCall = vi.mocked(fetch).mock.calls.find(([input]) => String(input).endsWith('/lesson-a/assessments'))
+
+    await router.push('/courses/course-b/lessons/lesson-b')
+    await flushPromises()
+    expect(startCall?.[1]?.signal?.aborted).toBe(true)
+    expect(store.lesson?.lesson.id).toBe('lesson-b')
+    expect(store.loading).toBe(false)
+
+    if (settlement === 'resolve') pendingStart.resolve(json(attempt('course-a', 'lesson-a')))
+    else pendingStart.reject(new Error('late route-A assessment start failure'))
+    await flushPromises()
+
+    expect(router.currentRoute.value.fullPath).toBe('/courses/course-b/lessons/lesson-b')
+    expect(store.lesson?.lesson.id).toBe('lesson-b')
+    expect(store.assessment).toBeNull()
+    expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
   it('suppresses a pending answer failure after a route change invalidates the attempt', async () => {
     const pendingAnswer = deferred<Response>()
     let sessionStarts = 0
