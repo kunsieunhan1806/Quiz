@@ -187,7 +187,7 @@ async function exerciseDirectLesson(page: Page, stage: typeof stageLessons[numbe
 async function masterLessonOne(page: Page): Promise<void> {
   await page.getByTestId('lesson-card-hsk1-lesson-01').click()
   await page.getByRole('button', { name: 'Kiểm tra cuối bài' }).click()
-  await page.getByRole('button', { name: 'Bắt đầu kiểm tra' }).click()
+  await page.getByRole('button', { name: 'Bắt đầu hoặc tiếp tục kiểm tra' }).click()
   const questions = page.getByRole('article')
   await expect(questions).toHaveCount(4)
   for (const [index, answer] of ['您好！', '没关系！', '你们', 'ní hǎo'].entries()) {
@@ -210,7 +210,7 @@ async function completeCheckpointWithoutPrivateKnowledge(page: Page): Promise<{ 
   await page.getByTestId('checkpoint-hsk1-checkpoint-01').click()
   await expect(page.getByRole('heading', { name: 'Checkpoint 1: Bài 1-5' })).toBeVisible()
   await expect(page.getByText('Bài 5: Con gái cô ấy năm nay hai mươi tuổi')).toBeVisible()
-  await page.getByRole('button', { name: 'Bắt đầu checkpoint' }).click()
+  await page.getByRole('button', { name: 'Bắt đầu hoặc tiếp tục checkpoint' }).click()
   const questions = page.getByRole('article')
   await expect(questions).toHaveCount(20)
   for (let index = 0; index < 20; index += 1) {
