@@ -25,7 +25,7 @@ export const PrivateAssessmentQuestionSchema = Type.Object({
 export const OfficialDeckCardSchema = Type.Object({ id: Id, hanzi: Text, pinyin: Text, meaningVi: Text, exampleZh: Text, examplePinyin: Text, exampleVi: Text }, { additionalProperties: false })
 export const OfficialDeckSeedSchema = Type.Object({ id: Id, title: Text, description: Text, cards: Type.Array(OfficialDeckCardSchema) }, { additionalProperties: false })
 export const PrivateLessonSchema = Type.Object({
-  id: Id, order: Type.Integer({ minimum: 1 }), titleZh: Text, titleVi: Text, description: Text,
+  id: Id, version: Type.Integer({ minimum: 1 }), order: Type.Integer({ minimum: 1 }), titleZh: Text, titleVi: Text, description: Text,
   deck: OfficialDeckSeedSchema,
   steps: Type.Array(PrivateStepSchema, { minItems: 1 }),
   assessment: Type.Object({ questions: Type.Array(PrivateAssessmentQuestionSchema) }, { additionalProperties: false }),

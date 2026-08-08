@@ -354,6 +354,7 @@ model LessonProgress {
   userId        String                   @db.Uuid
   courseId      String
   courseVersion Int
+  lessonVersion Int
   lessonId      String
   status        LessonProgressStatus     @default(IN_PROGRESS)
   currentStepId String
@@ -412,6 +413,7 @@ model CourseAssessmentAttempt {
   userId           String                     @db.Uuid
   courseId         String
   courseVersion    Int
+  lessonVersion    Int?
   lessonId         String?
   checkpointId     String?
   kind             CourseAssessmentKind

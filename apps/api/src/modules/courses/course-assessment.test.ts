@@ -23,7 +23,7 @@ describe('course assessments', () => {
     expect(first[0].id).not.toBe(other[0].id)
 
     const response = presentAssessmentAttempt({
-      id: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1,
+      id: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1, lessonVersion: 1,
       lessonId: 'hsk1-lesson-01', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
       startedAt: new Date('2026-08-08T00:00:00.000Z'), submittedAt: null, questionSnapshot: first,
       answers: [],

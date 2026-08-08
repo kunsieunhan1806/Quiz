@@ -18,6 +18,7 @@ import { canonicalJson } from '../study/study.service.js'
 import { presentCourseCatalog, presentCourseDetail, presentCourseLesson } from './course.presenter.js'
 import { CourseRepository } from './course.repository.js'
 import { CourseAssessmentService } from './course-assessment.js'
+import { bindCourseEnrollment } from './course-version.js'
 
 export type CourseCatalogItem = {
   id: string
@@ -94,8 +95,8 @@ export class CourseService {
     return this.repository.transaction(async (transaction) => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
-      const locked = await this.repository.lockEnrollment(transaction, userId, courseId)
-      if (!locked) {
+      const bound = await bindCourseEnrollment(this.repository, transaction, userId, course)
+      if (!bound) {
         const enrollment = await this.repository.createEnrollment(transaction, {
           userId,
           courseId,
@@ -110,6 +111,7 @@ export class CourseService {
           userId,
           courseId,
           courseVersion: course.version,
+          lessonVersion: firstLesson.version,
           lessonId: firstLesson.id,
           status: 'IN_PROGRESS',
           currentStepId: firstStep.id,
@@ -121,17 +123,23 @@ export class CourseService {
         return presentProgress(created, now)
       }
       const existing = await this.repository.findProgressInTransaction(transaction, userId, courseId)
-      if (!existing || existing.courseVersion !== course.version) enrollmentNotFound()
+      if (!existing || existing.id !== bound.id || existing.courseVersion !== course.version) enrollmentNotFound()
       return presentProgress(existing, now)
     })
   }
 
   async getProgress(userId: string, courseId: string): Promise<CourseProgressResponse> {
     const course = this.requireCourse(courseId)
-    await this.requireUser(userId)
-    const progress = await this.repository.findProgress(userId, courseId)
-    if (!progress || progress.courseVersion !== course.version) enrollmentNotFound()
-    return presentProgress(progress, this.clock.now())
+    const now = this.clock.now()
+    return this.repository.transaction(async (transaction) => {
+      const user = await this.repository.lockUser(transaction, userId)
+      if (!user) authRequired()
+      const enrollment = await bindCourseEnrollment(this.repository, transaction, userId, course)
+      if (!enrollment) enrollmentNotFound()
+      const progress = await this.repository.findProgressInTransaction(transaction, userId, courseId)
+      if (!progress || progress.id !== enrollment.id || progress.courseVersion !== course.version) enrollmentNotFound()
+      return presentProgress(progress, now)
+    })
   }
 
   async saveStep(
@@ -149,22 +157,21 @@ export class CourseService {
     if (stepIndex < 0) courseStepNotFound()
     const nextStepId = lesson.steps[Math.min(stepIndex + 1, lesson.steps.length - 1)].id
     const normalizedKey = idempotencyKey.toLowerCase()
-    const requestHash = courseProgressRequestHash({ userId, courseId, lessonId, stepId, input })
+    const requestHash = courseProgressRequestHash({ userId, courseId, courseVersion: course.version, lessonId, lessonVersion: lesson.version, stepId, input })
     const now = this.clock.now()
 
     return this.repository.transaction(async (transaction) => {
       const user = await this.repository.lockUser(transaction, userId)
       if (!user) authRequired()
-      const enrollmentLock = await this.repository.lockEnrollment(transaction, userId, courseId)
-      if (!enrollmentLock) enrollmentNotFound()
-      const enrollment = await this.repository.findEnrollment(transaction, enrollmentLock.id)
-      if (!enrollment || enrollment.courseVersion !== course.version) enrollmentNotFound()
+      const enrollment = await bindCourseEnrollment(this.repository, transaction, userId, course)
+      if (!enrollment) enrollmentNotFound()
       let progressLock = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
       if (!progressLock) {
         progressLock = await this.repository.createLessonProgress(transaction, {
           userId,
           courseId,
           courseVersion: course.version,
+          lessonVersion: lesson.version,
           lessonId,
           status: 'IN_PROGRESS',
           currentStepId: lesson.steps[0]!.id,
@@ -180,7 +187,7 @@ export class CourseService {
         return parseStoredProgress(existing.canonicalOutcome)
       }
       const progress = await this.repository.findLessonProgress(transaction, progressLock.id)
-      if (!progress || progress.courseVersion !== course.version) {
+      if (!progress || progress.courseVersion !== course.version || progress.lessonVersion !== lesson.version) {
         enrollmentNotFound()
       }
       if (input.expectedRevision !== progress.revision) courseProgressStale()
@@ -256,13 +263,15 @@ export class CourseService {
 export function courseProgressRequestHash(value: {
   userId: string
   courseId: string
+  courseVersion: number
   lessonId: string
+  lessonVersion: number
   stepId: string
   input: SaveLessonStepInput
 }): string {
   return createHash('sha256')
     .update('hanzi-course-progress:v1\0PUT /api/v1/courses/:courseId/lessons/:lessonId/steps/:stepId/progress\0')
-    .update(`${value.userId}\0${value.courseId}\0${value.lessonId}\0${value.stepId}\0${value.input.expectedRevision}\0`)
+    .update(`${value.userId}\0${value.courseId}\0${value.courseVersion}\0${value.lessonId}\0${value.lessonVersion}\0${value.stepId}\0${value.input.expectedRevision}\0`)
     .update(canonicalJson({ completed: value.input.completed, score: value.input.score ?? null, state: value.input.state }))
     .digest('hex')
 }

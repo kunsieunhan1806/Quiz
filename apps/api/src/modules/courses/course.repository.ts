@@ -64,6 +64,24 @@ export class CourseRepository {
     return rows[0] ?? null
   }
 
+  async lockCourseLessonProgress(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    courseId: string,
+  ) {
+    const rows = await transaction.$queryRaw<Array<{ id: string }>>(Prisma.sql`
+      SELECT id FROM "LessonProgress"
+      WHERE "userId" = ${userId}::uuid AND "courseId" = ${courseId}
+      ORDER BY "lessonId" ASC FOR UPDATE
+    `)
+    if (!rows.length) return []
+    return transaction.lessonProgress.findMany({
+      where: { id: { in: rows.map(({ id }) => id) } },
+      orderBy: { lessonId: 'asc' },
+      include: { steps: { orderBy: { stepId: 'asc' } } },
+    })
+  }
+
   async lockStepProgress(
     transaction: Prisma.TransactionClient,
     lessonProgressId: string,
@@ -125,6 +143,19 @@ export class CourseRepository {
     data: Prisma.LessonProgressUncheckedCreateInput,
   ) {
     return transaction.lessonProgress.create({ data })
+  }
+
+  updateEnrollmentVersion(transaction: Prisma.TransactionClient, id: string, courseVersion: number) {
+    return transaction.courseEnrollment.update({ where: { id }, data: { courseVersion } })
+  }
+
+  updateLessonProgressVersions(
+    transaction: Prisma.TransactionClient,
+    ids: string[],
+    courseVersion: number,
+  ) {
+    if (!ids.length) return Promise.resolve({ count: 0 })
+    return transaction.lessonProgress.updateMany({ where: { id: { in: ids } }, data: { courseVersion } })
   }
 
   upsertStep(

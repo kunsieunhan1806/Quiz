@@ -7,6 +7,7 @@ import { assertSafeTestDatabaseUrl, resetDatabase } from './database.js'
 
 const MIGRATIONS_ROOT = new URL('../../../prisma/migrations/', import.meta.url)
 const COURSE_MIGRATION = '20260808010000_add_course_progress'
+const CONTENT_VERSION_MIGRATION = '20260808020000_add_course_content_versions'
 const PREVIOUS_MIGRATION = '20260806100000_add_practice_exams'
 const STARTED_AT = new Date('2026-08-08T10:00:00.000Z')
 const SUBMITTED_AT = new Date('2026-08-08T10:10:00.000Z')
@@ -154,7 +155,34 @@ describe('course progress and assessment persistence schema', () => {
       await client.end()
     }
     await applyMigration(COURSE_MIGRATION)
+    const oldSchemaClient = await migrationClient()
+    try {
+      await oldSchemaClient.query(`
+        INSERT INTO "CourseEnrollment" (id, "userId", "courseId", "courseVersion", "startedAt", "updatedAt")
+        VALUES (gen_random_uuid(), $1::uuid, 'hsk1', 1, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `, [userId])
+      await oldSchemaClient.query(`
+        INSERT INTO "LessonProgress" (id, "userId", "courseId", "courseVersion", "lessonId", "currentStepId", "startedAt", "updatedAt")
+        VALUES (gen_random_uuid(), $1::uuid, 'hsk1', 1, 'hsk1-lesson-01', 'intro', CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `, [userId])
+      await oldSchemaClient.query(`
+        INSERT INTO "CourseAssessmentAttempt" (id, "userId", "courseId", "courseVersion", "lessonId", kind, "questionSnapshot", "startedAt", "updatedAt")
+        VALUES (gen_random_uuid(), $1::uuid, 'hsk1', 1, 'hsk1-lesson-01', 'LESSON', '[]'::jsonb, CURRENT_TIMESTAMP, CURRENT_TIMESTAMP)
+      `, [userId])
+    } finally {
+      await oldSchemaClient.end()
+    }
+    await applyMigration(CONTENT_VERSION_MIGRATION)
     expect(await userExists(userId!)).toBe(true)
+    const upgraded = await migrationClient()
+    try {
+      expect((await upgraded.query<{ lessonVersion: number }>('SELECT "lessonVersion" FROM "LessonProgress" WHERE "userId" = $1::uuid', [userId])).rows)
+        .toEqual([{ lessonVersion: 1 }])
+      expect((await upgraded.query<{ lessonVersion: number }>('SELECT "lessonVersion" FROM "CourseAssessmentAttempt" WHERE "userId" = $1::uuid', [userId])).rows)
+        .toEqual([{ lessonVersion: 1 }])
+    } finally {
+      await upgraded.end()
+    }
   })
 })
 
@@ -163,7 +191,7 @@ function enrollmentData(userId: string): Record<string, unknown> {
 }
 
 function lessonProgressData(userId: string): Record<string, unknown> {
-  return { userId, courseId: 'hsk1', courseVersion: 1, lessonId: 'hsk1-lesson-01', currentStepId: 'intro', startedAt: STARTED_AT }
+  return { userId, courseId: 'hsk1', courseVersion: 1, lessonVersion: 1, lessonId: 'hsk1-lesson-01', currentStepId: 'intro', startedAt: STARTED_AT }
 }
 
 function progressMutationData(userId: string, lessonProgressId: string, stepId: string, idempotencyKey = randomUUID()): Record<string, unknown> {
@@ -183,7 +211,7 @@ async function seedCompleteCourseGraph(userId: string) {
   const progress = await coursePrisma.lessonProgress.create({ data: lessonProgressData(userId) })
   const step = await coursePrisma.lessonStepProgress.create({ data: { lessonProgressId: progress.id as string, stepId: 'intro', completed: true, score: 80, state: { attempts: 1 }, startedAt: STARTED_AT, completedAt: SUBMITTED_AT } })
   const progressMutation = await coursePrisma.courseProgressMutation.create({ data: progressMutationData(userId, progress.id as string, 'intro') })
-  const attempt = await coursePrisma.courseAssessmentAttempt.create({ data: { userId, courseId: 'hsk1', courseVersion: 1, lessonId: 'hsk1-lesson-01', kind: 'LESSON', questionSnapshot: [{ id: randomUUID() }], startedAt: STARTED_AT } })
+  const attempt = await coursePrisma.courseAssessmentAttempt.create({ data: { userId, courseId: 'hsk1', courseVersion: 1, lessonVersion: 1, lessonId: 'hsk1-lesson-01', kind: 'LESSON', questionSnapshot: [{ id: randomUUID() }], startedAt: STARTED_AT } })
   const answer = await coursePrisma.courseAssessmentAnswer.create({ data: { attemptId: attempt.id as string, questionIndex: 0 } })
   const assessmentMutation = await coursePrisma.courseAssessmentMutation.create({ data: assessmentMutationData(userId, attempt.id as string) })
   return { enrollment, progress, step, progressMutation, attempt, answer, assessmentMutation }

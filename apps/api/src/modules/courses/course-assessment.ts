@@ -14,6 +14,7 @@ import { calculateStreakUpdate, type Clock } from '../study/clock.js'
 import { canonicalJson } from '../study/study.service.js'
 import type { CourseContentProvider } from './course.service.js'
 import { CourseRepository } from './course.repository.js'
+import { bindCourseEnrollment } from './course-version.js'
 
 type PrivateQuestionSnapshot = {
   id: string
@@ -32,6 +33,7 @@ type AttemptRecord = {
   id: string
   courseId: string
   courseVersion: number
+  lessonVersion: number | null
   lessonId: string | null
   checkpointId: string | null
   kind: 'LESSON' | 'CHECKPOINT'
@@ -72,18 +74,15 @@ export class CourseAssessmentService {
       }
       const { course, lesson } = this.requireLesson(courseId, lessonId)
       const assessmentStepId = assessmentStep(lesson)
-      const enrollment = await this.repository.lockEnrollment(transaction, userId, courseId)
-      if (!enrollment) enrollmentNotFound()
-      const enrollmentState = await this.repository.findEnrollment(transaction, enrollment.id)
-      if (!enrollmentState || enrollmentState.courseVersion !== course.version) {
-        enrollmentNotFound()
-      }
+      const enrollmentState = await bindCourseEnrollment(this.repository, transaction, userId, course)
+      if (!enrollmentState) enrollmentNotFound()
       let progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
       if (!progress) {
         progress = await this.repository.createLessonProgress(transaction, {
           userId,
           courseId,
           courseVersion: course.version,
+          lessonVersion: lesson.version,
           lessonId,
           status: 'IN_PROGRESS',
           currentStepId: lesson.steps[0]!.id,
@@ -97,6 +96,7 @@ export class CourseAssessmentService {
         userId,
         courseId,
         courseVersion: course.version,
+        lessonVersion: lesson.version,
         lessonId,
         checkpointId: null,
         kind: 'LESSON',
@@ -200,13 +200,15 @@ export class CourseAssessmentService {
       if (!replayAttempt.lessonId) assessmentNotFound()
       const { course, lesson } = this.requireLesson(replayAttempt.courseId, replayAttempt.lessonId)
       const stepId = assessmentStep(lesson)
-      // Keep the assessment path's order stable: user, lesson progress, attempt, then answers.
+      const enrollment = await bindCourseEnrollment(this.repository, transaction, userId, course)
+      if (!enrollment) enrollmentNotFound()
+      // Keep the assessment path's order stable: user, enrollment, lesson progress, attempt, then answers.
       const progress = await this.repository.lockLessonProgress(transaction, userId, course.id, lesson.id)
       if (!progress) courseLessonNotFound()
       const progressState = await this.repository.findLessonProgress(transaction, progress.id)
       if (!progressState) courseLessonNotFound()
       const attempt = await this.repository.lockAssessmentAttempt(transaction, userId, attemptId)
-      if (!attempt || attempt.courseId !== course.id || attempt.lessonId !== lesson.id || attempt.courseVersion !== course.version) assessmentNotFound()
+      if (!attempt || attempt.courseId !== course.id || attempt.lessonId !== lesson.id || attempt.courseVersion > course.version || attempt.lessonVersion !== lesson.version) assessmentNotFound()
       await this.repository.lockAssessmentAnswers(transaction, attempt.id)
       if (attempt.status === 'SUBMITTED') {
         const stored = parseCanonicalResult(attempt.resultSnapshot)
@@ -275,8 +277,6 @@ export class CourseAssessmentService {
         lessonProgressId: progress.id, stepId, completed: true, score,
         state: { assessmentAttemptId: attemptId }, now,
       })
-      const enrollment = await this.repository.findEnrollmentForCourse(transaction, userId, course.id)
-      if (!enrollment || enrollment.courseVersion !== course.version) enrollmentNotFound()
       const completesCourse = course.completionLessonId === lesson.id && course.lessons.some((item) => item.id === course.completionLessonId)
       await this.repository.updateEnrollmentForAssessment(transaction, enrollment.id, {
         status: completesCourse ? 'COMPLETED' : 'IN_PROGRESS', currentLessonId: lesson.id, currentStepId: stepId,

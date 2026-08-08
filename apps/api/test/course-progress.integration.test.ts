@@ -201,18 +201,125 @@ describe('course enrollment and progress API', () => {
     expect(await prisma.lessonProgress.count({ where: { userId: learner.id, courseId, lessonId: laterLessonId } })).toBe(1)
     expect(await prisma.courseAssessmentAttempt.count({ where: { userId: learner.id, lessonId: laterLessonId } })).toBe(2)
   })
+
+  it('atomically upgrades a compatible enrollment without losing lesson progress or its cursor', async () => {
+    const mutable = await mutableTwoLessonProvider()
+    const firstApp = await app(mutable.provider)
+    const learner = await registerLearner(firstApp, 'course-version-upgrade')
+    await enroll(firstApp, learner.accessToken)
+    const firstLessonStep = mutable.course.lessons[0]!.steps[0]!
+    const secondLessonStep = mutable.course.lessons[1]!.steps[0]!
+    const versionOneKey = randomUUID()
+    await instanceSave(firstApp, learner.accessToken, mutable.course.lessons[0]!.id, firstLessonStep.id, 0, versionOneKey)
+    await instanceSave(firstApp, learner.accessToken, mutable.course.lessons[1]!.id, secondLessonStep.id, 0)
+    const before = await prisma.lessonProgress.findMany({ where: { userId: learner.id }, orderBy: { lessonId: 'asc' }, include: { steps: true } })
+
+    mutable.setCourseVersion(2)
+    const [progress, reenrolled] = await Promise.all([
+      firstApp.inject({ method: 'GET', url: `/api/v1/courses/${courseId}/progress`, headers: auth(learner.accessToken) }),
+      enroll(firstApp, learner.accessToken),
+    ])
+
+    expect(progress.statusCode, progress.body).toBe(200)
+    expect(reenrolled.statusCode, reenrolled.body).toBe(201)
+    expect(progress.json()).toMatchObject({
+      courseVersion: 2,
+      enrollment: { id: reenrolled.json().enrollment.id, currentLessonId: 'hsk1-lesson-02', currentStepId: mutable.course.lessons[1]!.steps[1]!.id },
+    })
+    const after = await prisma.lessonProgress.findMany({ where: { userId: learner.id }, orderBy: { lessonId: 'asc' }, include: { steps: true } })
+    expect(after.map(({ id, lessonId, currentStepId, revision, steps }) => ({ id, lessonId, currentStepId, revision, steps })))
+      .toEqual(before.map(({ id, lessonId, currentStepId, revision, steps }) => ({ id, lessonId, currentStepId, revision, steps })))
+    const versions = await prisma.$queryRaw<Array<{ courseVersion: number; lessonVersion: number }>>`
+      SELECT "courseVersion", "lessonVersion" FROM "LessonProgress"
+      WHERE "userId" = ${learner.id}::uuid ORDER BY "lessonId" ASC
+    `
+    expect(versions).toEqual([{ courseVersion: 2, lessonVersion: 1 }, { courseVersion: 2, lessonVersion: 1 }])
+
+    await firstApp.close()
+    const restarted = await app(mutable.provider)
+    const resumed = await restarted.inject({ method: 'GET', url: `/api/v1/courses/${courseId}/progress`, headers: auth(learner.accessToken) })
+    expect(resumed.statusCode, resumed.body).toBe(200)
+    expect(resumed.json()).toMatchObject({ courseVersion: 2, enrollment: { currentLessonId: 'hsk1-lesson-02' } })
+    const savedAfterRestart = await instanceSave(restarted, learner.accessToken, mutable.course.lessons[1]!.id, mutable.course.lessons[1]!.steps[1]!.id, 1)
+    expect(savedAfterRestart.json()).toMatchObject({ courseVersion: 2, lessons: expect.any(Array) })
+    const crossVersionReplay = await instanceSave(restarted, learner.accessToken, mutable.course.lessons[0]!.id, firstLessonStep.id, 0, versionOneKey, false)
+    expectApiError(crossVersionReplay, 409, 'IDEMPOTENCY_CONFLICT')
+  })
+
+  it('rejects changed lesson content and persisted versions newer than the provider', async () => {
+    const mutable = await mutableTwoLessonProvider()
+    const instance = await app(mutable.provider)
+    const changedLessonLearner = await registerLearner(instance, 'course-version-lesson-conflict')
+    await enroll(instance, changedLessonLearner.accessToken)
+    mutable.setCourseVersion(2)
+    mutable.setLessonVersion('hsk1-lesson-01', 2)
+
+    const incompatible = await instance.inject({ method: 'GET', url: `/api/v1/courses/${courseId}/progress`, headers: auth(changedLessonLearner.accessToken) })
+    expectApiError(incompatible, 409, 'COURSE_LESSON_VERSION_CONFLICT')
+    expect((await prisma.courseEnrollment.findUniqueOrThrow({ where: { userId_courseId: { userId: changedLessonLearner.id, courseId } } })).courseVersion).toBe(1)
+
+    const newerLearner = await registerLearner(instance, 'course-version-newer-than-provider')
+    mutable.setCourseVersion(1)
+    mutable.setLessonVersion('hsk1-lesson-01', 1)
+    await enroll(instance, newerLearner.accessToken)
+    await prisma.courseEnrollment.update({ where: { userId_courseId: { userId: newerLearner.id, courseId } }, data: { courseVersion: 3 } })
+    await prisma.lessonProgress.updateMany({ where: { userId: newerLearner.id, courseId }, data: { courseVersion: 3 } })
+
+    const downgrade = await enroll(instance, newerLearner.accessToken)
+    expectApiError(downgrade, 409, 'COURSE_VERSION_UNAVAILABLE')
+    expect((await prisma.courseEnrollment.findUniqueOrThrow({ where: { userId_courseId: { userId: newerLearner.id, courseId } } })).courseVersion).toBe(3)
+  })
 })
 
 async function twoLessonProvider(): Promise<CourseContentProvider> {
+  return (await mutableTwoLessonProvider()).provider
+}
+
+async function mutableTwoLessonProvider(): Promise<{
+  provider: CourseContentProvider
+  course: PrivateCourse
+  setCourseVersion(version: number): void
+  setLessonVersion(lessonId: string, version: number): void
+}> {
   const loaded = await loadCourse(resolve(import.meta.dirname, '../../../content/courses'), courseId)
   const first = loaded.lessons[0]!
   const second = cloneLesson(first, 'hsk1-lesson-02', 2)
   const course: PrivateCourse = { ...loaded, lessons: [first, second] }
-  return {
+  for (const lesson of course.lessons) (lesson as typeof lesson & { version: number }).version = 1
+  const provider: CourseContentProvider = {
     listCourses: () => [{ id: course.id, version: course.version, title: course.title, lessonCount: course.lessons.length }],
     getCourse: (id) => id === course.id ? course : null,
     getLesson: (id, idLesson) => id === course.id ? course.lessons.find((lesson) => lesson.id === idLesson) ?? null : null,
   }
+  return {
+    provider,
+    course,
+    setCourseVersion: (version) => { course.version = version },
+    setLessonVersion: (id, version) => {
+      const lesson = course.lessons.find((item) => item.id === id)
+      if (!lesson) throw new Error(`missing lesson fixture: ${id}`)
+      ;(lesson as typeof lesson & { version: number }).version = version
+    },
+  }
+}
+
+async function instanceSave(
+  instance: Awaited<ReturnType<typeof buildApp>>,
+  token: string,
+  idLesson: string,
+  stepId: string,
+  expectedRevision: number,
+  idempotencyKey = randomUUID(),
+  expectSuccess = true,
+) {
+  const response = await instance.inject({
+    method: 'PUT',
+    url: `/api/v1/courses/${courseId}/lessons/${idLesson}/steps/${stepId}/progress`,
+    headers: { ...auth(token), 'idempotency-key': idempotencyKey },
+    payload: { expectedRevision, completed: true, state: {} },
+  })
+  if (expectSuccess) expect(response.statusCode, response.body).toBe(200)
+  return response
 }
 
 function cloneLesson(source: PrivateLesson, id: string, order: number): PrivateLesson {

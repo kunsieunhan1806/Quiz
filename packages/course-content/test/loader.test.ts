@@ -3,12 +3,14 @@ import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
+import { Value } from '@sinclair/typebox/value'
 
 import {
   loadCourse,
   officialDeckSeeds,
   validateCourseRoot,
 } from '../src/index.js'
+import { PrivateLessonSchema } from '../src/schema.js'
 
 const fixtureRoots: string[] = []
 
@@ -54,7 +56,7 @@ async function createFixture({ invalid = false, corruptRuntime = false, checkpoi
 
   await writeJson(join(courseRoot, 'course.json'), { id: documentCourseId, version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-01', stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }] }], lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: checkpointPath ? [{ id: 'hsk1-checkpoint-01', order: 1, path: checkpointPath }] : [] })
   await mkdir(join(courseRoot, 'lessons'))
-  await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
+  await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', version: 1, order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
   await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : runtimePath, sha256: sha256(audio) }] })
   return root
 }
@@ -64,6 +66,16 @@ afterEach(async () => {
 })
 
 describe('course content loader', () => {
+  it('requires an explicit positive content version on every lesson document', async () => {
+    const fixtureRoot = await createFixture()
+    const lessonPath = join(fixtureRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+    const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as Record<string, unknown>
+    const { version: _version, ...withoutVersion } = lesson
+
+    expect(Value.Check(PrivateLessonSchema, lesson)).toBe(true)
+    expect(Value.Check(PrivateLessonSchema, withoutVersion)).toBe(false)
+  })
+
   it('keeps the production HSK 1 roadmap at exactly three stages and fifteen ordered slots', async () => {
     const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
     const plannedLessons = course.stages.flatMap((stage) => stage.lessons)
@@ -71,6 +83,7 @@ describe('course content loader', () => {
     expect(course.stages).toHaveLength(3)
     expect(plannedLessons.map((lesson) => lesson.order)).toEqual(Array.from({ length: 15 }, (_, index) => index + 1))
     expect(plannedLessons.map((lesson) => lesson.id)).toEqual(Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`))
+    expect(course.lessons.map((lesson) => (lesson as typeof lesson & { version?: number }).version)).toEqual([1])
   })
 
   it('loads one exact private lesson with validated assessment references', async () => {

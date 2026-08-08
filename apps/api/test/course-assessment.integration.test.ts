@@ -202,14 +202,17 @@ describe('course assessment API', () => {
     expect(withoutServerNow(replay.json())).toEqual(withoutServerNow(started.json()))
   })
 
-  it('rejects a new assessment start after the current content version diverges from persisted progress', async () => {
+  it('rebinds compatible progress before starting an assessment on a newer course version', async () => {
     const mutable = mutableCourse(2)
     const instance = await app(mutable.provider)
     const learner = await registerLearner(instance, 'assessment-stale-course-version')
     await enroll(instance, learner.accessToken)
     mutable.setVersion(2)
 
-    expectError(await start(instance, learner.accessToken), 404, 'COURSE_ENROLLMENT_NOT_FOUND')
+    const started = await start(instance, learner.accessToken)
+    expect(started.statusCode, started.body).toBe(201)
+    expect(started.json()).toMatchObject({ courseVersion: 2, lessonId })
+    expect((await prisma.courseEnrollment.findUniqueOrThrow({ where: { userId_courseId: { userId: learner.id, courseId } } })).courseVersion).toBe(2)
   })
 
   it('replays a submitted assessment after its current lesson is removed', async () => {
@@ -255,7 +258,7 @@ function courseWithQuestions(questionCount: number): CourseContentProvider {
   const course = {
     id: courseId, version: 1, title: 'Boundary course', completionLessonId: 'hsk1-lesson-15', checkpoints: [],
     lessons: [{
-      id: lessonId, order: 1, titleZh: 'Assessment', titleVi: 'Assessment', description: 'Assessment',
+      id: lessonId, version: 1, order: 1, titleZh: 'Assessment', titleVi: 'Assessment', description: 'Assessment',
       deck: { id: '10000000-0000-4000-8101-000000000099', title: 'Deck', description: 'Deck', cards: [] },
       steps: [{ id: 'assessment', type: 'ASSESSMENT' as const, title: 'Assessment', questionIds: questions.map((question) => question.id), audioAssetIds: [] }],
       assessment: { questions },
