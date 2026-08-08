@@ -99,7 +99,9 @@ Deterministic study time is available only inside this isolated E2E stack throug
 
 ## HSK 1 course content
 
-Course content is read-only, versioned repository data in `content/courses`; validate it before a production build with `npm run validate:course-content`. The API loads that content only from its bundled runtime image, while the browser serves its bundled MP3 files from `/course-media`. Lesson progress is account-scoped and queues a completed step only after an existing authenticated lesson is available; a temporary offline save shows a pending-sync state and flushes after reconnecting. It does not support an offline first load.
+The complete HSK 1 course contains 15 lessons and 3 checkpoints. Course content is read-only, versioned repository data in `content/courses`; validate it before a production build with `npm run validate:course-content`. Validation records source and runtime SHA-256 hashes, checks the 150-word official vocabulary scope plus the documented 10 out-of-level teaching items, and classifies reserved mock tracks separately from the 121 lesson tracks and 1 introduction track. The API loads only the sanitized bundled runtime content, while the browser serves the 122 bundled MP3 files from `/course-media`.
+
+The course UI and content APIs require authentication. Once authenticated, every lesson remains directly open from its real roadmap link without completing prerequisites. Static media URLs are served without authentication from the same origin. Lesson and checkpoint progress is saved per account: a learner can resume the current lesson step after signing out and back in, while another account does not inherit that progress. A temporary offline save queues only after an authenticated lesson has loaded, then flushes after reconnecting; offline first load is not supported. The course and checkpoints are learning aids, not official HSK certification or testing materials, and this project is not affiliated with or endorsed by an official HSK testing body.
 
 ## Study controls and speech fallback
 

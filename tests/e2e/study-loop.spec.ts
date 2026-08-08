@@ -433,6 +433,8 @@ test('keeps text study and attempt recording usable without browser speech synth
     await registerUi(page, `Speech ${suffix}`, `speech-${suffix}@example.test`)
     await page.getByRole('link', { name: 'Khám phá', exact: true }).click()
     await expect(page.getByRole('heading', { name: 'Khám phá bộ thẻ' })).toBeVisible()
+    await page.getByLabel('Tìm bộ thẻ').fill('HSK 1 — Khởi đầu')
+    await page.getByRole('button', { name: 'Lọc bộ thẻ' }).click()
     await page.getByRole('link', { name: 'HSK 1 — Khởi đầu', exact: true }).click()
     await page.getByRole('button', { name: 'Học flashcard' }).click()
     await expect(page.getByRole('heading', { name: 'Học từng thẻ, nhớ thật lâu' })).toBeVisible()

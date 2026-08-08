@@ -48,7 +48,7 @@ describe('study persistence migration', () => {
 
     await seedDatabase(prisma)
 
-    expect(await officialDeckCount()).toBe(2)
+    expect(await officialDeckCount()).toBe(16)
     expect(await officialCardIds()).toEqual(STABLE_OFFICIAL_CARD_IDS)
     expect(await prisma.reviewState.count()).toBe(0)
     expect(await prisma.studyAttempt.count()).toBe(0)

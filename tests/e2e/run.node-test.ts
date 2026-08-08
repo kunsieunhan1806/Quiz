@@ -84,11 +84,45 @@ test('starts the guarded stack, waits for exact health, runs Playwright, then st
       events.push('playwright:start')
       return { completion: Promise.resolve(outcome(0)), signal: () => { events.push('playwright:signal') } }
     },
+    verifyOutput: () => { events.push('playwright:output-safe') },
     registerSignal: () => undefined,
   })
 
   assert.equal(result, 0)
-  assert.deepEqual(events, ['stack:start', 'stack:healthy', 'playwright:start', 'stack:signal:SIGTERM'])
+  assert.deepEqual(events, ['stack:start', 'stack:healthy', 'playwright:start', 'playwright:output-safe', 'stack:signal:SIGTERM'])
+})
+
+test('fails with a bounded message when a successful Playwright child leaves unsafe output, then awaits cleanup', async () => {
+  const events: string[] = []
+  const reports: string[] = []
+  const stack = controllableProcess(events, 'stack', outcome(143))
+  const result = await runManagedE2E({
+    startStack: () => stack,
+    waitHealthy: async () => undefined,
+    startPlaywright: () => ({ completion: Promise.resolve(outcome(0)), signal: () => undefined }),
+    verifyOutput: () => { throw new Error('STUDY_TEST_CLOCK_SECRET=must-not-leak') },
+    registerSignal: () => undefined,
+    reportFailure: (message) => { reports.push(message) },
+  })
+
+  assert.equal(result, 1)
+  assert.deepEqual(reports, ['E2E output verification failed'])
+  assert.deepEqual(events, ['stack:signal:SIGTERM'])
+})
+
+test('preserves a Playwright failure without running the success-only output verifier', async () => {
+  let verifications = 0
+  const stack = controllableProcess([], 'stack', outcome(143))
+  const result = await runManagedE2E({
+    startStack: () => stack,
+    waitHealthy: async () => undefined,
+    startPlaywright: () => ({ completion: Promise.resolve(outcome(7)), signal: () => undefined }),
+    verifyOutput: () => { verifications += 1 },
+    registerSignal: () => undefined,
+  })
+
+  assert.equal(result, 7)
+  assert.equal(verifications, 0)
 })
 
 test('returns an early stack startup failure and never starts Playwright', async () => {

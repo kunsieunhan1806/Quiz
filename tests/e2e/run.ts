@@ -1,6 +1,7 @@
 import { spawn, spawnSync } from 'node:child_process'
 import { resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
+import { assertPlaywrightOutputSafe } from './output-safety.js'
 
 export type ProcessOutcome = Readonly<{
   code: number | null
@@ -34,6 +35,7 @@ type ManagedE2EOptions = {
   startStack: () => RunnerProcess
   waitHealthy: () => Promise<void>
   startPlaywright: () => RunnerProcess
+  verifyOutput?: () => void
   registerSignal: SignalRegistrar
   reportFailure?: (message: string) => void
 }
@@ -205,6 +207,12 @@ export async function runManagedE2E(options: ManagedE2EOptions): Promise<number>
       playwright = options.startPlaywright()
       const result = await playwright.completion
       firstExit = interrupted?.code ?? exitCode(result)
+      if (firstExit === 0 && options.verifyOutput) {
+        try { options.verifyOutput() } catch {
+          options.reportFailure?.('E2E output verification failed')
+          firstExit = 1
+        }
+      }
     }
   } catch (cause) {
     options.reportFailure?.(cause instanceof SafeRunnerError ? cause.message : 'E2E orchestration failed')
@@ -290,6 +298,7 @@ async function main(): Promise<number> {
       E2E_EXTERNAL_STACK: '1',
       E2E_BASE_URL: process.env.E2E_BASE_URL ?? 'http://127.0.0.1:8080',
     }),
+    verifyOutput: () => { assertPlaywrightOutputSafe(process.cwd()) },
     registerSignal: (signal, handler) => { process.once(signal, handler) },
     reportFailure: (message) => { console.error(message) },
   })
