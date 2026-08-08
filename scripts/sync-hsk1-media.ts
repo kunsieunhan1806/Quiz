@@ -45,6 +45,11 @@ const trackCounts: Partial<Record<number, { course: number; workbook: number }>>
   3: { course: 7, workbook: 2 },
   4: { course: 7, workbook: 2 },
   5: { course: 10, workbook: 2 },
+  6: { course: 4, workbook: 2 },
+  7: { course: 4, workbook: 2 },
+  8: { course: 4, workbook: 2 },
+  9: { course: 4, workbook: 2 },
+  10: { course: 6, workbook: 2 },
 }
 
 export async function buildMediaSyncPlan(

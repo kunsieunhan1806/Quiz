@@ -1,0 +1,48 @@
+{
+  "id": "hsk1-lesson-09", "version": 1, "order": 9,
+  "titleZh": "你儿子在哪儿工作", "titleVi": "Con trai bạn làm việc ở đâu?",
+  "description": "Hỏi và nói vị trí bằng 在, 哪儿, từ chỉ phương vị và câu hỏi rút gọn với 呢.",
+  "deck": { "id": "10000000-0000-4000-8109-000000000001", "title": "HSK 1 - Bài 9: 你儿子在哪儿工作", "description": "Mười bốn mục từ theo ba hội thoại của Bài 9.", "cards": [
+    { "id": "10000000-0000-4000-8209-000000000001", "hanzi": "小", "pinyin": "xiǎo", "meaningVi": "nhỏ; bé", "exampleZh": "小猫在哪儿？", "examplePinyin": "xiǎomāo zài nǎr?", "exampleVi": "Mèo con ở đâu?" },
+    { "id": "10000000-0000-4000-8209-000000000002", "hanzi": "猫", "pinyin": "māo", "meaningVi": "mèo", "exampleZh": "小猫在那儿。", "examplePinyin": "xiǎomāo zài nàr.", "exampleVi": "Mèo con ở kia." },
+    { "id": "10000000-0000-4000-8209-000000000003", "hanzi": "在", "pinyin": "zài", "meaningVi": "ở; có mặt", "exampleZh": "小猫在那儿。", "examplePinyin": "xiǎomāo zài nàr.", "exampleVi": "Mèo con ở kia." },
+    { "id": "10000000-0000-4000-8209-000000000004", "hanzi": "哪儿", "pinyin": "nǎr", "meaningVi": "đâu", "exampleZh": "小狗在哪儿？", "examplePinyin": "xiǎogǒu zài nǎr?", "exampleVi": "Chó con ở đâu?" },
+    { "id": "10000000-0000-4000-8209-000000000005", "hanzi": "狗", "pinyin": "gǒu", "meaningVi": "chó", "exampleZh": "小狗在椅子下面。", "examplePinyin": "xiǎogǒu zài yǐzi xiàmian.", "exampleVi": "Chó con ở dưới ghế." },
+    { "id": "10000000-0000-4000-8209-000000000006", "hanzi": "椅子", "pinyin": "yǐzi", "meaningVi": "ghế", "exampleZh": "小狗在椅子下面。", "examplePinyin": "xiǎogǒu zài yǐzi xiàmian.", "exampleVi": "Chó con ở dưới ghế." },
+    { "id": "10000000-0000-4000-8209-000000000007", "hanzi": "下面", "pinyin": "xiàmian", "meaningVi": "phía dưới", "exampleZh": "小狗在椅子下面。", "examplePinyin": "xiǎogǒu zài yǐzi xiàmian.", "exampleVi": "Chó con ở dưới ghế." },
+    { "id": "10000000-0000-4000-8209-000000000008", "hanzi": "在", "pinyin": "zài", "meaningVi": "tại; ở (giới từ)", "exampleZh": "我在学校工作。", "examplePinyin": "wǒ zài xuéxiào gōngzuò.", "exampleVi": "Tôi làm việc ở trường." },
+    { "id": "10000000-0000-4000-8209-000000000009", "hanzi": "哪儿", "pinyin": "nǎr", "meaningVi": "ở đâu", "exampleZh": "你在哪儿工作？", "examplePinyin": "nǐ zài nǎr gōngzuò?", "exampleVi": "Bạn làm việc ở đâu?" },
+    { "id": "10000000-0000-4000-8209-000000000010", "hanzi": "工作", "pinyin": "gōngzuò", "meaningVi": "làm việc; công việc", "exampleZh": "我在学校工作。", "examplePinyin": "wǒ zài xuéxiào gōngzuò.", "exampleVi": "Tôi làm việc ở trường." },
+    { "id": "10000000-0000-4000-8209-000000000011", "hanzi": "儿子", "pinyin": "érzi", "meaningVi": "con trai", "exampleZh": "你儿子在哪儿工作？", "examplePinyin": "nǐ érzi zài nǎr gōngzuò?", "exampleVi": "Con trai bạn làm việc ở đâu?" },
+    { "id": "10000000-0000-4000-8209-000000000012", "hanzi": "医院", "pinyin": "yīyuàn", "meaningVi": "bệnh viện", "exampleZh": "我儿子在医院工作。", "examplePinyin": "wǒ érzi zài yīyuàn gōngzuò.", "exampleVi": "Con trai tôi làm việc ở bệnh viện." },
+    { "id": "10000000-0000-4000-8209-000000000013", "hanzi": "医生", "pinyin": "yīshēng", "meaningVi": "bác sĩ", "exampleZh": "他是医生。", "examplePinyin": "tā shì yīshēng.", "exampleVi": "Anh ấy là bác sĩ." },
+    { "id": "10000000-0000-4000-8209-000000000014", "hanzi": "爸爸", "pinyin": "bàba", "meaningVi": "bố", "exampleZh": "你爸爸在家吗？", "examplePinyin": "nǐ bàba zài jiā ma?", "exampleVi": "Bố bạn có ở nhà không?" }
+  ] },
+  "steps": [
+    { "id": "hsk1-lesson-09-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ xác định đồ vật hoặc con vật ở đâu, hỏi nơi làm việc và hỏi tiếp bằng 呢.", "audioAssetIds": ["hsk1-audio-course-09-01"] },
+    { "id": "hsk1-lesson-09-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng vị trí và nơi làm việc", "cardIds": ["10000000-0000-4000-8209-000000000001", "10000000-0000-4000-8209-000000000002", "10000000-0000-4000-8209-000000000003", "10000000-0000-4000-8209-000000000004", "10000000-0000-4000-8209-000000000005", "10000000-0000-4000-8209-000000000006", "10000000-0000-4000-8209-000000000007", "10000000-0000-4000-8209-000000000008", "10000000-0000-4000-8209-000000000009", "10000000-0000-4000-8209-000000000010", "10000000-0000-4000-8209-000000000011", "10000000-0000-4000-8209-000000000012", "10000000-0000-4000-8209-000000000013", "10000000-0000-4000-8209-000000000014"], "audioAssetIds": ["hsk1-audio-course-09-01", "hsk1-audio-course-09-02", "hsk1-audio-course-09-03"] },
+    { "id": "hsk1-lesson-09-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về vị trí", "lines": [
+      { "speaker": "A", "hanzi": "小猫在哪儿？", "pinyin": "xiǎomāo zài nǎr?", "vietnamese": "Mèo con ở đâu?" },
+      { "speaker": "B", "hanzi": "小猫在那儿。", "pinyin": "xiǎomāo zài nàr.", "vietnamese": "Mèo con ở kia." },
+      { "speaker": "A", "hanzi": "小狗在哪儿？", "pinyin": "xiǎogǒu zài nǎr?", "vietnamese": "Chó con ở đâu?" },
+      { "speaker": "B", "hanzi": "小狗在椅子下面。", "pinyin": "xiǎogǒu zài yǐzi xiàmian.", "vietnamese": "Chó con ở dưới ghế." },
+      { "speaker": "A", "hanzi": "你在哪儿工作？", "pinyin": "nǐ zài nǎr gōngzuò?", "vietnamese": "Bạn làm việc ở đâu?" },
+      { "speaker": "B", "hanzi": "我在学校工作。", "pinyin": "wǒ zài xuéxiào gōngzuò.", "vietnamese": "Tôi làm việc ở trường." },
+      { "speaker": "A", "hanzi": "你儿子在哪儿工作？", "pinyin": "nǐ érzi zài nǎr gōngzuò?", "vietnamese": "Con trai bạn làm việc ở đâu?" },
+      { "speaker": "B", "hanzi": "我儿子在医院工作，他是医生。", "pinyin": "wǒ érzi zài yīyuàn gōngzuò, tā shì yīshēng.", "vietnamese": "Con trai tôi làm việc ở bệnh viện, anh ấy là bác sĩ." },
+      { "speaker": "A", "hanzi": "你爸爸在家吗？", "pinyin": "nǐ bàba zài jiā ma?", "vietnamese": "Bố bạn có ở nhà không?" },
+      { "speaker": "B", "hanzi": "不在家。", "pinyin": "bú zài jiā.", "vietnamese": "Không ở nhà." },
+      { "speaker": "A", "hanzi": "他在哪儿呢？", "pinyin": "tā zài nǎr ne?", "vietnamese": "Vậy ông ấy ở đâu?" },
+      { "speaker": "B", "hanzi": "他在医院。", "pinyin": "tā zài yīyuàn.", "vietnamese": "Ông ấy ở bệnh viện." }
+    ], "audioAssetIds": ["hsk1-audio-course-09-01", "hsk1-audio-course-09-02", "hsk1-audio-course-09-03"] },
+    { "id": "hsk1-lesson-09-step-grammar", "type": "GRAMMAR", "title": "在, 哪儿 và 呢", "explanation": "在 có thể làm vị ngữ để nói ai hoặc vật ở đâu: 小猫在那儿. 在 cũng đứng trước nơi chốn trong 在学校工作. 哪儿 thay cho địa điểm chưa biết. 呢 đặt cuối câu để hỏi tiếp trong cùng ngữ cảnh, như 他在哪儿呢？" },
+    { "id": "hsk1-lesson-09-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Luyện các tổ hợp hai âm tiết thanh 4 + thanh 1, 2, 3 và 4 theo mẫu trong bài.", "Đọc rõ từng cặp từ, đặc biệt khi hai thanh 4 đứng cạnh nhau.", "Luyện mười bảy chữ mục tiêu theo tiến trình của phần tập viết."], "writingTargets": ["小", "猫", "在", "那", "儿", "狗", "椅", "子", "下", "面", "哪", "工", "作", "医", "院", "生", "爸"], "audioAssetIds": ["hsk1-audio-course-09-04", "hsk1-audio-workbook-09-02"] },
+    { "id": "hsk1-lesson-09-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-09-question-listening", "hsk1-lesson-09-question-reading", "hsk1-lesson-09-question-vocabulary", "hsk1-lesson-09-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-09-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-09-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn vị trí của con mèo trong hội thoại.", "audioAssetIds": ["hsk1-audio-workbook-09-01"], "options": [{ "id": "hsk1-lesson-09-option-listening-a", "text": "椅子下面" }, { "id": "hsk1-lesson-09-option-listening-b", "text": "椅子上面" }, { "id": "hsk1-lesson-09-option-listening-c", "text": "医院" }], "correctOptionId": "hsk1-lesson-09-option-listening-a", "explanation": "Câu trả lời trong đoạn nghe là 在椅子下面。", "sourceCardId": "10000000-0000-4000-8209-000000000007" },
+    { "id": "hsk1-lesson-09-question-reading", "kind": "READING", "prompt": "Chọn câu có nghĩa “Con trai tôi làm việc ở bệnh viện.”", "options": [{ "id": "hsk1-lesson-09-option-reading-a", "text": "我儿子在医院工作。" }, { "id": "hsk1-lesson-09-option-reading-b", "text": "我在学校工作。" }, { "id": "hsk1-lesson-09-option-reading-c", "text": "我爸爸不在家。" }], "correctOptionId": "hsk1-lesson-09-option-reading-a", "explanation": "儿子 là con trai và 在医院工作 là làm việc ở bệnh viện.", "sourceCardId": "10000000-0000-4000-8209-000000000011" },
+    { "id": "hsk1-lesson-09-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào có nghĩa là “bác sĩ”?", "options": [{ "id": "hsk1-lesson-09-option-vocabulary-a", "text": "医生" }, { "id": "hsk1-lesson-09-option-vocabulary-b", "text": "医院" }, { "id": "hsk1-lesson-09-option-vocabulary-c", "text": "学校" }], "correctOptionId": "hsk1-lesson-09-option-vocabulary-a", "explanation": "医生 là bác sĩ; 医院 là bệnh viện.", "sourceCardId": "10000000-0000-4000-8209-000000000013" },
+    { "id": "hsk1-lesson-09-question-grammar", "kind": "GRAMMAR", "prompt": "Câu nào hỏi đúng “Bạn làm việc ở đâu?”", "options": [{ "id": "hsk1-lesson-09-option-grammar-a", "text": "你在哪儿工作？" }, { "id": "hsk1-lesson-09-option-grammar-b", "text": "你工作在哪儿吗？" }, { "id": "hsk1-lesson-09-option-grammar-c", "text": "哪儿你在工作？" }], "correctOptionId": "hsk1-lesson-09-option-grammar-a", "explanation": "在 + 哪儿 đứng trước động từ 工作.", "sourceCardId": "10000000-0000-4000-8209-000000000009" }
+  ] }
+}

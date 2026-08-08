@@ -1,6 +1,6 @@
 {
   "id": "hsk1",
-  "version": 2,
+  "version": 3,
   "title": "HSK 1",
   "completionLessonId": "hsk1-lesson-15",
   "stages": [
@@ -46,7 +46,12 @@
     { "id": "hsk1-lesson-02", "order": 2, "path": "lessons/02-xie-xie-ni.json" },
     { "id": "hsk1-lesson-03", "order": 3, "path": "lessons/03-ni-jiao-shenme-mingzi.json" },
     { "id": "hsk1-lesson-04", "order": 4, "path": "lessons/04-ta-shi-wo-de-hanyu-laoshi.json" },
-    { "id": "hsk1-lesson-05", "order": 5, "path": "lessons/05-ta-nuer-jinnian-ershi-sui.json" }
+    { "id": "hsk1-lesson-05", "order": 5, "path": "lessons/05-ta-nuer-jinnian-ershi-sui.json" },
+    { "id": "hsk1-lesson-06", "order": 6, "path": "lessons/06-wo-hui-shuo-hanyu.json" },
+    { "id": "hsk1-lesson-07", "order": 7, "path": "lessons/07-jintian-ji-hao.json" },
+    { "id": "hsk1-lesson-08", "order": 8, "path": "lessons/08-wo-xiang-he-cha.json" },
+    { "id": "hsk1-lesson-09", "order": 9, "path": "lessons/09-ni-erzi-zai-nar-gongzuo.json" },
+    { "id": "hsk1-lesson-10", "order": 10, "path": "lessons/10-wo-neng-zuo-zher-ma.json" }
   ],
   "checkpoints": [
     { "id": "hsk1-checkpoint-01", "order": 1, "path": "checkpoints/checkpoint-01.json" }

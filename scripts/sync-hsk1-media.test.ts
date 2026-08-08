@@ -62,18 +62,39 @@ describe('HSK 1 media sync', () => {
     expect(await snapshotTree(sourceRoot)).toEqual(before)
   })
 
-  it('rejects an in-range lesson whose track configuration is not registered through the plan and CLI', async () => {
-    await expect(buildMediaSyncPlan(sourceRoot, runtimeRoot, [6]))
-      .rejects.toThrow('track configuration is not registered for HSK lesson 6')
-    await expect(execFileAsync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/sync-hsk1-media.ts', '--lessons', '6'], { cwd: process.cwd() }))
-      .rejects.toMatchObject({ stderr: expect.stringMatching(/track configuration is not registered for HSK lesson 6/i) })
+  it('maps Lessons 6–10 to exactly 32 stable destinations in numeric track order without touching source', async () => {
+    const before = await snapshotTree(sourceRoot)
+
+    const plan = await buildMediaSyncPlan(sourceRoot, runtimeRoot, [10, 8, 6, 9, 7])
+
+    expect(plan).toHaveLength(32)
+    expect(plan.map((item) => item.destinationName)).toEqual([
+      ...Array.from({ length: 4 }, (_, index) => `course/06-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/06-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 4 }, (_, index) => `course/07-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/07-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 4 }, (_, index) => `course/08-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/08-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 4 }, (_, index) => `course/09-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/09-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 6 }, (_, index) => `course/10-${String(index + 1).padStart(2, '0')}.mp3`),
+      ...Array.from({ length: 2 }, (_, index) => `workbook/10-${String(index + 1).padStart(2, '0')}.mp3`),
+    ])
+    expect(await snapshotTree(sourceRoot)).toEqual(before)
+  })
+
+  it('rejects Lesson 11 because its track configuration is not registered through the plan and CLI', async () => {
+    await expect(buildMediaSyncPlan(sourceRoot, runtimeRoot, [11]))
+      .rejects.toThrow('track configuration is not registered for HSK lesson 11')
+    await expect(execFileAsync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/sync-hsk1-media.ts', '--lessons', '11'], { cwd: process.cwd() }))
+      .rejects.toMatchObject({ stderr: expect.stringMatching(/track configuration is not registered for HSK lesson 11/i) })
   })
 
   it('rejects a mixed configured and unconfigured request before copying any file', async () => {
     const destinationRoot = await mkdtemp(join(runtimeRoot, '.sync-atomic-'))
     try {
-      await expect(syncLessons({ sourceRoot, destinationRoot, lessons: [1, 6] }))
-        .rejects.toThrow('track configuration is not registered for HSK lesson 6')
+      await expect(syncLessons({ sourceRoot, destinationRoot, lessons: [1, 11] }))
+        .rejects.toThrow('track configuration is not registered for HSK lesson 11')
       expect(await readdir(destinationRoot)).toEqual([])
     } finally {
       await rm(destinationRoot, { recursive: true, force: true })
