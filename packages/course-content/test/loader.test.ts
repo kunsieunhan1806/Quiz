@@ -42,7 +42,7 @@ async function writeFixtureAttestation(root: string, overrides: Record<string, u
   return attestation
 }
 
-async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1', publicRuntime = false, configuredRuntimePath }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string; publicRuntime?: boolean; configuredRuntimePath?: string } = {}) {
+async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1', publicRuntime = true, configuredRuntimePath }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string; publicRuntime?: boolean; configuredRuntimePath?: string } = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
   fixtureRoots.push(workspace)
   const root = join(workspace, 'content', 'courses')
@@ -245,6 +245,25 @@ describe('course content loader', () => {
     await writeJson(lessonPath, lesson)
 
     await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/question hsk1-lesson-01-question-01 references missing audio asset missing-listening-track/i)
+  })
+
+  it('rejects a lesson step that references a missing audio asset', async () => {
+    const fixtureRoot = await createFixture()
+    const lessonPath = join(fixtureRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+    const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as { steps: Array<{ type: string; audioAssetIds?: string[] }> }
+    lesson.steps.find((step) => step.type === 'DIALOGUE')!.audioAssetIds = ['missing-step-track']
+    await writeJson(lessonPath, lesson)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/step hsk1-lesson-01-step-dialogue references missing audio asset missing-step-track/i)
+  })
+
+  it.each([
+    ['private runtime path', { publicRuntime: false }],
+    ['non-MP3 public runtime path', { configuredRuntimePath: 'course-media/hsk1/course/01-01.wav' }],
+  ] as const)('rejects lesson step audio with a %s', async (_label, options) => {
+    const fixtureRoot = await createFixture(options)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/step hsk1-lesson-01-step-dialogue audio asset hsk1-audio-01 is not a public course-media MP3/i)
   })
 
   it('maps the production listening question to its workbook tracks', async () => {

@@ -280,7 +280,8 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
     addUnique(ids, step.id, 'step', errors)
     for (const audioId of step.audioAssetIds ?? []) {
       referencedMediaIds.add(audioId)
-      if (!mediaIds.has(audioId)) errors.push(`missing audio asset: ${audioId}`)
+      if (!mediaIds.has(audioId)) errors.push(`step ${step.id} references missing audio asset ${audioId}`)
+      else if (!publicRuntime.has(audioId)) errors.push(`step ${step.id} audio asset ${audioId} is not a public course-media MP3`)
     }
     if (step.type === 'VOCABULARY') for (const cardId of step.cardIds) if (!cards.has(cardId)) errors.push(`step ${step.id} references missing card ${cardId}`)
     if (step.type === 'ASSESSMENT') for (const questionId of step.questionIds) if (!questions.has(questionId)) errors.push(`step ${step.id} references missing question ${questionId}`)

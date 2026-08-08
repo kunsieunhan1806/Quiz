@@ -55,10 +55,11 @@ export function presentCourseLesson(course: PrivateCourse, lesson: PrivateLesson
   }
 }
 
-function presentStep(step: PrivateStep, course?: PrivateCourse): CourseLessonStep {
-  const audio = (step.audioAssetIds ?? []).flatMap((id) => {
-    const runtimePath = course?.audio.find((asset) => asset.id === id)?.runtimePath
-    return runtimePath?.startsWith('course-media/') ? [{ id, url: `/${runtimePath}` }] : []
+function presentStep(step: PrivateStep, course: PrivateCourse): CourseLessonStep {
+  const audio = (step.audioAssetIds ?? []).map((id) => {
+    const runtimePath = course.audio.find((asset) => asset.id === id)?.runtimePath
+    if (!runtimePath || !/^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(runtimePath)) throw new Error(`Step audio mapping ${id} is not public`)
+    return { id, url: `/${runtimePath}` }
   })
   switch (step.type) {
     case 'OVERVIEW': return { id: step.id, type: step.type, title: step.title, body: step.body, audio }
