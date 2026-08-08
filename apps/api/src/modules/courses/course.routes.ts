@@ -22,6 +22,7 @@ import { CourseService, type CourseContentProvider } from './course.service.js'
 
 const courseParams = Type.Object({ courseId: ContentId }, { additionalProperties: false })
 const lessonParams = Type.Object({ courseId: ContentId, lessonId: ContentId }, { additionalProperties: false })
+const checkpointParams = Type.Object({ courseId: ContentId, checkpointId: ContentId }, { additionalProperties: false })
 const progressParams = Type.Object({ courseId: ContentId, lessonId: ContentId, stepId: ContentId }, { additionalProperties: false })
 const assessmentParams = Type.Object({ attemptId: Uuid }, { additionalProperties: false })
 const assessmentAnswerParams = Type.Object({ attemptId: Uuid, questionIndex: Type.Integer({ minimum: 0, maximum: 49 }) }, { additionalProperties: false })
@@ -95,6 +96,20 @@ export async function registerCourseRoutes(
     const params = request.params as typeof lessonParams.static
     return reply.code(201).send(await service.startAssessment(
       request.user.id, params.courseId, params.lessonId,
+      (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
+    ))
+  })
+
+  app.post('/api/v1/courses/:courseId/checkpoints/:checkpointId/assessments', {
+    onRequest: [app.authenticate],
+    schema: {
+      params: checkpointParams, headers: IdempotencyHeaders, body: StartCourseAssessmentInput,
+      response: { 201: CourseAssessmentAttemptResponse },
+    },
+  }, async (request, reply) => {
+    const params = request.params as typeof checkpointParams.static
+    return reply.code(201).send(await service.startCheckpointAssessment(
+      request.user.id, params.courseId, params.checkpointId,
       (request.headers as typeof IdempotencyHeaders.static)['idempotency-key'],
     ))
   })

@@ -26,7 +26,11 @@ export function presentCourseDetail(course: PrivateCourse): CourseDetailResponse
         available: course.lessons.some((available) => available.id === lesson.id),
       })),
     })),
-    checkpoints: course.checkpoints.map(({ id, order }) => ({ id, order })),
+    checkpoints: course.checkpoints.map(({ id, order, titleVi, description, lessonIds, questions }) => ({
+      id, order, titleVi, description, lessonIds: [...lessonIds],
+      questionCount: questions.length,
+      kinds: [...new Set(questions.map((question) => question.kind))],
+    })),
   }
 }
 

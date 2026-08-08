@@ -76,8 +76,21 @@ describe('course public response contracts', () => {
     const catalog = { courses: [{ id: 'hsk1', version: 1, title: 'HSK 1', lessonCount: 1 }] }
     const detail = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.' }], stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', available: true }], }], checkpoints: [] }
     const progress = { courseId: 'hsk1', courseVersion: 1, enrollment: { id: attemptId, status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: 'hsk1-lesson-01-step-overview', startedAt: instant, completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-01-step-overview', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: instant, completedAt: null, steps: [] }], serverNow: instant }
+    const checkpointDetail = {
+      ...detail,
+      checkpoints: [{
+        id: 'hsk1-checkpoint-01', order: 1, titleVi: 'Checkpoint 1',
+        description: 'Lessons 1-5 checkpoint.', lessonIds: ['hsk1-lesson-01'],
+        questionCount: 20, kinds: ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING'],
+      }],
+    }
     expect(Value.Check(CourseCatalogResponse, catalog)).toBe(true)
     expect(Value.Check(CourseDetailResponse, detail)).toBe(true)
+    expect(Value.Check(CourseDetailResponse, checkpointDetail)).toBe(true)
+    expect(Value.Check(CourseDetailResponse, {
+      ...checkpointDetail,
+      checkpoints: [{ ...checkpointDetail.checkpoints[0], questions: [{ correctOptionId: optionId }] }],
+    })).toBe(false)
     expect(Value.Check(CourseProgressResponse, progress)).toBe(true)
     expect(Value.Check(CourseProgressResponse, { ...progress, sourcePath: 'content/courses/hsk1' })).toBe(false)
   })
@@ -115,6 +128,18 @@ describe('course public response contracts', () => {
     expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, correctOptionId: optionId })).toBe(false)
     expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, questions: [{ ...attempt.questions[0], explanation: 'private' }] })).toBe(false)
     expect(Value.Check(CourseAssessmentAnswerResponse, answer)).toBe(true)
+  })
+
+  it('accepts checkpoint attempts with per-question lesson provenance but no private answer material', () => {
+    const attempt = {
+      attemptId, courseId: 'hsk1', courseVersion: 1, lessonId: null,
+      checkpointId: 'hsk1-checkpoint-01', kind: 'CHECKPOINT', status: 'IN_PROGRESS', revision: 0,
+      startedAt: instant, submittedAt: null,
+      questions: [{ id: questionId, index: 0, lessonId: 'hsk1-lesson-01', kind: 'READING', prompt: 'Choose.', audio: [], options: [{ id: optionId, text: 'A' }, { id: '00000000-0000-4000-8000-000000000006', text: 'B' }], selectedOptionId: null, revision: 0 }],
+      serverNow: instant,
+    }
+    expect(Value.Check(CourseAssessmentAttemptResponse, attempt)).toBe(true)
+    expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, questions: [{ ...attempt.questions[0], explanation: 'private' }] })).toBe(false)
   })
 
   it('reveals answer feedback only in the submitted assessment result', () => {

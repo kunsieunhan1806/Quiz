@@ -5,7 +5,7 @@ import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { Value } from '@sinclair/typebox/value'
 import type { TSchema } from '@sinclair/typebox'
 
-import { type CourseContentAttestation, CourseContentAttestationSchema, type CourseDocument, CourseDocumentSchema, type CourseValidationReport, type MediaManifest, MediaManifestSchema, type OfficialDeckSeed, type PrivateCourse, type PrivateLesson, PrivateLessonSchema, type SourceManifest, SourceManifestSchema } from './schema.js'
+import { type CourseContentAttestation, CourseContentAttestationSchema, type CourseDocument, CourseDocumentSchema, type CourseValidationReport, type MediaManifest, MediaManifestSchema, type OfficialDeckSeed, type PrivateCheckpoint, PrivateCheckpointSchema, type PrivateCourse, type PrivateLesson, PrivateLessonSchema, type SourceManifest, SourceManifestSchema } from './schema.js'
 
 type ValidationResult = { course: PrivateCourse; report: CourseValidationReport }
 type ValidationOptions = { allowAttestedSourceManifestOmission?: boolean; sourceRoot?: string }
@@ -307,6 +307,103 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
   }
 }
 
+function validateCheckpoint(
+  checkpoint: PrivateCheckpoint,
+  registration: CourseDocument['checkpoints'][number],
+  lessons: PrivateLesson[],
+  media: MediaManifest,
+  ids: Set<string>,
+  referencedMediaIds: Set<string>,
+  errors: string[],
+) {
+  if (checkpoint.id !== registration.id) errors.push(`checkpoint file id ${checkpoint.id} does not match registration ${registration.id}`)
+  if (checkpoint.order !== registration.order) errors.push(`checkpoint ${checkpoint.id} order does not match registration`)
+  const lessonById = new Map(lessons.map((lesson) => [lesson.id, lesson]))
+  const expectedLessonOrder = checkpoint.lessonIds
+    .flatMap((lessonId) => lessonById.get(lessonId) ? [lessonId] : [])
+    .sort((left, right) => lessonById.get(left)!.order - lessonById.get(right)!.order)
+  if (expectedLessonOrder.length === checkpoint.lessonIds.length && expectedLessonOrder.some((lessonId, index) => lessonId !== checkpoint.lessonIds[index])) {
+    errors.push(`checkpoint ${checkpoint.id} lesson scope must use canonical lesson order`)
+  }
+  const cumulativeLessonOrder = registration.order * 5
+  const cumulativeLessonIds = lessons
+    .filter((lesson) => lesson.order <= cumulativeLessonOrder)
+    .sort((left, right) => left.order - right.order)
+    .map((lesson) => lesson.id)
+  if (JSON.stringify(checkpoint.lessonIds) !== JSON.stringify(cumulativeLessonIds)) {
+    errors.push(`checkpoint ${checkpoint.id} must cover exactly the canonical lessons through order ${cumulativeLessonOrder}`)
+  }
+  for (const lessonId of checkpoint.lessonIds) {
+    if (!lessonById.has(lessonId)) errors.push(`checkpoint ${checkpoint.id} references missing lesson ${lessonId}`)
+  }
+  if ([checkpoint.titleVi, checkpoint.description].some(containsPrivateOrSourcePath)) {
+    errors.push(`checkpoint ${checkpoint.id} public metadata must not expose a private or source path`)
+  }
+
+  const mediaIds = new Set(media.assets.map((asset) => asset.id))
+  const publicRuntime = new Set(media.assets.filter((asset) => /^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(asset.runtimePath)).map((asset) => asset.id))
+  const kindCounts = new Map<string, number>()
+  const lessonCounts = new Map<string, number>()
+  const sourceReferences = new Set<string>()
+  for (const question of checkpoint.questions) {
+    addUnique(ids, question.id, 'question', errors)
+    kindCounts.set(question.kind, (kindCounts.get(question.kind) ?? 0) + 1)
+    lessonCounts.set(question.lessonId, (lessonCounts.get(question.lessonId) ?? 0) + 1)
+    if (!checkpoint.lessonIds.includes(question.lessonId)) {
+      errors.push(`checkpoint question ${question.id} references lesson ${question.lessonId} outside checkpoint scope`)
+    }
+    const lesson = lessonById.get(question.lessonId)
+    if ([question.prompt, question.explanation, ...question.options.map((option) => option.text)].some(containsPrivateOrSourcePath)) {
+      errors.push(`checkpoint question ${question.id} must not expose a private or source path`)
+    }
+    const sourceReference = `${question.lessonId}\0${question.sourceQuestionId}`
+    if (sourceReferences.has(sourceReference)) errors.push(`duplicate checkpoint source question reference: ${question.sourceQuestionId}`)
+    sourceReferences.add(sourceReference)
+    const sourceQuestion = lesson?.assessment.questions.find((candidate) => candidate.id === question.sourceQuestionId)
+    if (!sourceQuestion) {
+      errors.push(`checkpoint question ${question.id} references missing source question ${question.sourceQuestionId}`)
+    } else {
+      const sourceCorrectIndex = sourceQuestion.options.findIndex((option) => option.id === sourceQuestion.correctOptionId)
+      const checkpointCorrectIndex = question.options.findIndex((option) => option.id === question.correctOptionId)
+      if (
+        question.kind !== sourceQuestion.kind
+        || question.prompt !== sourceQuestion.prompt
+        || question.explanation !== sourceQuestion.explanation
+        || question.sourceCardId !== sourceQuestion.sourceCardId
+        || JSON.stringify(question.audioAssetIds ?? []) !== JSON.stringify(sourceQuestion.audioAssetIds ?? [])
+        || JSON.stringify(question.options.map((option) => option.text)) !== JSON.stringify(sourceQuestion.options.map((option) => option.text))
+        || checkpointCorrectIndex !== sourceCorrectIndex
+      ) errors.push(`checkpoint question ${question.id} does not match source question ${question.sourceQuestionId}`)
+    }
+    const cards = new Set(lesson?.deck.cards.map((card) => card.id) ?? [])
+    if (question.sourceCardId !== null && !cards.has(question.sourceCardId)) {
+      errors.push(`checkpoint question ${question.id} references missing source card ${question.sourceCardId}`)
+    }
+    const options = new Set<string>()
+    for (const option of question.options) {
+      addUnique(ids, option.id, 'option', errors)
+      options.add(option.id)
+    }
+    if (!options.has(question.correctOptionId)) errors.push(`checkpoint question ${question.id} must have exactly one correct option`)
+    if (question.kind === 'LISTENING' && !question.audioAssetIds?.length) errors.push(`listening checkpoint question ${question.id} must reference at least one audio asset`)
+    for (const audioId of question.audioAssetIds ?? []) {
+      referencedMediaIds.add(audioId)
+      if (!mediaIds.has(audioId)) errors.push(`checkpoint question ${question.id} references missing audio asset ${audioId}`)
+      else if (!publicRuntime.has(audioId)) errors.push(`checkpoint question ${question.id} audio asset ${audioId} is not a public course-media MP3`)
+    }
+  }
+  for (const kind of ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING']) {
+    if (kindCounts.get(kind) !== 5) errors.push(`checkpoint ${checkpoint.id} must contain exactly 5 ${kind} questions`)
+  }
+  for (const lessonId of checkpoint.lessonIds) {
+    if ((lessonCounts.get(lessonId) ?? 0) < 2) errors.push(`checkpoint ${checkpoint.id} lesson ${lessonId} must contribute at least two questions`)
+  }
+}
+
+function containsPrivateOrSourcePath(value: string) {
+  return /(?:[a-z]:[\\/]|\\\\|(?:^|[\s(])(?:content|lessons|checkpoints|media|source)[\\/]|\.(?:pdf|json|mp3)\b|(?:source\s+page|page)\s+\d+)/i.test(value)
+}
+
 async function validateCourse(root: string, courseId: string, options: ValidationOptions = {}): Promise<ValidationResult> {
   const errors: string[] = []
   const contentRoot = resolve(root)
@@ -370,7 +467,6 @@ async function validateCourse(root: string, courseId: string, options: Validatio
     validateLesson(lesson, registration, media, ids, referencedMediaIds, errors)
     lessons.push(lesson)
   }
-  for (const asset of media.assets) if (!referencedMediaIds.has(asset.id)) errors.push(`media asset ${asset.id} is not referenced by course content`)
   const runtimeMediaRoot = resolve(contentRoot, '..', '..', 'apps', 'web', 'public', 'course-media')
   for (const asset of media.assets) {
     const sourcePath = mediaAssetPath(courseRoot, runtimeMediaRoot, asset.sourcePath, `source audio asset ${asset.id}`, errors)
@@ -378,22 +474,29 @@ async function validateCourse(root: string, courseId: string, options: Validatio
     if (sourcePath) await verifyAsset(sourcePath, asset.sha256, `source audio asset ${asset.id}`, errors)
     if (runtimePath) await verifyAsset(runtimePath, asset.sha256, `runtime audio asset ${asset.id}`, errors)
   }
-  const checkpoints = new Set<string>()
+  const checkpointIds = new Set<string>()
+  const checkpointOrders = new Set<number>()
+  const checkpointPaths = new Set<string>()
+  const checkpoints: PrivateCheckpoint[] = []
   for (const checkpoint of document.checkpoints) {
     addUnique(ids, checkpoint.id, 'checkpoint', errors)
-    if (checkpoints.has(checkpoint.id)) errors.push(`duplicate checkpoint id: ${checkpoint.id}`)
-    checkpoints.add(checkpoint.id)
+    if (checkpointIds.has(checkpoint.id)) errors.push(`duplicate checkpoint id: ${checkpoint.id}`)
+    checkpointIds.add(checkpoint.id)
+    if (checkpointOrders.has(checkpoint.order)) errors.push(`duplicate checkpoint order: ${checkpoint.order}`)
+    checkpointOrders.add(checkpoint.order)
+    if (checkpointPaths.has(checkpoint.path)) errors.push(`duplicate checkpoint path: ${checkpoint.path}`)
+    checkpointPaths.add(checkpoint.path)
     const checkpointPath = assetPath(courseRoot, checkpoint.path, `checkpoint ${checkpoint.id} path`, errors)
     if (!checkpointPath) continue
-    try {
-      JSON.parse(await readFile(checkpointPath.path, 'utf8'))
-    } catch (error) {
-      errors.push(`checkpoint ${checkpoint.id} could not be read: ${error instanceof Error ? error.message : String(error)}`)
-    }
+    const parsed = await parseFile<PrivateCheckpoint>(checkpointPath.path, PrivateCheckpointSchema, `checkpoint ${checkpoint.id}`, errors)
+    if (!parsed) continue
+    validateCheckpoint(parsed, checkpoint, lessons, media, ids, referencedMediaIds, errors)
+    checkpoints.push(parsed)
   }
+  for (const asset of media.assets) if (!referencedMediaIds.has(asset.id)) errors.push(`media asset ${asset.id} is not referenced by course content`)
   if (source && options.sourceRoot) await verifyExternalSourceRoot(options.sourceRoot, source, errors)
   if (errors.length) throw new CourseValidationError(errors)
-  const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, stages: document.stages.map((stage) => ({ ...stage, lessons: [...stage.lessons].sort((left, right) => left.order - right.order) })).sort((left, right) => left.order - right.order), lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: document.checkpoints, audio: media.assets.map(({ id, runtimePath }) => ({ id, runtimePath })) }
+  const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, stages: document.stages.map((stage) => ({ ...stage, lessons: [...stage.lessons].sort((left, right) => left.order - right.order) })).sort((left, right) => left.order - right.order), lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: checkpoints.sort((a, b) => a.order - b.order), audio: media.assets.map(({ id, runtimePath }) => ({ id, runtimePath })) }
   return { course, report: { courseId: course.id, lessonCount: lessons.length, checkpointCount: document.checkpoints.length, sourceAudioCount: media.assets.filter((asset) => asset.sourcePath.length > 0).length, runtimeAudioCount: media.assets.filter((asset) => asset.runtimePath.length > 0).length, sourceAggregateSha256: source?.aggregateSha256 ?? attestation?.sourceAggregateSha256 ?? HSK1_SOURCE_LOCK.aggregateSha256, sourceVerificationSnapshotSha256: source?.verificationSnapshot.sha256 ?? attestation?.sourceVerificationSnapshotSha256 ?? HSK1_SOURCE_LOCK.verificationSnapshotSha256 } }
 }
 

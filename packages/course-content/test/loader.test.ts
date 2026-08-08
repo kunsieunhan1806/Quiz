@@ -42,6 +42,54 @@ async function writeFixtureAttestation(root: string, overrides: Record<string, u
   return attestation
 }
 
+async function writeCheckpointFixture(root: string, mutate?: (checkpoint: Record<string, unknown>) => void) {
+  const courseRoot = join(root, 'hsk1')
+  const coursePath = join(courseRoot, 'course.json')
+  const course = JSON.parse(await readFile(coursePath, 'utf8')) as { checkpoints: unknown[] }
+  course.checkpoints = [{ id: 'hsk1-checkpoint-01', order: 1, path: 'checkpoints/checkpoint-01.json' }]
+  await writeJson(coursePath, course)
+  const kinds = ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING'] as const
+  const sourceQuestions = kinds.flatMap((kind) => Array.from({ length: 5 }, (_, index) => ({
+    id: `hsk1-lesson-01-source-${kind.toLowerCase()}-${index + 1}`,
+    kind,
+    prompt: `${kind} checkpoint question ${index + 1}`,
+    ...(kind === 'LISTENING' ? { audioAssetIds: ['hsk1-audio-01'] } : {}),
+    options: [
+      { id: `hsk1-lesson-01-source-option-${kind.toLowerCase()}-${index + 1}-a`, text: 'A' },
+      { id: `hsk1-lesson-01-source-option-${kind.toLowerCase()}-${index + 1}-b`, text: 'B' },
+    ],
+    correctOptionId: `hsk1-lesson-01-source-option-${kind.toLowerCase()}-${index + 1}-a`,
+    explanation: 'Fixture checkpoint explanation.',
+    sourceCardId: 'hsk1-lesson-01-card-01',
+  })))
+  const lessonPath = join(courseRoot, 'lessons', '01-ni-hao.json')
+  const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as { assessment: { questions: unknown[] }; steps: Array<{ type: string; questionIds?: string[] }> }
+  lesson.assessment.questions = sourceQuestions
+  lesson.steps.find((step) => step.type === 'ASSESSMENT')!.questionIds = sourceQuestions.map((question) => question.id)
+  await writeJson(lessonPath, lesson)
+  const questions = sourceQuestions.map((question) => ({
+    ...question,
+    id: question.id.replace('hsk1-lesson-01-source-', 'hsk1-checkpoint-01-question-'),
+    sourceQuestionId: question.id,
+    lessonId: 'hsk1-lesson-01',
+    options: question.options.map((option) => ({
+      ...option,
+      id: option.id.replace('hsk1-lesson-01-source-option-', 'hsk1-checkpoint-01-option-'),
+    })),
+    correctOptionId: question.correctOptionId.replace('hsk1-lesson-01-source-option-', 'hsk1-checkpoint-01-option-'),
+  }))
+  const checkpoint: Record<string, unknown> = {
+    id: 'hsk1-checkpoint-01', version: 1, order: 1,
+    titleVi: 'Checkpoint 1', description: 'Lessons 1-5 checkpoint.',
+    lessonIds: ['hsk1-lesson-01'], questions,
+  }
+  mutate?.(checkpoint)
+  const checkpointPath = join(courseRoot, 'checkpoints', 'checkpoint-01.json')
+  await mkdir(dirname(checkpointPath), { recursive: true })
+  await writeJson(checkpointPath, checkpoint)
+  return checkpointPath
+}
+
 async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1', publicRuntime = true, configuredRuntimePath }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string; publicRuntime?: boolean; configuredRuntimePath?: string } = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
   fixtureRoots.push(workspace)
@@ -173,6 +221,135 @@ describe('course content loader', () => {
     expect(course).not.toHaveProperty('aggregateSha256')
   })
 
+  it('loads the production Checkpoint 1 with exact cumulative scope and scored-kind distribution', async () => {
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    const checkpoint = course.checkpoints[0] as unknown as {
+      id: string; order: number; lessonIds: string[]
+      questions: Array<{ id: string; lessonId: string; kind: string }>
+    }
+
+    expect(course.checkpoints).toHaveLength(1)
+    expect(checkpoint).toMatchObject({
+      id: 'hsk1-checkpoint-01', order: 1,
+      lessonIds: ['hsk1-lesson-01', 'hsk1-lesson-02', 'hsk1-lesson-03', 'hsk1-lesson-04', 'hsk1-lesson-05'],
+    })
+    expect(checkpoint.questions).toHaveLength(20)
+    expect(checkpoint.questions.reduce<Record<string, number>>((counts, question) => {
+      counts[question.kind] = (counts[question.kind] ?? 0) + 1
+      return counts
+    }, {})).toEqual({ LISTENING: 5, VOCABULARY: 5, GRAMMAR: 5, READING: 5 })
+    expect(new Set(checkpoint.questions.map((question) => question.lessonId))).toEqual(new Set(checkpoint.lessonIds))
+    for (const lessonId of checkpoint.lessonIds) {
+      expect(checkpoint.questions.filter((question) => question.lessonId === lessonId).length).toBeGreaterThanOrEqual(2)
+    }
+  })
+
+  it('fails closed for checkpoint registration drift and duplicate question IDs', async () => {
+    const driftRoot = await createFixture()
+    await writeCheckpointFixture(driftRoot, (checkpoint) => { checkpoint.id = 'foreign-checkpoint' })
+    await expect(loadCourse(driftRoot, 'hsk1')).rejects.toThrow(/checkpoint file id foreign-checkpoint does not match registration hsk1-checkpoint-01/i)
+
+    const duplicateRoot = await createFixture()
+    await writeCheckpointFixture(duplicateRoot, (checkpoint) => {
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      questions[1]!.id = questions[0]!.id
+    })
+    await expect(loadCourse(duplicateRoot, 'hsk1')).rejects.toThrow(/duplicate question id/i)
+  })
+
+  it('fails closed for missing or foreign checkpoint lesson scope and invalid distribution', async () => {
+    const missingLessonRoot = await createFixture()
+    await writeCheckpointFixture(missingLessonRoot, (checkpoint) => {
+      checkpoint.lessonIds = ['hsk1-lesson-01', 'hsk1-lesson-99']
+    })
+    await expect(loadCourse(missingLessonRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01 references missing lesson hsk1-lesson-99/i)
+
+    const foreignQuestionRoot = await createFixture()
+    await writeCheckpointFixture(foreignQuestionRoot, (checkpoint) => {
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      questions[0]!.lessonId = 'hsk1-lesson-99'
+    })
+    await expect(loadCourse(foreignQuestionRoot, 'hsk1')).rejects.toThrow(/question .* references lesson hsk1-lesson-99 outside checkpoint scope/i)
+
+    const distributionRoot = await createFixture()
+    await writeCheckpointFixture(distributionRoot, (checkpoint) => {
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      questions[0]!.kind = 'READING'
+      delete questions[0]!.audioAssetIds
+    })
+    await expect(loadCourse(distributionRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01 must contain exactly 5 LISTENING questions/i)
+  })
+
+  it('rejects a registered lesson outside Checkpoint 1 cumulative scope even when every reference resolves', async () => {
+    const fixtureRoot = await createFixture()
+    const courseRoot = join(fixtureRoot, 'hsk1')
+    const coursePath = join(courseRoot, 'course.json')
+    const course = JSON.parse(await readFile(coursePath, 'utf8')) as {
+      stages: Array<{ lessons: Array<Record<string, unknown>> }>
+      lessons: Array<Record<string, unknown>>
+    }
+    course.stages[0]!.lessons.push({ id: 'hsk1-lesson-06', order: 6, titleZh: 'å¤–', titleVi: 'NgoÃ i pháº¡m vi' })
+    course.lessons.push({ id: 'hsk1-lesson-06', order: 6, path: 'lessons/06-foreign.json' })
+    await writeJson(coursePath, course)
+
+    await writeCheckpointFixture(fixtureRoot, (checkpoint) => {
+      checkpoint.lessonIds = ['hsk1-lesson-01', 'hsk1-lesson-06']
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      for (const question of questions.slice(0, 10)) {
+        question.lessonId = 'hsk1-lesson-06'
+        question.sourceQuestionId = String(question.sourceQuestionId).replace('hsk1-lesson-01', 'hsk1-lesson-06')
+        question.sourceCardId = 'hsk1-lesson-06-card-01'
+      }
+    })
+    const lessonOnePath = join(courseRoot, 'lessons', '01-ni-hao.json')
+    const lessonSix = JSON.parse((await readFile(lessonOnePath, 'utf8'))
+      .replaceAll('hsk1-lesson-01', 'hsk1-lesson-06')
+      .replaceAll('hsk1-deck-01', 'hsk1-deck-06')) as Record<string, unknown>
+    lessonSix.order = 6
+    await writeJson(join(courseRoot, 'lessons', '06-foreign.json'), lessonSix)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01 must cover exactly the canonical lessons through order 5/i)
+  })
+
+  it.each([
+    ['titleVi', 'Read E:\\private\\HSK1\\source.pdf page 1'],
+    ['description', 'Copied from source page 12'],
+  ] as const)('rejects private or source paths embedded in public checkpoint %s', async (field, value) => {
+    const fixtureRoot = await createFixture()
+    await writeCheckpointFixture(fixtureRoot, (checkpoint) => { checkpoint[field] = value })
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01 public metadata must not expose a private or source path/i)
+  })
+
+  it('fails closed for unresolved checkpoint card/audio references and private path fields', async () => {
+    const cardRoot = await createFixture()
+    await writeCheckpointFixture(cardRoot, (checkpoint) => {
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      questions[0]!.sourceCardId = 'missing-card'
+    })
+    await expect(loadCourse(cardRoot, 'hsk1')).rejects.toThrow(/checkpoint question .* references missing source card missing-card/i)
+
+    const audioRoot = await createFixture()
+    await writeCheckpointFixture(audioRoot, (checkpoint) => {
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      questions[0]!.audioAssetIds = ['missing-checkpoint-track']
+    })
+    await expect(loadCourse(audioRoot, 'hsk1')).rejects.toThrow(/checkpoint question .* references missing audio asset missing-checkpoint-track/i)
+
+    const privatePathRoot = await createFixture()
+    await writeCheckpointFixture(privatePathRoot, (checkpoint) => {
+      checkpoint.sourcePath = 'E:\\private\\HSK1\\source.pdf'
+    })
+    await expect(loadCourse(privatePathRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01 does not match its schema/i)
+
+    const embeddedPathRoot = await createFixture()
+    await writeCheckpointFixture(embeddedPathRoot, (checkpoint) => {
+      const questions = checkpoint.questions as Array<Record<string, unknown>>
+      questions[0]!.prompt = 'Read E:\\private\\HSK1\\source.pdf page 1'
+    })
+    await expect(loadCourse(embeddedPathRoot, 'hsk1')).rejects.toThrow(/checkpoint question .* must not expose a private or source path/i)
+  })
+
   it('requires the source manifest and locks its canonical aggregate and inventory declaration', async () => {
     const missingRoot = await createFixture()
     await rm(join(missingRoot, 'hsk1', 'source-manifest.json'))
@@ -268,13 +445,7 @@ describe('course content loader', () => {
     const courseRoot = join(fixtureRoot, 'hsk1')
     let registeredPath = join(courseRoot, 'lessons', '01-ni-hao.json')
     if (kind === 'checkpoint') {
-      const coursePath = join(courseRoot, 'course.json')
-      const course = JSON.parse(await readFile(coursePath, 'utf8')) as { checkpoints: unknown[] }
-      course.checkpoints = [{ id: 'hsk1-checkpoint-01', order: 1, path: 'checkpoints/01-foundation.json' }]
-      await writeJson(coursePath, course)
-      registeredPath = join(courseRoot, 'checkpoints', '01-foundation.json')
-      await mkdir(dirname(registeredPath), { recursive: true })
-      await writeJson(registeredPath, { id: 'hsk1-checkpoint-01', title: 'Foundation checkpoint' })
+      registeredPath = await writeCheckpointFixture(fixtureRoot)
     }
     await writeFixtureAttestation(fixtureRoot)
     await rm(join(courseRoot, 'source-manifest.json'))
@@ -283,7 +454,7 @@ describe('course content loader', () => {
     else {
       const registered = JSON.parse(await readFile(registeredPath, 'utf8')) as Record<string, unknown>
       if (kind === 'lesson') registered.titleVi = 'Tampered after attestation'
-      else registered.title = 'Tampered after attestation'
+      else registered.titleVi = 'Tampered after attestation'
       await writeJson(registeredPath, registered)
     }
 

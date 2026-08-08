@@ -48,5 +48,7 @@
     { "id": "hsk1-lesson-04", "order": 4, "path": "lessons/04-ta-shi-wo-de-hanyu-laoshi.json" },
     { "id": "hsk1-lesson-05", "order": 5, "path": "lessons/05-ta-nuer-jinnian-ershi-sui.json" }
   ],
-  "checkpoints": []
+  "checkpoints": [
+    { "id": "hsk1-checkpoint-01", "order": 1, "path": "checkpoints/checkpoint-01.json" }
+  ]
 }

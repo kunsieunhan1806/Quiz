@@ -229,6 +229,10 @@ export class CourseService {
     return this.assessments.start(userId, courseId, lessonId, idempotencyKey)
   }
 
+  startCheckpointAssessment(userId: string, courseId: string, checkpointId: string, idempotencyKey: string): Promise<CourseAssessmentAttemptResponse> {
+    return this.assessments.startCheckpoint(userId, courseId, checkpointId, idempotencyKey)
+  }
+
   saveAssessmentAnswer(
     userId: string,
     attemptId: string,

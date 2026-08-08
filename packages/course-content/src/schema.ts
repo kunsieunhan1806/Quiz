@@ -24,6 +24,22 @@ export const PrivateAssessmentQuestionSchema = Type.Object({
   sourceCardId: Type.Union([Id, Type.Null()]),
 }, { additionalProperties: false })
 
+export const PrivateCheckpointQuestionSchema = Type.Object({
+  ...PrivateAssessmentQuestionSchema.properties,
+  lessonId: Id,
+  sourceQuestionId: Id,
+}, { additionalProperties: false })
+
+export const PrivateCheckpointSchema = Type.Object({
+  id: Id,
+  version: Type.Integer({ minimum: 1 }),
+  order: Type.Integer({ minimum: 1 }),
+  titleVi: Text,
+  description: Text,
+  lessonIds: Type.Array(Id, { minItems: 1, uniqueItems: true }),
+  questions: Type.Array(PrivateCheckpointQuestionSchema, { minItems: 20, maxItems: 20 }),
+}, { additionalProperties: false })
+
 export const OfficialDeckCardSchema = Type.Object({ id: Id, hanzi: Text, pinyin: Text, meaningVi: Text, exampleZh: Text, examplePinyin: Text, exampleVi: Text }, { additionalProperties: false })
 export const OfficialDeckSeedSchema = Type.Object({ id: Id, title: Text, description: Text, cards: Type.Array(OfficialDeckCardSchema) }, { additionalProperties: false })
 export const PrivateLessonSchema = Type.Object({
@@ -77,6 +93,8 @@ export const CourseContentAttestationSchema = Type.Object({
 
 export type PrivateStep = Static<typeof PrivateStepSchema>
 export type PrivateAssessmentQuestion = Static<typeof PrivateAssessmentQuestionSchema>
+export type PrivateCheckpointQuestion = Static<typeof PrivateCheckpointQuestionSchema>
+export type PrivateCheckpoint = Static<typeof PrivateCheckpointSchema>
 export type OfficialDeckSeed = Static<typeof OfficialDeckSeedSchema>
 export type PrivateLesson = Static<typeof PrivateLessonSchema>
 export type PlannedLessonSlot = Static<typeof PlannedLessonSlotSchema>
@@ -85,5 +103,5 @@ export type CourseDocument = Static<typeof CourseDocumentSchema>
 export type MediaManifest = Static<typeof MediaManifestSchema>
 export type SourceManifest = Static<typeof SourceManifestSchema>
 export type CourseContentAttestation = Static<typeof CourseContentAttestationSchema>
-export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; stages: CourseStage[]; lessons: PrivateLesson[]; checkpoints: Array<{ id: string; order: number; path: string }>; audio: Array<{ id: string; runtimePath: string }> }
+export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; stages: CourseStage[]; lessons: PrivateLesson[]; checkpoints: PrivateCheckpoint[]; audio: Array<{ id: string; runtimePath: string }> }
 export type CourseValidationReport = { courseId: string; lessonCount: number; checkpointCount: number; sourceAudioCount: number; runtimeAudioCount: number; sourceAggregateSha256: string; sourceVerificationSnapshotSha256: string }

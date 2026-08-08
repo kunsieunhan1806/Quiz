@@ -6,7 +6,7 @@ import {
   type LessonProgressStatus,
   type SaveCourseAssessmentAnswerInput,
 } from '@hanzi/shared'
-import type { PrivateLesson } from '@hanzi/course-content'
+import type { PrivateCheckpoint, PrivateLesson } from '@hanzi/course-content'
 import { createHash, randomUUID } from 'node:crypto'
 import { AppError } from '../../errors.js'
 import { Prisma } from '../../generated/prisma/client.js'
@@ -20,6 +20,7 @@ type PrivateQuestionSnapshot = {
   id: string
   index: number
   sourceQuestionId: string
+  lessonId: string | null
   kind: 'LISTENING' | 'READING' | 'VOCABULARY' | 'GRAMMAR'
   prompt: string
   audio: Array<{ id: string; url: string }>
@@ -58,9 +59,24 @@ export class CourseAssessmentService {
     private readonly clock: Clock,
   ) {}
 
-  async start(userId: string, courseId: string, lessonId: string, idempotencyKey: string): Promise<CourseAssessmentAttemptResponse> {
+  start(userId: string, courseId: string, lessonId: string, idempotencyKey: string): Promise<CourseAssessmentAttemptResponse> {
+    return this.startTarget(userId, courseId, { kind: 'LESSON', lessonId }, idempotencyKey)
+  }
+
+  startCheckpoint(userId: string, courseId: string, checkpointId: string, idempotencyKey: string): Promise<CourseAssessmentAttemptResponse> {
+    return this.startTarget(userId, courseId, { kind: 'CHECKPOINT', checkpointId }, idempotencyKey)
+  }
+
+  private async startTarget(
+    userId: string,
+    courseId: string,
+    target: { kind: 'LESSON'; lessonId: string } | { kind: 'CHECKPOINT'; checkpointId: string },
+    idempotencyKey: string,
+  ): Promise<CourseAssessmentAttemptResponse> {
     const normalizedKey = idempotencyKey.toLowerCase()
-    const requestHash = mutationHash('start', { userId, courseId, lessonId })
+    const requestHash = mutationHash('start', target.kind === 'LESSON'
+      ? { userId, courseId, lessonId: target.lessonId }
+      : { userId, courseId, checkpointId: target.checkpointId })
     const now = this.clock.now()
     const attemptId = randomUUID()
 
@@ -73,34 +89,49 @@ export class CourseAssessmentService {
         if (existing.requestHash !== requestHash || existing.kind !== 'START') idempotencyConflict()
         return parseCanonicalAttempt(existing.canonicalOutcome)
       }
-      const { course, lesson } = this.requireLesson(courseId, lessonId)
-      const assessmentStepId = assessmentStep(lesson)
+      const course = this.content.getCourse(courseId)
+      if (!course) courseNotFound()
+      const lesson = target.kind === 'LESSON'
+        ? course.lessons.find((item) => item.id === target.lessonId) ?? null
+        : null
+      const checkpoint = target.kind === 'CHECKPOINT'
+        ? course.checkpoints.find((item) => item.id === target.checkpointId) ?? null
+        : null
+      if (target.kind === 'LESSON' && !lesson) courseLessonNotFound()
+      if (target.kind === 'CHECKPOINT' && !checkpoint) courseCheckpointNotFound()
       const enrollmentState = await bindCourseEnrollment(this.repository, transaction, userId, course)
       if (!enrollmentState) enrollmentNotFound()
-      let progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
-      if (!progress) {
-        progress = await this.repository.createLessonProgress(transaction, {
-          userId,
-          courseId,
-          courseVersion: course.version,
-          lessonVersion: lesson.version,
-          lessonId,
-          status: 'IN_PROGRESS',
-          currentStepId: lesson.steps[0]!.id,
-          startedAt: now,
-          completedAt: null,
-        })
+      let progress: { id: string } | null = null
+      let assessmentStepId: string | null = null
+      if (lesson) {
+        assessmentStepId = assessmentStep(lesson)
+        progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lesson.id)
+        if (!progress) {
+          progress = await this.repository.createLessonProgress(transaction, {
+            userId,
+            courseId,
+            courseVersion: course.version,
+            lessonVersion: lesson.version,
+            lessonId: lesson.id,
+            status: 'IN_PROGRESS',
+            currentStepId: lesson.steps[0]!.id,
+            startedAt: now,
+            completedAt: null,
+          })
+        }
       }
-      const snapshot = buildAssessmentSnapshot(attemptId, lesson, course.audio)
+      const snapshot = lesson
+        ? buildAssessmentSnapshot(attemptId, lesson, course.audio)
+        : buildCheckpointAssessmentSnapshot(attemptId, checkpoint!, course.lessons, course.audio)
       const attempt = await this.repository.createAssessmentAttempt(transaction, {
         id: attemptId,
         userId,
         courseId,
         courseVersion: course.version,
-        lessonVersion: lesson.version,
-        lessonId,
-        checkpointId: null,
-        kind: 'LESSON',
+        lessonVersion: lesson?.version ?? null,
+        lessonId: lesson?.id ?? null,
+        checkpointId: checkpoint?.id ?? null,
+        kind: target.kind,
         status: 'IN_PROGRESS',
         questionSnapshot: snapshot as unknown as Prisma.InputJsonValue,
         startedAt: now,
@@ -117,14 +148,16 @@ export class CourseAssessmentService {
         canonicalStatus: 201,
         canonicalOutcome: response as unknown as Prisma.InputJsonObject,
       })
-      await this.repository.upsertStep(transaction, {
-        lessonProgressId: progress.id,
-        stepId: assessmentStepId,
-        completed: false,
-        score: null,
-        state: {},
-        now,
-      })
+      if (progress && assessmentStepId) {
+        await this.repository.upsertStep(transaction, {
+          lessonProgressId: progress.id,
+          stepId: assessmentStepId,
+          completed: false,
+          score: null,
+          state: {},
+          now,
+        })
+      }
       return response
     })
     return withServerNow(canonical, now)
@@ -198,18 +231,33 @@ export class CourseAssessmentService {
         })
         return stored
       }
-      if (!replayAttempt.lessonId) assessmentNotFound()
-      const { course, lesson } = this.requireLesson(replayAttempt.courseId, replayAttempt.lessonId)
-      const stepId = assessmentStep(lesson)
+      const course = this.content.getCourse(replayAttempt.courseId)
+      if (!course) courseNotFound()
+      const lesson = replayAttempt.kind === 'LESSON' && replayAttempt.lessonId
+        ? course.lessons.find((item) => item.id === replayAttempt.lessonId) ?? null
+        : null
+      const checkpoint = replayAttempt.kind === 'CHECKPOINT' && replayAttempt.checkpointId
+        ? course.checkpoints.find((item) => item.id === replayAttempt.checkpointId) ?? null
+        : null
+      if (replayAttempt.kind === 'LESSON' && !lesson) courseLessonNotFound()
+      if (replayAttempt.kind === 'CHECKPOINT' && !checkpoint) courseCheckpointNotFound()
       const enrollment = await bindCourseEnrollment(this.repository, transaction, userId, course)
       if (!enrollment) enrollmentNotFound()
       // Keep the assessment path's order stable: user, enrollment, lesson progress, attempt, then answers.
-      const progress = await this.repository.lockLessonProgress(transaction, userId, course.id, lesson.id)
-      if (!progress) courseLessonNotFound()
-      const progressState = await this.repository.findLessonProgress(transaction, progress.id)
-      if (!progressState) courseLessonNotFound()
+      let progress: Awaited<ReturnType<CourseRepository['lockLessonProgress']>> = null
+      let progressState: Awaited<ReturnType<CourseRepository['findLessonProgress']>> = null
+      let stepId: string | null = null
+      if (lesson) {
+        stepId = assessmentStep(lesson)
+        progress = await this.repository.lockLessonProgress(transaction, userId, course.id, lesson.id)
+        if (!progress) courseLessonNotFound()
+        progressState = await this.repository.findLessonProgress(transaction, progress.id)
+        if (!progressState) courseLessonNotFound()
+      }
       const attempt = await this.repository.lockAssessmentAttempt(transaction, userId, attemptId)
-      if (!attempt || attempt.courseId !== course.id || attempt.lessonId !== lesson.id || attempt.courseVersion > course.version || attempt.lessonVersion !== lesson.version) assessmentNotFound()
+      if (!attempt || attempt.courseId !== course.id || attempt.courseVersion > course.version) assessmentNotFound()
+      if (lesson && (attempt.kind !== 'LESSON' || attempt.lessonId !== lesson.id || attempt.checkpointId !== null || attempt.lessonVersion !== lesson.version)) assessmentNotFound()
+      if (checkpoint && (attempt.kind !== 'CHECKPOINT' || attempt.checkpointId !== checkpoint.id || attempt.lessonId !== null || attempt.lessonVersion !== null)) assessmentNotFound()
       await this.repository.lockAssessmentAnswers(transaction, attempt.id)
       if (attempt.status === 'SUBMITTED') {
         const stored = parseCanonicalResult(attempt.resultSnapshot)
@@ -238,17 +286,23 @@ export class CourseAssessmentService {
         score,
         lessonStatus,
         questions: answered.map(({ question, selectedOptionId, isCorrect }) => ({
-          id: question.id, index: question.index, kind: question.kind, prompt: question.prompt,
+          id: question.id, index: question.index, ...(question.lessonId ? { lessonId: question.lessonId } : {}), kind: question.kind, prompt: question.prompt,
           audio: question.audio,
           options: question.options.map(({ id, text }) => ({ id, text })), selectedOptionId,
           revision: answers.get(question.index)?.revision ?? 0,
           correctOptionId: question.correctOptionId, explanation: question.explanation, isCorrect,
         })),
       }
-      const sourceCardIds = answered.flatMap(({ question }) => question.sourceCardId ? [question.sourceCardId] : [])
-      const sourceCards = lesson.deck.id && sourceCardIds.length
-        ? await this.repository.findCourseSourceCards(transaction, lesson.deck.id, sourceCardIds)
-        : []
+      const cardIdsByDeck = new Map<string, string[]>()
+      for (const { question } of answered) {
+        if (!question.sourceDeckId || !question.sourceCardId) continue
+        const ids = cardIdsByDeck.get(question.sourceDeckId) ?? []
+        ids.push(question.sourceCardId)
+        cardIdsByDeck.set(question.sourceDeckId, ids)
+      }
+      const sourceCards = (await Promise.all([...cardIdsByDeck].map(([deckId, cardIds]) => (
+        this.repository.findCourseSourceCards(transaction, deckId, cardIds)
+      )))).flat()
       const validCardIds = new Set(sourceCards.map((card) => card.id))
       for (const answer of answered) {
         await this.repository.updateAssessmentAnswerCorrectness(transaction, attemptId, answer.question.index, answer.isCorrect)
@@ -264,26 +318,34 @@ export class CourseAssessmentService {
         mode: 'COURSE',
         rating: null,
         isCorrect,
-        metadata: { courseId: course.id, lessonId: lesson.id, assessmentAttemptId: attemptId, questionId: question.id },
+        metadata: {
+          courseId: course.id,
+          lessonId: question.lessonId,
+          checkpointId: attempt.checkpointId,
+          assessmentAttemptId: attemptId,
+          questionId: question.id,
+        },
         answeredAt: now,
         idempotencyKey: deterministicUuid('course-study-attempt', attemptId, question.id),
         requestHash: mutationHash('course-study-attempt', { attemptId, questionId: question.id, selectedOptionId }),
         resultSnapshot: { assessmentAttemptId: attemptId, questionId: question.id, answeredAt: submittedAt },
       })))
-      const bestScore = Math.max(progressState.bestScore ?? 0, score)
-      await this.repository.updateAssessmentLessonProgress(transaction, progress.id, {
-        status: lessonStatus, latestScore: score, bestScore, attemptCount: progressState.attemptCount + 1,
-        revision: progressState.revision + 1, currentStepId: stepId, completedAt: now,
-      })
-      await this.repository.upsertStep(transaction, {
-        lessonProgressId: progress.id, stepId, completed: true, score,
-        state: { assessmentAttemptId: attemptId }, now,
-      })
-      const completesCourse = course.completionLessonId === lesson.id && course.lessons.some((item) => item.id === course.completionLessonId)
-      await this.repository.updateEnrollmentForAssessment(transaction, enrollment.id, {
-        status: completesCourse ? 'COMPLETED' : 'IN_PROGRESS', currentLessonId: lesson.id, currentStepId: stepId,
-        completedAt: completesCourse ? now : null,
-      })
+      if (lesson && progress && progressState && stepId) {
+        const bestScore = Math.max(progressState.bestScore ?? 0, score)
+        await this.repository.updateAssessmentLessonProgress(transaction, progress.id, {
+          status: lessonStatus, latestScore: score, bestScore, attemptCount: progressState.attemptCount + 1,
+          revision: progressState.revision + 1, currentStepId: stepId, completedAt: now,
+        })
+        await this.repository.upsertStep(transaction, {
+          lessonProgressId: progress.id, stepId, completed: true, score,
+          state: { assessmentAttemptId: attemptId }, now,
+        })
+        const completesCourse = course.completionLessonId === lesson.id && course.lessons.some((item) => item.id === course.completionLessonId)
+        await this.repository.updateEnrollmentForAssessment(transaction, enrollment.id, {
+          status: completesCourse ? 'COMPLETED' : 'IN_PROGRESS', currentLessonId: lesson.id, currentStepId: stepId,
+          completedAt: completesCourse ? now : null,
+        })
+      }
       await this.repository.updateUserStreak(transaction, userId, {
         currentStreak: calculateStreakUpdate({ currentStreak: user.currentStreak, lastStudyDate: user.lastStudyDate, now, timeZone: user.timezone }),
         lastStudyDate: now,
@@ -307,27 +369,61 @@ export class CourseAssessmentService {
     return withServerNow(parseCanonicalResult(attempt.resultSnapshot), this.clock.now())
   }
 
-  private requireLesson(courseId: string, lessonId: string): { course: NonNullable<ReturnType<CourseContentProvider['getCourse']>>; lesson: PrivateLesson } {
-    const course = this.content.getCourse(courseId)
-    if (!course) courseNotFound()
-    const lesson = course.lessons.find((item) => item.id === lessonId)
-    if (!lesson) courseLessonNotFound()
-    return { course, lesson }
-  }
 }
 
 export function buildAssessmentSnapshot(
   attemptId: string,
-  lesson: Pick<PrivateLesson, 'assessment'> & { deck?: { id: string } },
+  lesson: Pick<PrivateLesson, 'assessment'> & { id?: string; deck?: { id: string } },
   audioAssets: Array<{ id: string; runtimePath: string }> = [],
+): PrivateQuestionSnapshot[] {
+  return buildQuestionSnapshots(attemptId, lesson.assessment.questions.map((question) => ({
+    question,
+    lessonId: lesson.id ?? null,
+    sourceDeckId: lesson.deck?.id ?? null,
+  })), audioAssets)
+}
+
+export function buildCheckpointAssessmentSnapshot(
+  attemptId: string,
+  checkpoint: PrivateCheckpoint,
+  lessons: PrivateLesson[],
+  audioAssets: Array<{ id: string; runtimePath: string }> = [],
+): PrivateQuestionSnapshot[] {
+  const lessonById = new Map(lessons.map((lesson) => [lesson.id, lesson]))
+  return buildQuestionSnapshots(attemptId, checkpoint.questions.map((question) => ({
+    question,
+    lessonId: question.lessonId,
+    sourceDeckId: lessonById.get(question.lessonId)?.deck.id ?? null,
+  })), audioAssets)
+}
+
+function buildQuestionSnapshots(
+  attemptId: string,
+  inputs: Array<{
+    question: {
+      id: string
+      sourceQuestionId?: string
+      kind: PrivateQuestionSnapshot['kind']
+      prompt: string
+      audioAssetIds?: string[]
+      options: Array<{ id: string; text: string }>
+      correctOptionId: string
+      explanation: string
+      sourceCardId: string | null
+    }
+    lessonId: string | null
+    sourceDeckId: string | null
+  }>,
+  audioAssets: Array<{ id: string; runtimePath: string }>,
 ): PrivateQuestionSnapshot[] {
   const audioById = new Map(audioAssets.flatMap(({ id, runtimePath }) => (
     /^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(runtimePath) ? [[id, `/${runtimePath}`] as const] : []
   )))
-  return lesson.assessment.questions.map((question, index) => ({
+  return inputs.map(({ question, lessonId, sourceDeckId }, index) => ({
     id: deterministicUuid('course-assessment-question', attemptId, question.id),
     index,
-    sourceQuestionId: question.id,
+    sourceQuestionId: question.sourceQuestionId ?? question.id,
+    lessonId,
     kind: question.kind,
     prompt: question.prompt,
     audio: (question.audioAssetIds ?? []).flatMap((id) => {
@@ -339,7 +435,7 @@ export function buildAssessmentSnapshot(
     })),
     correctOptionId: deterministicUuid('course-assessment-option', attemptId, question.id, question.correctOptionId),
     explanation: question.explanation,
-    sourceDeckId: lesson.deck?.id ?? null,
+    sourceDeckId,
     sourceCardId: question.sourceCardId,
   }))
 }
@@ -381,7 +477,7 @@ function canonicalAttempt(attempt: AttemptRecord): CanonicalAttempt {
     lessonId: attempt.lessonId, checkpointId: attempt.checkpointId, kind: attempt.kind, status: attempt.status,
     revision: attempt.revision, startedAt: attempt.startedAt.toISOString(), submittedAt: attempt.submittedAt?.toISOString() ?? null,
     questions: questions.map((question) => ({
-      id: question.id, index: question.index, kind: question.kind, prompt: question.prompt,
+      id: question.id, index: question.index, ...(question.lessonId ? { lessonId: question.lessonId } : {}), kind: question.kind, prompt: question.prompt,
       audio: question.audio,
       options: question.options.map(({ id, text }) => ({ id, text })),
       selectedOptionId: answers.get(question.index)?.selectedOptionId ?? null,
@@ -420,7 +516,7 @@ function parseSnapshot(value: Prisma.JsonValue): PrivateQuestionSnapshot[] {
     || !Array.isArray(question.options) || question.options.length < 2
     || question.options.some((option) => typeof option.id !== 'string' || typeof option.text !== 'string')
   ))) internalError()
-  return questions.map((question) => ({ ...question, audio: question.audio ?? [] }))
+  return questions.map((question) => ({ ...question, lessonId: question.lessonId ?? null, audio: question.audio ?? [] }))
 }
 
 function parseCanonicalAttempt(value: Prisma.JsonValue): CanonicalAttempt {
@@ -460,6 +556,7 @@ function validation(field: 'selectedOptionId'): never { throw new AppError(400, 
 function authRequired(): never { throw new AppError(401, 'AUTH_REQUIRED', 'Authentication is required') }
 function courseNotFound(): never { throw new AppError(404, 'COURSE_NOT_FOUND', 'Course not found') }
 function courseLessonNotFound(): never { throw new AppError(404, 'COURSE_LESSON_NOT_FOUND', 'Course lesson not found') }
+function courseCheckpointNotFound(): never { throw new AppError(404, 'COURSE_CHECKPOINT_NOT_FOUND', 'Course checkpoint not found') }
 function enrollmentNotFound(): never { throw new AppError(404, 'COURSE_ENROLLMENT_NOT_FOUND', 'Course enrollment not found') }
 function assessmentNotFound(): never { throw new AppError(404, 'COURSE_ASSESSMENT_NOT_FOUND', 'Course assessment not found') }
 function assessmentQuestionNotFound(): never { throw new AppError(404, 'COURSE_ASSESSMENT_QUESTION_NOT_FOUND', 'Course assessment question not found') }

@@ -150,6 +150,16 @@ const CourseAssessmentSummary = Type.Object({
   kinds: Type.Array(CourseAssessmentQuestionKind, { minItems: 1, maxItems: 50 }),
 }, { additionalProperties: false })
 
+const CourseCheckpointSummary = Type.Object({
+  id: ContentId,
+  order: Type.Integer({ minimum: 1 }),
+  titleVi: Type.String({ minLength: 1, maxLength: 300 }),
+  description: Type.String({ minLength: 1, maxLength: 2_000 }),
+  lessonIds: Type.Array(ContentId, { minItems: 1, maxItems: 50, uniqueItems: true }),
+  questionCount: Type.Integer({ minimum: 1, maximum: 50 }),
+  kinds: Type.Array(CourseAssessmentQuestionKind, { minItems: 1, maxItems: 4, uniqueItems: true }),
+}, { additionalProperties: false })
+
 const CourseRoadmapLesson = Type.Object({
   id: ContentId,
   order: Type.Integer({ minimum: 1 }),
@@ -187,10 +197,7 @@ export const CourseDetailResponse = Type.Object({
   title: Type.String({ minLength: 1, maxLength: 300 }),
   lessons: Type.Array(CourseLessonSummary, { maxItems: 500 }),
   stages: Type.Array(CourseRoadmapStage, { minItems: 1, maxItems: 100 }),
-  checkpoints: Type.Array(Type.Object({
-    id: ContentId,
-    order: Type.Integer({ minimum: 1 }),
-  }, { additionalProperties: false }), { maxItems: 100 }),
+  checkpoints: Type.Array(CourseCheckpointSummary, { maxItems: 100 }),
 }, { additionalProperties: false })
 
 export const CourseLessonResponse = Type.Object({
@@ -263,6 +270,7 @@ const CourseAssessmentOption = Type.Object({
 const CourseAssessmentQuestionPublic = Type.Object({
   id: Uuid,
   index: Type.Integer({ minimum: 0, maximum: 49 }),
+  lessonId: Type.Optional(ContentId),
   kind: CourseAssessmentQuestionKind,
   prompt: Type.String({ minLength: 1, maxLength: 4_000 }),
   audio: Audio,
