@@ -125,7 +125,7 @@ defineExpose({ focusRevealedHeading })
 .study-card__hanzi, .study-card__example-zh { font-family: 'Noto Sans CJK SC', 'Microsoft YaHei', 'PingFang SC', 'Hiragino Sans GB', SimSun, sans-serif; }
 .study-card__hanzi { color: var(--hz-clay-dark); font-size: clamp(4.2rem, 13vw, 8rem); font-weight: 700; line-height: 1.05; overflow-wrap: anywhere; }
 .study-card__pinyin { color: var(--hz-olive-dark); font-size: clamp(1.15rem, 3vw, 1.55rem); font-weight: 600; }
-.study-card__meaning { max-width: 28ch; font-family: var(--hz-font-heading); font-size: clamp(2rem, 6vw, 3.5rem); line-height: 1.15; }
+.study-card__meaning { max-width: 28ch; font-family: var(--hz-font-heading); font-size: clamp(2rem, 6vw, 3.5rem); font-weight: 700; line-height: 1.15; }
 .study-card__example { display: grid; max-width: 38rem; gap: .3rem; margin-top: .8rem; padding-top: 1rem; border-top: 1px solid rgb(32 30 29 / 15%); }
 .study-card__example > span { display: block; }
 .study-card__example-zh { font-size: 1.25rem; }
