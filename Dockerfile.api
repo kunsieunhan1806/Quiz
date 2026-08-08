@@ -13,10 +13,12 @@ RUN npm ci
 
 COPY . .
 ENV DATABASE_URL=postgresql://postgres:postgres@localhost:5432/hanzi
-RUN npx prisma generate \
+RUN npm run validate:course-content -- --write-attestation \
+  && npx prisma generate \
   && npm run build -w @hanzi/course-content \
   && npm run build -w @hanzi/shared \
   && npm run build -w @hanzi/api
+RUN rm /app/content/courses/hsk1/source-manifest.json
 
 FROM node:24-bookworm-slim AS runtime
 

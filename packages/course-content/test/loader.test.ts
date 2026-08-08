@@ -9,17 +9,37 @@ import {
   loadCourse,
   officialDeckSeeds,
   validateCourseRoot,
+  writeCourseContentAttestation,
 } from '../src/index.js'
 import { PrivateLessonSchema } from '../src/schema.js'
 
 const fixtureRoots: string[] = []
+const fixtureSourceVerificationPaths = [
+  '.DS_Store',
+  ...Array.from({ length: 5 }, (_, index) => `documents/source-${String(index + 1).padStart(2, '0')}.pdf`),
+  'media/source.mp3',
+  ...Array.from({ length: 122 }, (_, index) => `media/source-${String(index + 2).padStart(3, '0')}.mp3`),
+]
 
 function sha256(value: string) {
   return createHash('sha256').update(value).digest('hex')
 }
 
+function sourceMappingSha256(assets: Array<{ sourcePath: string; runtimePath: string; sha256: string }>) {
+  const hash = createHash('sha256')
+  assets.forEach((asset) => hash.update(`${asset.sourcePath}\t${asset.runtimePath}\t${asset.sha256}\n`, 'utf8'))
+  return hash.digest('hex')
+}
+
 async function writeJson(path: string, value: unknown) {
   await writeFile(path, `${JSON.stringify(value, null, 2)}\n`)
+}
+
+async function writeFixtureAttestation(root: string, overrides: Record<string, unknown> = {}) {
+  const courseRoot = join(root, 'hsk1')
+  const attestation = { ...await writeCourseContentAttestation(root, 'hsk1'), ...overrides }
+  await writeJson(join(courseRoot, 'course-content-attestation.json'), attestation)
+  return attestation
 }
 
 async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1', publicRuntime = false, configuredRuntimePath }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string; publicRuntime?: boolean; configuredRuntimePath?: string } = {}) {
@@ -57,7 +77,21 @@ async function createFixture({ invalid = false, corruptRuntime = false, checkpoi
   await writeJson(join(courseRoot, 'course.json'), { id: documentCourseId, version: 1, title: 'HSK 1', completionLessonId: 'hsk1-lesson-01', stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }] }], lessons: [{ id: 'hsk1-lesson-01', order: 1, path: 'lessons/01-ni-hao.json' }], checkpoints: checkpointPath ? [{ id: 'hsk1-checkpoint-01', order: 1, path: checkpointPath }] : [] })
   await mkdir(join(courseRoot, 'lessons'))
   await writeJson(join(courseRoot, 'lessons', '01-ni-hao.json'), { id: 'hsk1-lesson-01', version: 1, order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.', deck: { id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards }, steps, assessment: { questions } })
-  await writeJson(join(courseRoot, 'media-manifest.json'), { assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : runtimePath, sha256: sha256(audio) }] })
+  const selectedAssets = [{ sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : runtimePath, sha256: sha256(audio) }]
+  const selectedAssetsSha256 = sourceMappingSha256(selectedAssets)
+  await writeJson(join(courseRoot, 'media-manifest.json'), { sourceMappingSha256: selectedAssetsSha256, assets: [{ id: 'hsk1-audio-01', sourcePath: 'media/source.mp3', runtimePath: invalid ? 'media/missing.mp3' : runtimePath, sha256: sha256(audio) }] })
+  await writeJson(join(courseRoot, 'source-manifest.json'), {
+    sourceRoot: 'external HSK1 corpus (verification only)',
+    aggregateSha256: 'e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca',
+    selectedAssetsSha256,
+    verificationSnapshot: {
+      algorithm: 'ordered-relative-path-tab-sha256-utf8-crlf-v1',
+      sha256: '722f9808cd1fe1643c34e43ecdddbbdbbdf86824e27132f74dd5c8f62525ed55',
+      orderedPaths: fixtureSourceVerificationPaths,
+    },
+    inventory: { fileCount: 129, pdfCount: 5, mp3Count: 123, pageCount: 354, audioDuration: 'about 4h20m' },
+    selectedAssets,
+  })
   return root
 }
 
@@ -70,7 +104,8 @@ describe('course content loader', () => {
     const fixtureRoot = await createFixture()
     const lessonPath = join(fixtureRoot, 'hsk1', 'lessons', '01-ni-hao.json')
     const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as Record<string, unknown>
-    const { version: _version, ...withoutVersion } = lesson
+    const withoutVersion = { ...lesson }
+    delete withoutVersion.version
 
     expect(Value.Check(PrivateLessonSchema, lesson)).toBe(true)
     expect(Value.Check(PrivateLessonSchema, withoutVersion)).toBe(false)
@@ -94,6 +129,111 @@ describe('course content loader', () => {
     expect(course.stages).toEqual([{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào' }] }])
     expect(course.lessons[0]?.assessment.questions.every((question) => question.options.some((option) => option.id === question.correctOptionId))).toBe(true)
     expect(officialDeckSeeds(course)).toEqual([{ id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards: expect.arrayContaining([expect.objectContaining({ id: 'hsk1-lesson-01-card-01', hanzi: '你' })]) }])
+    expect(course).not.toHaveProperty('sourceManifest')
+    expect(course).not.toHaveProperty('aggregateSha256')
+  })
+
+  it('requires the source manifest and locks its canonical aggregate and inventory declaration', async () => {
+    const missingRoot = await createFixture()
+    await rm(join(missingRoot, 'hsk1', 'source-manifest.json'))
+    await expect(loadCourse(missingRoot, 'hsk1')).rejects.toThrow(/source manifest.*attestation/i)
+
+    const tamperedRoot = await createFixture()
+    const sourcePath = join(tamperedRoot, 'hsk1', 'source-manifest.json')
+    const source = JSON.parse(await readFile(sourcePath, 'utf8')) as { aggregateSha256: string; inventory: { fileCount: number } }
+    source.aggregateSha256 = '0'.repeat(64)
+    source.inventory.fileCount = 128
+    await writeJson(sourcePath, source)
+    await expect(loadCourse(tamperedRoot, 'hsk1')).rejects.toThrow(/canonical aggregate.*inventory fileCount/i)
+  })
+
+  it('rejects source-to-runtime mapping deletion, hash tamper, and path drift', async () => {
+    const deletedRoot = await createFixture()
+    const deletedPath = join(deletedRoot, 'hsk1', 'source-manifest.json')
+    const deleted = JSON.parse(await readFile(deletedPath, 'utf8')) as { selectedAssets: unknown[] }
+    deleted.selectedAssets = []
+    await writeJson(deletedPath, deleted)
+    await expect(loadCourse(deletedRoot, 'hsk1')).rejects.toThrow(/missing source mapping.*hsk1-audio-01/i)
+
+    const driftRoot = await createFixture()
+    const driftPath = join(driftRoot, 'hsk1', 'source-manifest.json')
+    const drift = JSON.parse(await readFile(driftPath, 'utf8')) as { selectedAssets: Array<{ runtimePath: string; sha256: string }> }
+    drift.selectedAssets[0]!.runtimePath = 'course-media/hsk1/drift.mp3'
+    drift.selectedAssets[0]!.sha256 = '0'.repeat(64)
+    await writeJson(driftPath, drift)
+    await expect(loadCourse(driftRoot, 'hsk1')).rejects.toThrow(/source mapping.*(?:runtime path|hash).*hsk1-audio-01/i)
+
+    const sourceDriftRoot = await createFixture()
+    const sourceDriftPath = join(sourceDriftRoot, 'hsk1', 'source-manifest.json')
+    const sourceDrift = JSON.parse(await readFile(sourceDriftPath, 'utf8')) as { selectedAssets: Array<{ sourcePath: string }> }
+    sourceDrift.selectedAssets[0]!.sourcePath = fixtureSourceVerificationPaths[1]!
+    await writeJson(sourceDriftPath, sourceDrift)
+    await expect(loadCourse(sourceDriftRoot, 'hsk1')).rejects.toThrow(/selected source mapping SHA-256/i)
+  })
+
+  it('accepts a missing source manifest only with a current sanitized build attestation', async () => {
+    const missingRoot = await createFixture()
+    await rm(join(missingRoot, 'hsk1', 'source-manifest.json'))
+    await expect(loadCourse(missingRoot, 'hsk1')).rejects.toThrow(/source manifest.*attestation/i)
+
+    const attestedRoot = await createFixture()
+    const attestation = await writeFixtureAttestation(attestedRoot)
+    expect(attestation).toEqual({
+      schema: 'hanzi-course-content-attestation/v1',
+      courseId: 'hsk1',
+      courseVersion: 1,
+      sourceAggregateSha256: 'e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca',
+      sourceVerificationSnapshotSha256: '722f9808cd1fe1643c34e43ecdddbbdbbdf86824e27132f74dd5c8f62525ed55',
+      courseDocumentSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      mediaManifestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+    })
+    await rm(join(attestedRoot, 'hsk1', 'source-manifest.json'))
+    await expect(loadCourse(attestedRoot, 'hsk1')).resolves.toMatchObject({ id: 'hsk1' })
+    await expect(validateCourseRoot(attestedRoot)).rejects.toThrow(/source manifest.*could not be read/i)
+  })
+
+  it('rejects tampered or stale build attestations', async () => {
+    const tamperedRoot = await createFixture()
+    await writeFixtureAttestation(tamperedRoot, { sourceAggregateSha256: '0'.repeat(64) })
+    await rm(join(tamperedRoot, 'hsk1', 'source-manifest.json'))
+    await expect(loadCourse(tamperedRoot, 'hsk1')).rejects.toThrow(/attestation.*canonical aggregate/i)
+
+    const staleCourseRoot = await createFixture()
+    await writeFixtureAttestation(staleCourseRoot)
+    const coursePath = join(staleCourseRoot, 'hsk1', 'course.json')
+    const course = JSON.parse(await readFile(coursePath, 'utf8')) as { title: string }
+    course.title = 'Stale attestation'
+    await writeJson(coursePath, course)
+    await rm(join(staleCourseRoot, 'hsk1', 'source-manifest.json'))
+    await expect(loadCourse(staleCourseRoot, 'hsk1')).rejects.toThrow(/attestation.*course document SHA-256/i)
+
+    const staleMediaRoot = await createFixture()
+    await writeFixtureAttestation(staleMediaRoot)
+    const mediaPath = join(staleMediaRoot, 'hsk1', 'media-manifest.json')
+    await writeFile(mediaPath, `${(await readFile(mediaPath, 'utf8')).trim()}\n\n`)
+    await rm(join(staleMediaRoot, 'hsk1', 'source-manifest.json'))
+    await expect(loadCourse(staleMediaRoot, 'hsk1')).rejects.toThrow(/attestation.*media manifest SHA-256/i)
+  })
+
+  it('requires every selected media mapping to be referenced by course content', async () => {
+    const fixtureRoot = await createFixture()
+    const lessonPath = join(fixtureRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+    const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as { steps: Array<{ type: string }> }
+    lesson.steps = lesson.steps.filter((step) => step.type !== 'DIALOGUE')
+    await writeJson(lessonPath, lesson)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/media asset hsk1-audio-01 is not referenced by course content/i)
+  })
+
+  it('verifies the external source tree only when a source root is supplied explicitly', async () => {
+    const fixtureRoot = await createFixture()
+    const externalRoot = await mkdtemp(join(tmpdir(), 'hanzi-course-source-'))
+    fixtureRoots.push(externalRoot)
+    await mkdir(join(externalRoot, 'media'), { recursive: true })
+    await writeFile(join(externalRoot, 'media', 'source.mp3'), 'tampered source audio')
+
+    await expect(validateCourseRoot(fixtureRoot)).resolves.toMatchObject({ courseId: 'hsk1' })
+    await expect(validateCourseRoot(fixtureRoot, { sourceRoot: externalRoot })).rejects.toThrow(/external source (?:inventory|file set).*selected source asset.*SHA-256 mismatch/i)
   })
 
   it('requires listening-question audio mappings to resolve through the media manifest', async () => {
@@ -151,7 +291,11 @@ describe('course content loader', () => {
 
   it('reports validated lesson, checkpoint, source audio, and runtime audio counts', async () => {
     const fixtureRoot = await createFixture()
-    await expect(validateCourseRoot(fixtureRoot)).resolves.toEqual({ courseId: 'hsk1', lessonCount: 1, checkpointCount: 0, sourceAudioCount: 1, runtimeAudioCount: 1 })
+    await expect(validateCourseRoot(fixtureRoot)).resolves.toEqual({
+      courseId: 'hsk1', lessonCount: 1, checkpointCount: 0, sourceAudioCount: 1, runtimeAudioCount: 1,
+      sourceAggregateSha256: 'e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca',
+      sourceVerificationSnapshotSha256: '722f9808cd1fe1643c34e43ecdddbbdbbdf86824e27132f74dd5c8f62525ed55',
+    })
   })
 
   it('rejects a registered checkpoint whose file is missing', async () => {

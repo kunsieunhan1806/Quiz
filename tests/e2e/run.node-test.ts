@@ -12,7 +12,7 @@ import {
   type SignalRegistrar,
 } from './run.js'
 
-test('production build validates course content and images package the private loader with runtime course assets', () => {
+test('production build validates the private source manifest before omitting it from runtime images', () => {
   const packageJson = JSON.parse(readFileSync(resolve('package.json'), 'utf8')) as { scripts: Record<string, string> }
   const apiDockerfile = readFileSync(resolve('Dockerfile.api'), 'utf8')
   const webDockerfile = readFileSync(resolve('Dockerfile.web'), 'utf8')
@@ -21,8 +21,11 @@ test('production build validates course content and images package the private l
   assert.match(packageJson.scripts.build, /^npm run validate:course-content && /u)
   assert.match(apiDockerfile, /COPY packages\/course-content\/package\.json packages\/course-content\/package\.json/u)
   assert.match(apiDockerfile, /npm run build -w @hanzi\/course-content/u)
+  assert.match(apiDockerfile, /npm run validate:course-content -- --write-attestation/u)
+  assert.match(apiDockerfile, /rm \/app\/content\/courses\/hsk1\/source-manifest\.json/u)
   assert.match(apiDockerfile, /packages\/course-content\/dist/u)
   assert.match(apiDockerfile, /content\/courses/u)
+  assert.doesNotMatch(readFileSync(resolve('apps/api/src/app.ts'), 'utf8'), /sourceManifestPolicy/u)
   assert.match(webDockerfile, /apps\/web\/public\/course-media/u)
   assert.match(runner, /playwrightCli, \['test', \.\.\.process\.argv\.slice\(2\)\]/u)
 })

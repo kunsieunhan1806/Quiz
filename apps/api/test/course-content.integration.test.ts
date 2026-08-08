@@ -5,7 +5,7 @@ import { resetDatabase } from './database.js'
 
 const jwtAccessSecret = 'test-secret-that-is-at-least-thirty-two-characters-long'
 const privateKeys = [
-  'correctOptionId', 'sourceCardId', 'sourcePage', 'sourcePath',
+  'aggregateSha256', 'correctOptionId', 'courseDocumentSha256', 'mediaManifestSha256', 'selectedAssets', 'selectedAssetsSha256', 'sourceAggregateSha256', 'sourceCardId', 'sourceManifest', 'sourceMappingSha256', 'sourcePage', 'sourcePath', 'sourceRoot', 'sourceVerificationSnapshotSha256', 'verificationSnapshot',
 ] as const
 
 function auth(accessToken: string) {

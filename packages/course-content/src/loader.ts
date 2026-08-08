@@ -1,12 +1,20 @@
 import { createHash } from 'node:crypto'
-import { readFile, readdir, realpath } from 'node:fs/promises'
-import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { createReadStream } from 'node:fs'
+import { readFile, readdir, realpath, writeFile } from 'node:fs/promises'
+import { extname, isAbsolute, relative, resolve, sep } from 'node:path'
 import { Value } from '@sinclair/typebox/value'
 import type { TSchema } from '@sinclair/typebox'
 
-import { type CourseDocument, CourseDocumentSchema, type CourseValidationReport, type MediaManifest, MediaManifestSchema, type OfficialDeckSeed, type PrivateCourse, type PrivateLesson, PrivateLessonSchema } from './schema.js'
+import { type CourseContentAttestation, CourseContentAttestationSchema, type CourseDocument, CourseDocumentSchema, type CourseValidationReport, type MediaManifest, MediaManifestSchema, type OfficialDeckSeed, type PrivateCourse, type PrivateLesson, PrivateLessonSchema, type SourceManifest, SourceManifestSchema } from './schema.js'
 
 type ValidationResult = { course: PrivateCourse; report: CourseValidationReport }
+type ValidationOptions = { allowAttestedSourceManifestOmission?: boolean; sourceRoot?: string }
+
+const HSK1_SOURCE_LOCK = {
+  aggregateSha256: 'e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca',
+  verificationSnapshotSha256: '722f9808cd1fe1643c34e43ecdddbbdbbdf86824e27132f74dd5c8f62525ed55',
+  inventory: { fileCount: 129, pdfCount: 5, mp3Count: 123, pageCount: 354, audioDuration: 'about 4h20m' },
+} as const
 
 class CourseValidationError extends Error {
   constructor(errors: string[]) {
@@ -56,6 +64,24 @@ async function parseFile<T>(path: string, schema: TSchema, label: string, errors
   return value as T
 }
 
+type OptionalFile<T> = { status: 'missing' } | { status: 'invalid' } | { status: 'valid'; value: T }
+
+async function parseOptionalFile<T>(path: string, schema: TSchema, label: string, errors: string[]): Promise<OptionalFile<T>> {
+  let value: unknown
+  try {
+    value = JSON.parse(await readFile(path, 'utf8'))
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { status: 'missing' }
+    errors.push(`${label} could not be read: ${error instanceof Error ? error.message : String(error)}`)
+    return { status: 'invalid' }
+  }
+  if (!Value.Check(schema, value)) {
+    errors.push(`${label} does not match its schema (${[...Value.Errors(schema, value)].map((issue) => issue.path || '/').join(', ')})`)
+    return { status: 'invalid' }
+  }
+  return { status: 'valid', value: value as T }
+}
+
 function addUnique(ids: Set<string>, id: string, label: string, errors: string[]) {
   if (ids.has(id)) errors.push(`duplicate ${label} id: ${id}`)
   ids.add(id)
@@ -77,7 +103,151 @@ async function verifyAsset(asset: ResolvedAsset, expectedHash: string, label: st
   if (createHash('sha256').update(bytes).digest('hex') !== expectedHash) errors.push(`SHA-256 mismatch for ${label}`)
 }
 
-function validateLesson(lesson: PrivateLesson, registration: CourseDocument['lessons'][number], media: MediaManifest, ids: Set<string>, errors: string[]) {
+function validateManifestPath(path: string, label: string, errors: string[]) {
+  if (path.includes('\\')) errors.push(`${label} must use forward slashes`)
+  assetPath(resolve('/course-source-manifest-root'), path, label, errors, 'source manifest root')
+}
+
+function selectedSourceMappingSha256(source: SourceManifest) {
+  const hash = createHash('sha256')
+  for (const selected of source.selectedAssets) hash.update(`${selected.sourcePath}\t${selected.runtimePath}\t${selected.sha256}\n`, 'utf8')
+  return hash.digest('hex')
+}
+
+function validateSourceManifest(courseId: string, source: SourceManifest, media: MediaManifest, errors: string[]) {
+  if (courseId === 'hsk1') {
+    if (source.aggregateSha256 !== HSK1_SOURCE_LOCK.aggregateSha256) errors.push('source manifest canonical aggregate does not match the locked HSK1 declaration')
+    if (source.verificationSnapshot.sha256 !== HSK1_SOURCE_LOCK.verificationSnapshotSha256) errors.push('source manifest verification snapshot does not match the locked HSK1 snapshot')
+    for (const field of ['fileCount', 'pdfCount', 'mp3Count', 'pageCount', 'audioDuration'] as const) {
+      if (source.inventory[field] !== HSK1_SOURCE_LOCK.inventory[field]) errors.push(`source manifest inventory ${field} does not match the locked HSK1 declaration`)
+    }
+  }
+
+  const orderedPaths = new Set<string>()
+  for (const path of source.verificationSnapshot.orderedPaths) {
+    validateManifestPath(path, `source verification path ${path}`, errors)
+    if (orderedPaths.has(path)) errors.push(`duplicate source verification path: ${path}`)
+    orderedPaths.add(path)
+  }
+  if (source.verificationSnapshot.orderedPaths.length !== source.inventory.fileCount) errors.push('source manifest verification path count does not match inventory fileCount')
+  const declaredPdfCount = source.verificationSnapshot.orderedPaths.filter((path) => extname(path).toLowerCase() === '.pdf').length
+  const declaredMp3Count = source.verificationSnapshot.orderedPaths.filter((path) => extname(path).toLowerCase() === '.mp3').length
+  if (declaredPdfCount !== source.inventory.pdfCount) errors.push('source manifest verification PDF paths do not match inventory pdfCount')
+  if (declaredMp3Count !== source.inventory.mp3Count) errors.push('source manifest verification MP3 paths do not match inventory mp3Count')
+
+  const sourcePaths = new Set<string>()
+  const runtimePaths = new Set<string>()
+  for (const selected of source.selectedAssets) {
+    validateManifestPath(selected.sourcePath, `selected source path ${selected.sourcePath}`, errors)
+    validateManifestPath(selected.runtimePath, `selected runtime path ${selected.runtimePath}`, errors)
+    if (!orderedPaths.has(selected.sourcePath)) errors.push(`selected source path is absent from the verification inventory: ${selected.sourcePath}`)
+    if (sourcePaths.has(selected.sourcePath)) errors.push(`duplicate selected source path: ${selected.sourcePath}`)
+    if (runtimePaths.has(selected.runtimePath)) errors.push(`duplicate selected runtime path: ${selected.runtimePath}`)
+    sourcePaths.add(selected.sourcePath)
+    runtimePaths.add(selected.runtimePath)
+  }
+  if (selectedSourceMappingSha256(source) !== source.selectedAssetsSha256 || source.selectedAssetsSha256 !== media.sourceMappingSha256) {
+    errors.push('selected source mapping SHA-256 does not match the media manifest')
+  }
+
+  for (const asset of media.assets) {
+    const selected = source.selectedAssets.find((candidate) => candidate.runtimePath === asset.runtimePath && candidate.sha256 === asset.sha256)
+    if (!selected) {
+      errors.push(source.selectedAssets.length < media.assets.length
+        ? `missing source mapping for media asset ${asset.id}`
+        : `source mapping runtime path or hash does not match media asset ${asset.id}`)
+    }
+  }
+  for (const selected of source.selectedAssets) {
+    if (!media.assets.some((asset) => asset.runtimePath === selected.runtimePath && asset.sha256 === selected.sha256)) {
+      errors.push(`source mapping does not resolve to a media manifest asset: ${selected.runtimePath}`)
+    }
+  }
+}
+
+async function fileSha256(path: string) {
+  const hash = createHash('sha256')
+  for await (const chunk of createReadStream(path)) hash.update(chunk as Buffer)
+  return hash.digest('hex')
+}
+
+async function validateCourseContentAttestation(courseRoot: string, courseId: string, document: CourseDocument, attestation: CourseContentAttestation, errors: string[]) {
+  if (attestation.courseId !== courseId) errors.push('course content attestation course id does not match')
+  if (attestation.courseVersion !== document.version) errors.push('course content attestation course version does not match')
+  if (attestation.sourceAggregateSha256 !== HSK1_SOURCE_LOCK.aggregateSha256) errors.push('course content attestation canonical aggregate does not match the locked HSK1 declaration')
+  if (attestation.sourceVerificationSnapshotSha256 !== HSK1_SOURCE_LOCK.verificationSnapshotSha256) errors.push('course content attestation verification snapshot does not match the locked HSK1 snapshot')
+  if (attestation.courseDocumentSha256 !== await fileSha256(resolve(courseRoot, 'course.json'))) errors.push('course content attestation course document SHA-256 does not match')
+  if (attestation.mediaManifestSha256 !== await fileSha256(resolve(courseRoot, 'media-manifest.json'))) errors.push('course content attestation media manifest SHA-256 does not match')
+}
+
+async function listSourceFiles(root: string, directory = root): Promise<string[]> {
+  const paths: string[] = []
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = resolve(directory, entry.name)
+    if (entry.isDirectory()) paths.push(...await listSourceFiles(root, path))
+    else if (entry.isFile()) paths.push(relative(root, path).split(sep).join('/'))
+  }
+  return paths
+}
+
+async function verifyExternalSourceRoot(sourceRoot: string, source: SourceManifest, errors: string[]) {
+  let root: string
+  let actualPaths: string[]
+  try {
+    root = await realpath(resolve(sourceRoot))
+    actualPaths = await listSourceFiles(root)
+  } catch {
+    errors.push('external source root could not be read')
+    return
+  }
+
+  const actualPdfCount = actualPaths.filter((path) => extname(path).toLowerCase() === '.pdf').length
+  const actualMp3Count = actualPaths.filter((path) => extname(path).toLowerCase() === '.mp3').length
+  if (actualPaths.length !== source.inventory.fileCount || actualPdfCount !== source.inventory.pdfCount || actualMp3Count !== source.inventory.mp3Count) {
+    errors.push('external source inventory does not match the source manifest')
+  }
+  const expectedPaths = new Set(source.verificationSnapshot.orderedPaths)
+  const actualPathSet = new Set(actualPaths)
+  if (actualPaths.length !== expectedPaths.size || actualPaths.some((path) => !expectedPaths.has(path)) || source.verificationSnapshot.orderedPaths.some((path) => !actualPathSet.has(path))) {
+    errors.push('external source file set does not match the ordered verification inventory')
+  }
+
+  for (const selected of source.selectedAssets) {
+    const selectedPath = assetPath(root, selected.sourcePath, `selected source asset ${selected.sourcePath}`, errors, 'external source root')
+    if (!selectedPath) continue
+    try {
+      const resolvedPath = await realpath(selectedPath.path)
+      if (!isWithin(root, resolvedPath)) {
+        errors.push(`selected source asset ${selected.sourcePath} escapes the external source root through a symbolic link`)
+      } else if (await fileSha256(resolvedPath) !== selected.sha256) {
+        errors.push(`selected source asset ${selected.sourcePath} SHA-256 mismatch`)
+      }
+    } catch {
+      errors.push(`missing selected source asset ${selected.sourcePath}`)
+    }
+  }
+
+  if (actualPaths.length === expectedPaths.size && actualPaths.every((path) => expectedPaths.has(path))) {
+    const snapshot = createHash('sha256')
+    for (const path of source.verificationSnapshot.orderedPaths) {
+      const candidate = assetPath(root, path, `source verification path ${path}`, errors, 'external source root')
+      if (!candidate) continue
+      try {
+        const resolvedPath = await realpath(candidate.path)
+        if (!isWithin(root, resolvedPath)) {
+          errors.push(`source verification path ${path} escapes the external source root through a symbolic link`)
+          continue
+        }
+        snapshot.update(`${path}\t${await fileSha256(resolvedPath)}\r\n`, 'utf8')
+      } catch {
+        errors.push(`missing source verification path ${path}`)
+      }
+    }
+    if (snapshot.digest('hex') !== source.verificationSnapshot.sha256) errors.push('external source verification snapshot SHA-256 mismatch')
+  }
+}
+
+function validateLesson(lesson: PrivateLesson, registration: CourseDocument['lessons'][number], media: MediaManifest, ids: Set<string>, referencedMediaIds: Set<string>, errors: string[]) {
   if (lesson.id !== registration.id) errors.push(`lesson file id ${lesson.id} does not match registration ${registration.id}`)
   if (lesson.order !== registration.order) errors.push(`lesson ${lesson.id} order does not match registration`)
   addUnique(ids, lesson.id, 'lesson', errors)
@@ -101,19 +271,23 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
     if (question.sourceCardId !== null && !cards.has(question.sourceCardId)) errors.push(`question ${question.id} references missing source card ${question.sourceCardId}`)
     if (question.kind === 'LISTENING' && !question.audioAssetIds?.length) errors.push(`listening question ${question.id} must reference at least one audio asset`)
     for (const audioId of question.audioAssetIds ?? []) {
+      referencedMediaIds.add(audioId)
       if (!mediaIds.has(audioId)) errors.push(`question ${question.id} references missing audio asset ${audioId}`)
       else if (!publicRuntime.has(audioId)) errors.push(`question ${question.id} audio asset ${audioId} is not a public course-media MP3`)
     }
   }
   for (const step of lesson.steps) {
     addUnique(ids, step.id, 'step', errors)
-    for (const audioId of step.audioAssetIds ?? []) if (!mediaIds.has(audioId)) errors.push(`missing audio asset: ${audioId}`)
+    for (const audioId of step.audioAssetIds ?? []) {
+      referencedMediaIds.add(audioId)
+      if (!mediaIds.has(audioId)) errors.push(`missing audio asset: ${audioId}`)
+    }
     if (step.type === 'VOCABULARY') for (const cardId of step.cardIds) if (!cards.has(cardId)) errors.push(`step ${step.id} references missing card ${cardId}`)
     if (step.type === 'ASSESSMENT') for (const questionId of step.questionIds) if (!questions.has(questionId)) errors.push(`step ${step.id} references missing question ${questionId}`)
   }
 }
 
-async function validateCourse(root: string, courseId: string): Promise<ValidationResult> {
+async function validateCourse(root: string, courseId: string, options: ValidationOptions = {}): Promise<ValidationResult> {
   const errors: string[] = []
   const contentRoot = resolve(root)
   if (isAbsolute(courseId) || courseId.includes('/') || courseId.includes('\\') || /^[a-z]:/i.test(courseId)) {
@@ -123,7 +297,20 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
   if (!isWithin(contentRoot, courseRoot)) throw new CourseValidationError([`invalid course id: ${courseId}`])
   const document = await parseFile<CourseDocument>(resolve(courseRoot, 'course.json'), CourseDocumentSchema, `course ${courseId}`, errors)
   const media = await parseFile<MediaManifest>(resolve(courseRoot, 'media-manifest.json'), MediaManifestSchema, `media manifest for ${courseId}`, errors)
-  if (!document || !media) throw new CourseValidationError(errors)
+  const sourceFile = await parseOptionalFile<SourceManifest>(resolve(courseRoot, 'source-manifest.json'), SourceManifestSchema, `source manifest for ${courseId}`, errors)
+  const source = sourceFile.status === 'valid' ? sourceFile.value : null
+  let attestation: CourseContentAttestation | null = null
+  if (sourceFile.status === 'missing') {
+    if (options.allowAttestedSourceManifestOmission) {
+      attestation = await parseFile<CourseContentAttestation>(resolve(courseRoot, 'course-content-attestation.json'), CourseContentAttestationSchema, `course content attestation for ${courseId}`, errors)
+      if (!attestation) errors.push(`source manifest for ${courseId} is omitted without a valid sanitized course content attestation`)
+    } else {
+      errors.push(`source manifest for ${courseId} could not be read: file is missing`)
+    }
+  }
+  if (!document || !media || sourceFile.status === 'invalid' || (!source && !attestation)) throw new CourseValidationError(errors)
+  if (source) validateSourceManifest(courseId, source, media, errors)
+  if (attestation) await validateCourseContentAttestation(courseRoot, courseId, document, attestation, errors)
   const ids = new Set<string>()
   addUnique(ids, document.id, 'course', errors)
   if (document.id !== courseId) errors.push(`course id ${document.id} does not match directory ${courseId}`)
@@ -148,6 +335,7 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
     assetIds.add(asset.id)
   }
   const lessons: PrivateLesson[] = []
+  const referencedMediaIds = new Set<string>()
   const lessonPaths = new Set<string>()
   for (const registration of document.lessons) {
     const plannedOrder = plannedLessons.get(registration.id)
@@ -159,9 +347,10 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
     if (!lessonPath) continue
     const lesson = await parseFile<PrivateLesson>(lessonPath.path, PrivateLessonSchema, `lesson ${registration.id}`, errors)
     if (!lesson) continue
-    validateLesson(lesson, registration, media, ids, errors)
+    validateLesson(lesson, registration, media, ids, referencedMediaIds, errors)
     lessons.push(lesson)
   }
+  for (const asset of media.assets) if (!referencedMediaIds.has(asset.id)) errors.push(`media asset ${asset.id} is not referenced by course content`)
   const runtimeMediaRoot = resolve(contentRoot, '..', '..', 'apps', 'web', 'public', 'course-media')
   for (const asset of media.assets) {
     const sourcePath = mediaAssetPath(courseRoot, runtimeMediaRoot, asset.sourcePath, `source audio asset ${asset.id}`, errors)
@@ -182,24 +371,41 @@ async function validateCourse(root: string, courseId: string): Promise<Validatio
       errors.push(`checkpoint ${checkpoint.id} could not be read: ${error instanceof Error ? error.message : String(error)}`)
     }
   }
+  if (source && options.sourceRoot) await verifyExternalSourceRoot(options.sourceRoot, source, errors)
   if (errors.length) throw new CourseValidationError(errors)
   const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, stages: document.stages.map((stage) => ({ ...stage, lessons: [...stage.lessons].sort((left, right) => left.order - right.order) })).sort((left, right) => left.order - right.order), lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: document.checkpoints, audio: media.assets.map(({ id, runtimePath }) => ({ id, runtimePath })) }
-  return { course, report: { courseId: course.id, lessonCount: lessons.length, checkpointCount: document.checkpoints.length, sourceAudioCount: media.assets.filter((asset) => asset.sourcePath.length > 0).length, runtimeAudioCount: media.assets.filter((asset) => asset.runtimePath.length > 0).length } }
+  return { course, report: { courseId: course.id, lessonCount: lessons.length, checkpointCount: document.checkpoints.length, sourceAudioCount: media.assets.filter((asset) => asset.sourcePath.length > 0).length, runtimeAudioCount: media.assets.filter((asset) => asset.runtimePath.length > 0).length, sourceAggregateSha256: source?.aggregateSha256 ?? attestation?.sourceAggregateSha256 ?? HSK1_SOURCE_LOCK.aggregateSha256, sourceVerificationSnapshotSha256: source?.verificationSnapshot.sha256 ?? attestation?.sourceVerificationSnapshotSha256 ?? HSK1_SOURCE_LOCK.verificationSnapshotSha256 } }
 }
 
 export async function loadCourse(root: string, courseId: string): Promise<PrivateCourse> {
-  return (await validateCourse(root, courseId)).course
+  return (await validateCourse(root, courseId, { allowAttestedSourceManifestOmission: true })).course
 }
 
-export async function validateCourseRoot(root: string): Promise<CourseValidationReport> {
+export async function validateCourseRoot(root: string, options: { sourceRoot?: string } = {}): Promise<CourseValidationReport> {
   const courseIds = (await readdir(root, { withFileTypes: true })).filter((entry) => entry.isDirectory()).map((entry) => entry.name).sort()
   if (courseIds.length === 0) throw new CourseValidationError(['no course directories found'])
-  const results = await Promise.allSettled(courseIds.map((courseId) => validateCourse(root, courseId)))
+  const results = await Promise.allSettled(courseIds.map((courseId) => validateCourse(root, courseId, options)))
   const errors = results.flatMap((result) => result.status === 'rejected' ? [result.reason instanceof Error ? result.reason.message : String(result.reason)] : [])
   if (errors.length) throw new CourseValidationError(errors)
   const reports = results.flatMap((result) => result.status === 'fulfilled' ? [result.value.report] : [])
   if (reports.length !== 1) throw new CourseValidationError(['validateCourseRoot requires exactly one course'])
   return reports[0] as CourseValidationReport
+}
+
+export async function writeCourseContentAttestation(root: string, courseId: string): Promise<CourseContentAttestation> {
+  const { course, report } = await validateCourse(root, courseId)
+  const courseRoot = resolve(root, courseId)
+  const attestation: CourseContentAttestation = {
+    schema: 'hanzi-course-content-attestation/v1',
+    courseId: course.id,
+    courseVersion: course.version,
+    sourceAggregateSha256: report.sourceAggregateSha256,
+    sourceVerificationSnapshotSha256: report.sourceVerificationSnapshotSha256,
+    courseDocumentSha256: await fileSha256(resolve(courseRoot, 'course.json')),
+    mediaManifestSha256: await fileSha256(resolve(courseRoot, 'media-manifest.json')),
+  }
+  await writeFile(resolve(courseRoot, 'course-content-attestation.json'), `${JSON.stringify(attestation, null, 2)}\n`, 'utf8')
+  return attestation
 }
 
 export function officialDeckSeeds(course: PrivateCourse): OfficialDeckSeed[] {

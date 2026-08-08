@@ -2,6 +2,7 @@ import { Type, type Static } from '@sinclair/typebox'
 
 const Id = Type.String({ minLength: 1 })
 const Text = Type.String({ minLength: 1 })
+const Sha256 = Type.String({ pattern: '^[a-f0-9]{64}$' })
 const AudioAssetIds = Type.Optional(Type.Array(Id))
 
 export const OverviewStepSchema = Type.Object({ id: Id, type: Type.Literal('OVERVIEW'), title: Text, body: Text, audioAssetIds: AudioAssetIds }, { additionalProperties: false })
@@ -44,7 +45,34 @@ export const CourseDocumentSchema = Type.Object({
   lessons: Type.Array(Type.Object({ id: Id, order: Type.Integer({ minimum: 1 }), path: Text }, { additionalProperties: false })),
   checkpoints: Type.Array(Type.Object({ id: Id, order: Type.Integer({ minimum: 1 }), path: Text }, { additionalProperties: false })),
 }, { additionalProperties: false })
-export const MediaManifestSchema = Type.Object({ assets: Type.Array(Type.Object({ id: Id, sourcePath: Text, runtimePath: Text, sha256: Type.String({ pattern: '^[a-f0-9]{64}$' }) }, { additionalProperties: false })) }, { additionalProperties: false })
+export const MediaManifestSchema = Type.Object({ sourceMappingSha256: Sha256, assets: Type.Array(Type.Object({ id: Id, sourcePath: Text, runtimePath: Text, sha256: Sha256 }, { additionalProperties: false })) }, { additionalProperties: false })
+export const SourceManifestSchema = Type.Object({
+  sourceRoot: Text,
+  aggregateSha256: Sha256,
+  selectedAssetsSha256: Sha256,
+  verificationSnapshot: Type.Object({
+    algorithm: Type.Literal('ordered-relative-path-tab-sha256-utf8-crlf-v1'),
+    sha256: Sha256,
+    orderedPaths: Type.Array(Text, { minItems: 1, uniqueItems: true }),
+  }, { additionalProperties: false }),
+  inventory: Type.Object({
+    fileCount: Type.Integer({ minimum: 1 }),
+    pdfCount: Type.Integer({ minimum: 0 }),
+    mp3Count: Type.Integer({ minimum: 0 }),
+    pageCount: Type.Integer({ minimum: 0 }),
+    audioDuration: Text,
+  }, { additionalProperties: false }),
+  selectedAssets: Type.Array(Type.Object({ sourcePath: Text, runtimePath: Text, sha256: Sha256 }, { additionalProperties: false })),
+}, { additionalProperties: false })
+export const CourseContentAttestationSchema = Type.Object({
+  schema: Type.Literal('hanzi-course-content-attestation/v1'),
+  courseId: Id,
+  courseVersion: Type.Integer({ minimum: 1 }),
+  sourceAggregateSha256: Sha256,
+  sourceVerificationSnapshotSha256: Sha256,
+  courseDocumentSha256: Sha256,
+  mediaManifestSha256: Sha256,
+}, { additionalProperties: false })
 
 export type PrivateStep = Static<typeof PrivateStepSchema>
 export type PrivateAssessmentQuestion = Static<typeof PrivateAssessmentQuestionSchema>
@@ -54,5 +82,7 @@ export type PlannedLessonSlot = Static<typeof PlannedLessonSlotSchema>
 export type CourseStage = Static<typeof CourseStageSchema>
 export type CourseDocument = Static<typeof CourseDocumentSchema>
 export type MediaManifest = Static<typeof MediaManifestSchema>
+export type SourceManifest = Static<typeof SourceManifestSchema>
+export type CourseContentAttestation = Static<typeof CourseContentAttestationSchema>
 export type PrivateCourse = { id: string; version: number; title: string; completionLessonId: string; stages: CourseStage[]; lessons: PrivateLesson[]; checkpoints: Array<{ id: string; order: number; path: string }>; audio: Array<{ id: string; runtimePath: string }> }
-export type CourseValidationReport = { courseId: string; lessonCount: number; checkpointCount: number; sourceAudioCount: number; runtimeAudioCount: number }
+export type CourseValidationReport = { courseId: string; lessonCount: number; checkpointCount: number; sourceAudioCount: number; runtimeAudioCount: number; sourceAggregateSha256: string; sourceVerificationSnapshotSha256: string }

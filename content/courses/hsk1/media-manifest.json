@@ -1,4 +1,5 @@
 {
+  "sourceMappingSha256": "6ace6816c15f3d44e911ba6eefb0eecb047d20e3b91887c207617d41ca7340f6",
   "assets": [
     { "id": "hsk1-audio-course-01-01", "sourcePath": "course-media/hsk1/course/01-01.mp3", "runtimePath": "course-media/hsk1/course/01-01.mp3", "sha256": "524d9f1faac6ed0055a305a00dff80c42ca455c655d8b0bcfc332baea638bfe1" },
     { "id": "hsk1-audio-course-01-02", "sourcePath": "course-media/hsk1/course/01-02.mp3", "runtimePath": "course-media/hsk1/course/01-02.mp3", "sha256": "95a2308641cb33f515272f2c123e3987c18a99948a525ebfcdaa6dc3d28afbb9" },
