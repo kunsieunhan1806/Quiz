@@ -52,6 +52,7 @@ type WithoutServerNow<T> = T extends unknown ? Omit<T, 'serverNow'> : never
 type CanonicalAttempt = WithoutServerNow<CourseAssessmentAttemptResponse>
 type CanonicalAnswer = WithoutServerNow<CourseAssessmentAnswerResponse>
 type CanonicalResult = WithoutServerNow<CourseAssessmentResultResponse>
+type AssessmentPublicIdIssuer = (namespace: string, ...parts: string[]) => string
 
 export class CourseAssessmentService {
   constructor(
@@ -80,6 +81,9 @@ export class CourseAssessmentService {
       : { userId, courseId, checkpointId: target.checkpointId })
     const now = this.clock.now()
     const attemptId = randomUUID()
+    // The repository may retry this callback after a serialization conflict. Keep
+    // one random mapping for the whole issuance, then persist it in the snapshot.
+    const issuePublicId = createAssessmentPublicIdIssuer()
 
     const canonical = await this.repository.transaction(async (transaction) => {
       const user = await this.repository.lockUser(transaction, userId)
@@ -122,8 +126,8 @@ export class CourseAssessmentService {
         }
       }
       const snapshot = lesson
-        ? buildAssessmentSnapshot(attemptId, lesson, course.audio)
-        : buildCheckpointAssessmentSnapshot(attemptId, checkpoint!, course.lessons, course.audio)
+        ? buildAssessmentSnapshot(attemptId, lesson, course.audio, issuePublicId)
+        : buildCheckpointAssessmentSnapshot(attemptId, checkpoint!, course.lessons, course.audio, issuePublicId)
       const attempt = await this.repository.createAssessmentAttempt(transaction, {
         id: attemptId,
         userId,
@@ -376,12 +380,13 @@ export function buildAssessmentSnapshot(
   attemptId: string,
   lesson: Pick<PrivateLesson, 'assessment'> & { id?: string; deck?: { id: string } },
   audioAssets: Array<{ id: string; runtimePath: string }> = [],
+  issuePublicId: AssessmentPublicIdIssuer = createAssessmentPublicIdIssuer(),
 ): PrivateQuestionSnapshot[] {
   return buildQuestionSnapshots(attemptId, lesson.assessment.questions.map((question) => ({
     question,
     lessonId: lesson.id ?? null,
     sourceDeckId: lesson.deck?.id ?? null,
-  })), audioAssets)
+  })), audioAssets, issuePublicId)
 }
 
 export function buildCheckpointAssessmentSnapshot(
@@ -389,13 +394,14 @@ export function buildCheckpointAssessmentSnapshot(
   checkpoint: PrivateCheckpoint,
   lessons: PrivateLesson[],
   audioAssets: Array<{ id: string; runtimePath: string }> = [],
+  issuePublicId: AssessmentPublicIdIssuer = createAssessmentPublicIdIssuer(),
 ): PrivateQuestionSnapshot[] {
   const lessonById = new Map(lessons.map((lesson) => [lesson.id, lesson]))
   return buildQuestionSnapshots(attemptId, checkpoint.questions.map((question) => ({
     question,
     lessonId: question.lessonId,
     sourceDeckId: lessonById.get(question.lessonId)?.deck.id ?? null,
-  })), audioAssets)
+  })), audioAssets, issuePublicId)
 }
 
 function buildQuestionSnapshots(
@@ -416,12 +422,13 @@ function buildQuestionSnapshots(
     sourceDeckId: string | null
   }>,
   audioAssets: Array<{ id: string; runtimePath: string }>,
+  issuePublicId: AssessmentPublicIdIssuer,
 ): PrivateQuestionSnapshot[] {
   const audioById = new Map(audioAssets.flatMap(({ id, runtimePath }) => (
     /^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(runtimePath) ? [[id, `/${runtimePath}`] as const] : []
   )))
   return inputs.map(({ question, lessonId, sourceDeckId }, index) => ({
-    id: deterministicUuid('course-assessment-question', attemptId, question.id),
+    id: issuePublicId('question', attemptId, question.id),
     index,
     sourceQuestionId: question.sourceQuestionId ?? question.id,
     lessonId,
@@ -432,9 +439,9 @@ function buildQuestionSnapshots(
       return url ? [{ id, url }] : []
     }),
     options: question.options.map((option) => ({
-      id: deterministicUuid('course-assessment-option', attemptId, question.id, option.id), sourceOptionId: option.id, text: option.text,
+      id: issuePublicId('option', attemptId, question.id, option.id), sourceOptionId: option.id, text: option.text,
     })).toSorted((left, right) => left.id.localeCompare(right.id)),
-    correctOptionId: deterministicUuid('course-assessment-option', attemptId, question.id, question.correctOptionId),
+    correctOptionId: issuePublicId('option', attemptId, question.id, question.correctOptionId),
     explanation: question.explanation,
     sourceDeckId,
     sourceCardId: question.sourceCardId,
@@ -557,6 +564,18 @@ function deterministicUuid(namespace: string, ...parts: string[]): string {
   bytes[8] = (bytes[8] & 0x3f) | 0x80
   const hex = bytes.toString('hex')
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+function createAssessmentPublicIdIssuer(): AssessmentPublicIdIssuer {
+  const issued = new Map<string, string>()
+  return (namespace, ...parts) => {
+    const key = JSON.stringify([namespace, ...parts])
+    const existing = issued.get(key)
+    if (existing) return existing
+    const id = randomUUID()
+    issued.set(key, id)
+    return id
+  }
 }
 
 function validation(field: 'selectedOptionId'): never { throw new AppError(400, 'VALIDATION_FAILED', 'Request validation failed', [{ field }]) }

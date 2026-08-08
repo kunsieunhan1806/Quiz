@@ -1,3 +1,4 @@
+import { createHash, randomUUID } from 'node:crypto'
 import { describe, expect, it } from 'vitest'
 import { assessmentPrivacyFindings, buildAssessmentSnapshot, lessonStatusForAssessmentScore, presentAssessmentAttempt, privacyAudit } from './course-assessment.js'
 
@@ -24,14 +25,22 @@ const listeningLesson = {
 }
 
 describe('course assessments', () => {
-  it('derives repeatable UUID snapshots and removes private answer material before submission', () => {
-    const first = buildAssessmentSnapshot('10000000-0000-4000-8000-000000000001', lesson)
-    const second = buildAssessmentSnapshot('10000000-0000-4000-8000-000000000001', lesson)
-    const other = buildAssessmentSnapshot('20000000-0000-4000-8000-000000000001', lesson)
+  it('issues random UUID snapshots that cannot be enumerated from public attempt and candidate source IDs', () => {
+    const attemptId = '10000000-0000-4000-8000-000000000001'
+    const first = buildAssessmentSnapshot(attemptId, lesson)
+    const second = buildAssessmentSnapshot(attemptId, lesson)
+    const candidateQuestionIds = new Set(lesson.assessment.questions.map((question) => (
+      legacyCandidateUuid('course-assessment-question', attemptId, question.id)
+    )))
+    const candidateOptionIds = new Set(lesson.assessment.questions.flatMap((question) => (
+      question.options.map((option) => legacyCandidateUuid('course-assessment-option', attemptId, question.id, option.id))
+    )))
 
-    expect(first).toEqual(second)
+    expect(first).not.toEqual(second)
     expect(first[0].id).toMatch(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/)
-    expect(first[0].id).not.toBe(other[0].id)
+    expect(candidateQuestionIds.has(first[0].id)).toBe(false)
+    expect(candidateOptionIds.has(first[0].correctOptionId)).toBe(false)
+    expect(first[0].options.every((option) => !candidateOptionIds.has(option.id))).toBe(true)
 
     const response = presentAssessmentAttempt({
       id: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1, lessonVersion: 1,
@@ -40,6 +49,17 @@ describe('course assessments', () => {
       answers: [],
     }, new Date('2026-08-08T00:00:00.000Z'))
     expect(privacyAudit(response)).toEqual([])
+  })
+
+  it('keeps one random public-ID issuance stable when the transaction callback is retried', () => {
+    const attemptId = '10000000-0000-4000-8000-000000000001'
+    const issuance = cachedRandomIssuer()
+    const first = buildAssessmentSnapshot(attemptId, lesson, [], issuance)
+    const retry = buildAssessmentSnapshot(attemptId, lesson, [], issuance)
+    const separateIssuance = buildAssessmentSnapshot(attemptId, lesson, [], cachedRandomIssuer())
+
+    expect(retry).toEqual(first)
+    expect(separateIssuance).not.toEqual(first)
   })
 
   it('detects a source deck value hidden behind an innocuous public key', () => {
@@ -109,3 +129,23 @@ describe('course assessments', () => {
     expect(lessonStatusForAssessmentScore(score)).toBe(status)
   })
 })
+
+function legacyCandidateUuid(namespace: string, ...parts: string[]): string {
+  const bytes = createHash('sha256').update(`hanzi:${namespace}:v1\0${parts.join('\0')}`).digest().subarray(0, 16)
+  bytes[6] = (bytes[6] & 0x0f) | 0x50
+  bytes[8] = (bytes[8] & 0x3f) | 0x80
+  const hex = bytes.toString('hex')
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
+}
+
+function cachedRandomIssuer(): (namespace: string, ...parts: string[]) => string {
+  const ids = new Map<string, string>()
+  return (namespace, ...parts) => {
+    const key = JSON.stringify([namespace, ...parts])
+    const current = ids.get(key)
+    if (current) return current
+    const issued = randomUUID()
+    ids.set(key, issued)
+    return issued
+  }
+}
