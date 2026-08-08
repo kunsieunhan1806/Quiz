@@ -157,6 +157,31 @@ describe('LessonPage', () => {
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
   })
 
+  it('clears a settled action error when a different route owns the reused lesson page', async () => {
+    let sessionStarts = 0
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Assessment A', 'ASSESSMENT'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 0))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return new Response(JSON.stringify({ error: { code: 'REQUEST_FAILED' } }), { status: 500, headers: { 'content-type': 'application/json' } })
+      if (path === '/api/v1/courses/course-b/lessons/lesson-b') return json(lesson('course-b', 'lesson-b', 'Lesson B'))
+      if (path === '/api/v1/courses/course-b/progress') return json(routeProgress('course-b', 'lesson-b', 4))
+      if (path === '/api/v1/study/sessions') return json(session(++sessionStarts === 1 ? sessionAId : sessionBId, useAuthStore().user!.id))
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { router, wrapper } = await mountLesson('/courses/course-a/lessons/lesson-a')
+
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+    expect(wrapper.find('[role="alert"]').exists()).toBe(true)
+
+    await router.push('/courses/course-b/lessons/lesson-b')
+    await flushPromises()
+
+    expect(wrapper.get('#lesson-title').text()).toBe('Lesson B')
+    expect(wrapper.find('[role="alert"]').exists()).toBe(false)
+  })
+
   it('keeps the main landmark labelled while the lesson is loading or retryable', async () => {
     vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify({ error: { code: 'NETWORK_ERROR' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
     const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/courses/:courseId/lessons/:lessonId', name: 'course-lesson', component: LessonPage }] })

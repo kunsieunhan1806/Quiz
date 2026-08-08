@@ -54,6 +54,7 @@ async function load(): Promise<void> {
   const request = new AbortController()
   controller = request
   pageError.value = null
+  actionError.value = null
   try {
     await store.loadLesson(courseId.value, lessonId.value, request.signal)
     try { await store.loadProgress(courseId.value, request.signal) } catch (cause) { if (cause instanceof CourseApiError && cause.code === 'COURSE_ENROLLMENT_NOT_FOUND') await store.enroll(courseId.value, request.signal); else throw cause }
