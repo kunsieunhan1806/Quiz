@@ -33,6 +33,13 @@ function boundedPositiveInteger(name: string, value: string | undefined, fallbac
   return parsed
 }
 
+function testOnlyAuthRateLimit(name: string, value: string | undefined, fallback: number, nodeEnv: string): number {
+  if (value !== undefined && nodeEnv !== 'test') {
+    throw new Error(`${name} is only supported when NODE_ENV is test`)
+  }
+  return boundedPositiveInteger(name, value, fallback)
+}
+
 export function loadEnv(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
   const jwtAccessSecret = required('JWT_ACCESS_SECRET', env.JWT_ACCESS_SECRET)
   if (jwtAccessSecret.length < 32) {
@@ -66,8 +73,8 @@ export function loadEnv(env: NodeJS.ProcessEnv = process.env): AppEnvironment {
     testDatabaseUrl: required('TEST_DATABASE_URL', env.TEST_DATABASE_URL),
     jwtAccessSecret,
     ...(studyTestClockSecret ? { studyTestClockSecret } : {}),
-    authRegisterRateLimitMax: boundedPositiveInteger('AUTH_REGISTER_RATE_LIMIT_MAX', env.AUTH_REGISTER_RATE_LIMIT_MAX, 5),
-    authRefreshRateLimitMax: boundedPositiveInteger('AUTH_REFRESH_RATE_LIMIT_MAX', env.AUTH_REFRESH_RATE_LIMIT_MAX, 10),
+    authRegisterRateLimitMax: testOnlyAuthRateLimit('AUTH_REGISTER_RATE_LIMIT_MAX', env.AUTH_REGISTER_RATE_LIMIT_MAX, 5, nodeEnv),
+    authRefreshRateLimitMax: testOnlyAuthRateLimit('AUTH_REFRESH_RATE_LIMIT_MAX', env.AUTH_REFRESH_RATE_LIMIT_MAX, 10, nodeEnv),
     port: port('PORT', env.PORT, 3000),
     webPort: port('WEB_PORT', env.WEB_PORT, 8080),
     nodeEnv,

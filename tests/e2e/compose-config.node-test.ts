@@ -42,3 +42,11 @@ test('raises auth budgets only in the isolated E2E stack', () => {
   assert.match(isolated, /AUTH_REGISTER_RATE_LIMIT_MAX:\s*'10'/u)
   assert.match(isolated, /AUTH_REFRESH_RATE_LIMIT_MAX:\s*'20'/u)
 })
+
+test('keeps the login route on its independent five-attempt boundary', () => {
+  const routes = readFileSync(new URL('../../apps/api/src/modules/auth/auth.routes.ts', import.meta.url), 'utf8')
+  const loginRoute = routes.match(/app\.post\('\/api\/v1\/auth\/login',[\s\S]*?\n\s{2}\}\)/u)?.[0]
+  assert.ok(loginRoute, 'login route must remain registered')
+  assert.match(loginRoute, /rateLimit:\s*\{\s*max:\s*5,\s*timeWindow:\s*'15 minutes'\s*\}/u)
+  assert.doesNotMatch(loginRoute, /registerRateLimitMax|refreshRateLimitMax/u)
+})

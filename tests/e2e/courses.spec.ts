@@ -68,11 +68,42 @@ test('HSK course: preserves public learner progress, offline sync, and account i
     await learner.reload()
     await expect(learner.getByRole('button', { name: 'Từ vựng chào hỏi' })).toHaveAttribute('aria-current', 'step')
     await learner.getByRole('button', { name: 'Hội thoại và nghe' }).click()
-    await learner.getByRole('button', { name: 'Bản chép lời' }).click()
-    await learner.getByTestId('toggle-pinyin').click()
-    const audioRequest = learner.waitForRequest((request) => new URL(request.url()).pathname === '/course-media/hsk1/course/01-01.mp3')
+    const transcriptToggle = learner.getByRole('button', { name: 'Bản chép lời' })
+    const transcript = learner.locator('.transcript')
+    await expect(transcriptToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(transcript).toBeVisible()
+    await transcriptToggle.click()
+    await expect(transcriptToggle).toHaveAttribute('aria-expanded', 'false')
+    await expect(transcript).toHaveCount(0)
+    await transcriptToggle.click()
+    await expect(transcriptToggle).toHaveAttribute('aria-expanded', 'true')
+    await expect(transcript).toBeVisible()
+
+    const pinyinToggle = learner.getByTestId('toggle-pinyin')
+    const pinyinLines = learner.locator('[lang="zh-Latn-pinyin"]')
+    await expect(pinyinToggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(pinyinLines.first()).toBeVisible()
+    await pinyinToggle.click()
+    await expect(pinyinToggle).toHaveAttribute('aria-pressed', 'false')
+    await expect(pinyinLines).toHaveCount(0)
+    await pinyinToggle.click()
+    await expect(pinyinToggle).toHaveAttribute('aria-pressed', 'true')
+    await expect(pinyinLines.first()).toBeVisible()
+
+    const appOrigin = new URL(learner.url()).origin
+    const audioResponse = learner.waitForResponse((response) => {
+      const url = new URL(response.url())
+      return url.origin === appOrigin
+        && url.pathname === '/course-media/hsk1/course/01-01.mp3'
+        && response.request().method() === 'GET'
+    })
     await learner.getByRole('button', { name: 'Phát âm thanh' }).click()
-    await audioRequest
+    const response = await audioResponse
+    expect([200, 206]).toContain(response.status())
+    expect(response.ok()).toBe(true)
+    const contentType = response.headers()['content-type']
+    if (contentType) expect(contentType).toMatch(/^audio\/(?:mpeg|mp3)(?:;|$)/iu)
+    await expect(learner.getByRole('alert')).toHaveCount(0)
 
     await learner.getByRole('button', { name: 'Phát âm và luyện viết' }).click()
     await learner.getByRole('button', { name: 'Luyện viết 你' }).click()

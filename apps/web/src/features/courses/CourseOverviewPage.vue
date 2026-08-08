@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { RouterLink, useRoute } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'
+import { CourseApiError } from './course.api'
 import { CourseContextInvalidated, useCourseStore } from './course.store'
 
 const route = useRoute()
@@ -18,7 +19,7 @@ async function load(): Promise<void> {
   const request = new AbortController()
   controller = request
   pageError.value = null
-  try { await store.loadCourse(courseId.value, request.signal); try { await store.loadProgress(courseId.value, request.signal) } catch { /* A learner can view a course before enrolling. */ } } catch (cause) {
+  try { await store.loadCourse(courseId.value, request.signal); try { await store.loadProgress(courseId.value, request.signal) } catch (cause) { if (!(cause instanceof CourseApiError && cause.code === 'COURSE_ENROLLMENT_NOT_FOUND')) throw cause } } catch (cause) {
     if (alive && !request.signal.aborted && !(cause instanceof CourseContextInvalidated)) pageError.value = 'Không thể tải lộ trình khóa học. Vui lòng thử lại.'
   }
 }

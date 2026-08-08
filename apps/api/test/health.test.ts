@@ -45,13 +45,25 @@ describe('loadEnv', () => {
     })).toThrow('JWT_ACCESS_SECRET must be a securely generated value')
   })
 
-  it('keeps production auth budgets by default and accepts bounded isolated overrides', () => {
-    expect(loadEnv(validEnv)).toMatchObject({
+  it.each(['production', 'development'])('keeps auth budgets at 5/10 by default in %s', (nodeEnv) => {
+    expect(loadEnv({ ...validEnv, NODE_ENV: nodeEnv })).toMatchObject({
       authRegisterRateLimitMax: 5,
       authRefreshRateLimitMax: 10,
     })
+  })
+
+  it.each(['production', 'development'])('rejects auth budget overrides in %s', (nodeEnv) => {
+    expect(() => loadEnv({ ...validEnv, NODE_ENV: nodeEnv, AUTH_REGISTER_RATE_LIMIT_MAX: '10' }))
+      .toThrow('AUTH_REGISTER_RATE_LIMIT_MAX is only supported when NODE_ENV is test')
+    expect(() => loadEnv({ ...validEnv, NODE_ENV: nodeEnv, AUTH_REFRESH_RATE_LIMIT_MAX: '20' }))
+      .toThrow('AUTH_REFRESH_RATE_LIMIT_MAX is only supported when NODE_ENV is test')
+  })
+
+  it('accepts bounded auth budget overrides only in the isolated test environment', () => {
     expect(loadEnv({
       ...validEnv,
+      NODE_ENV: 'test',
+      STUDY_TEST_CLOCK_SECRET: 'unit-test-clock-secret-with-at-least-32-characters',
       AUTH_REGISTER_RATE_LIMIT_MAX: '10',
       AUTH_REFRESH_RATE_LIMIT_MAX: '20',
     })).toMatchObject({
@@ -61,9 +73,10 @@ describe('loadEnv', () => {
   })
 
   it.each(['0', '-1', '1.5', '101', 'many'])('rejects invalid auth rate-limit override %s', (value) => {
-    expect(() => loadEnv({ ...validEnv, AUTH_REGISTER_RATE_LIMIT_MAX: value }))
+    const testEnv = { ...validEnv, NODE_ENV: 'test', STUDY_TEST_CLOCK_SECRET: 'unit-test-clock-secret-with-at-least-32-characters' }
+    expect(() => loadEnv({ ...testEnv, AUTH_REGISTER_RATE_LIMIT_MAX: value }))
       .toThrow('AUTH_REGISTER_RATE_LIMIT_MAX must be an integer between 1 and 100')
-    expect(() => loadEnv({ ...validEnv, AUTH_REFRESH_RATE_LIMIT_MAX: value }))
+    expect(() => loadEnv({ ...testEnv, AUTH_REFRESH_RATE_LIMIT_MAX: value }))
       .toThrow('AUTH_REFRESH_RATE_LIMIT_MAX must be an integer between 1 and 100')
   })
 })

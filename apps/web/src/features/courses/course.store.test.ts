@@ -62,6 +62,20 @@ describe('course store', () => {
     expect(store.progress).toBeNull()
   })
 
+  it('does not publish a pending progress failure after the authenticated user changes', async () => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    const request = store.loadProgress('hsk1').catch(() => undefined)
+
+    useAuthStore().user = { ...user, id: '10000000-0000-4000-8000-000000000002' }
+    pending.resolve(new Response(JSON.stringify({ error: { code: 'INTERNAL', message: 'private backend failure', requestId: 'request-1' } }), { status: 500, headers: { 'content-type': 'application/json' } }))
+    await request
+
+    expect(store.progress).toBeNull()
+    expect(store.error).toBeNull()
+  })
+
   it('publishes only the newest same-user progress response when requests resolve inverted', async () => {
     const older = deferred<Response>(); const newer = deferred<Response>()
     vi.mocked(fetch).mockReturnValueOnce(older.promise).mockReturnValueOnce(newer.promise)

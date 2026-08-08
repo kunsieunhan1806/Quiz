@@ -97,11 +97,11 @@ docker compose --project-name hanzi-e2e --file compose.test.yaml down -v --remov
 
 Deterministic study time is available only inside this isolated E2E stack through a request-scoped test facility. It is not a production route or user-facing setting; its environment gate remains private to the test configuration.
 
-## Study controls and speech fallback
-
 ## HSK 1 course content
 
 Course content is read-only, versioned repository data in `content/courses`; validate it before a production build with `npm run validate:course-content`. The API loads that content only from its bundled runtime image, while the browser serves its bundled MP3 files from `/course-media`. Lesson progress is account-scoped and queues a completed step only after an existing authenticated lesson is available; a temporary offline save shows a pending-sync state and flushes after reconnecting. It does not support an offline first load.
+
+## Study controls and speech fallback
 
 Flashcard and due-review pages support these shortcuts:
 
