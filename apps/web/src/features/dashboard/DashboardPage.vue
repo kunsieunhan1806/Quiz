@@ -31,12 +31,16 @@ const isZero = computed(() => {
     && value.attemptsLastSevenDays === 0
     && value.recentDecks.length === 0)
 })
-const courseResume = computed<CourseProgressResponse | null>(() => auth.isAuthenticated ? courses.progress : null)
-const resumeLessonId = computed(() => courseResume.value?.enrollment.currentLessonId
-  ?? courseResume.value?.lessons.find((lesson) => lesson.status === 'IN_PROGRESS')?.lessonId
-  ?? 'hsk1-lesson-01')
-const resumeLessonNumber = computed(() => Number(resumeLessonId.value.match(/(\d+)$/)?.[1] ?? 1))
-const resumeLessonStatus = computed(() => courseResume.value?.lessons.find((lesson) => lesson.lessonId === resumeLessonId.value)?.status)
+const courseResume = computed<CourseProgressResponse | null>(() => auth.isAuthenticated && courses.progress?.courseId === 'hsk1' ? courses.progress : null)
+const resumeLesson = computed(() => {
+  const value = courseResume.value
+  const cursor = value?.enrollment.currentLessonId
+  return cursor ? value.lessons.find((lesson) => lesson.lessonId === cursor) ?? null : null
+})
+const resumeLessonNumber = computed(() => Number(resumeLesson.value?.lessonId.match(/(\d+)$/)?.[1] ?? 0))
+const resumeTarget = computed(() => resumeLesson.value
+  ? { name: 'course-lesson', params: { courseId: courseResume.value!.courseId, lessonId: resumeLesson.value.lessonId } }
+  : { name: 'course-overview', params: { courseId: courseResume.value!.courseId } })
 
 function barHeight(point: SevenDayPoint): string {
   if (point.studiedMinutes === 0) return '0%'
@@ -64,6 +68,7 @@ async function load(): Promise<void> {
     progressController?.abort(new DOMException('Dashboard progress refreshed', 'AbortError'))
     const courseRequest = new AbortController()
     progressController = courseRequest
+    courses.clearProgress('hsk1')
     void courses.loadProgress('hsk1', courseRequest.signal)
       .catch(() => undefined)
       .finally(() => { if (progressController === courseRequest) progressController = null })
@@ -185,12 +190,13 @@ onBeforeUnmount(() => {
         <HCard v-if="courseResume" class="dashboard__course" aria-labelledby="continue-course-title">
           <p class="dashboard__eyebrow">Tiếp tục học</p>
           <h2 id="continue-course-title">HSK 1</h2>
-          <p>Bài {{ resumeLessonNumber }} đang chờ bạn quay lại.</p>
-          <p v-if="resumeLessonStatus === 'MASTERED'">Nắm vững</p>
+          <p v-if="resumeLesson">Bài {{ resumeLessonNumber }} đang chờ bạn quay lại.</p>
+          <p v-else>Xem lại lộ trình khóa học.</p>
+          <p v-if="resumeLesson?.status === 'MASTERED'">Nắm vững</p>
           <RouterLink
             data-testid="continue-course"
-            :to="{ name: 'course-lesson', params: { courseId: courseResume.courseId, lessonId: resumeLessonId } }"
-          >Tiếp tục Bài {{ resumeLessonNumber }} <span aria-hidden="true">→</span></RouterLink>
+            :to="resumeTarget"
+          ><template v-if="resumeLesson">Tiếp tục Bài {{ resumeLessonNumber }}</template><template v-else>Mở lộ trình</template> <span aria-hidden="true">→</span></RouterLink>
         </HCard>
       </div>
     </template>

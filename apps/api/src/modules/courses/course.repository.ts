@@ -110,12 +110,19 @@ export class CourseRepository {
       where: { userId_courseId: { userId, courseId } },
     })
     if (!enrollment) return null
-    const lessons = await this.client.lessonProgress.findMany({
-      where: { userId, courseId },
-      orderBy: { lessonId: 'asc' },
-      include: { steps: { orderBy: { stepId: 'asc' } } },
-    })
-    return { ...enrollment, lessons }
+    const [lessons, checkpointAttempts] = await Promise.all([
+      this.client.lessonProgress.findMany({
+        where: { userId, courseId },
+        orderBy: { lessonId: 'asc' },
+        include: { steps: { orderBy: { stepId: 'asc' } } },
+      }),
+      this.client.courseAssessmentAttempt.findMany({
+        where: { userId, courseId, kind: 'CHECKPOINT' },
+        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, checkpointId: true, status: true, score: true, startedAt: true, submittedAt: true },
+      }),
+    ])
+    return { ...enrollment, lessons, checkpointAttempts }
   }
 
   async findProgressInTransaction(transaction: Prisma.TransactionClient, userId: string, courseId: string) {
@@ -123,12 +130,32 @@ export class CourseRepository {
       where: { userId_courseId: { userId, courseId } },
     })
     if (!enrollment) return null
-    const lessons = await transaction.lessonProgress.findMany({
-      where: { userId, courseId },
-      orderBy: { lessonId: 'asc' },
-      include: { steps: { orderBy: { stepId: 'asc' } } },
+    const [lessons, checkpointAttempts] = await Promise.all([
+      transaction.lessonProgress.findMany({
+        where: { userId, courseId },
+        orderBy: { lessonId: 'asc' },
+        include: { steps: { orderBy: { stepId: 'asc' } } },
+      }),
+      transaction.courseAssessmentAttempt.findMany({
+        where: { userId, courseId, kind: 'CHECKPOINT' },
+        orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+        select: { id: true, checkpointId: true, status: true, score: true, startedAt: true, submittedAt: true },
+      }),
+    ])
+    return { ...enrollment, lessons, checkpointAttempts }
+  }
+
+  findCheckpointAttemptsThrough(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    courseId: string,
+    through: Date,
+  ) {
+    return transaction.courseAssessmentAttempt.findMany({
+      where: { userId, courseId, kind: 'CHECKPOINT', startedAt: { lte: through } },
+      orderBy: [{ startedAt: 'desc' }, { id: 'desc' }],
+      select: { id: true, checkpointId: true, status: true, score: true, startedAt: true, submittedAt: true },
     })
-    return { ...enrollment, lessons }
   }
 
   createEnrollment(

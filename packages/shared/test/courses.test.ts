@@ -75,7 +75,7 @@ describe('course public response contracts', () => {
   it('accepts catalog, detail, and progress data without undeclared fields', () => {
     const catalog = { courses: [{ id: 'hsk1', version: 1, title: 'HSK 1', lessonCount: 1 }] }
     const detail = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', description: 'A first HSK lesson.' }], stages: [{ id: 'foundation', order: 1, titleVi: 'Nền tảng', lessons: [{ id: 'hsk1-lesson-01', order: 1, titleZh: '你好', titleVi: 'Xin chào', available: true }], }], checkpoints: [] }
-    const progress = { courseId: 'hsk1', courseVersion: 1, enrollment: { id: attemptId, status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: 'hsk1-lesson-01-step-overview', startedAt: instant, completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-01-step-overview', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: instant, completedAt: null, steps: [] }], serverNow: instant }
+    const progress = { courseId: 'hsk1', courseVersion: 1, enrollment: { id: attemptId, status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: 'hsk1-lesson-01-step-overview', startedAt: instant, completedAt: null }, lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-01-step-overview', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: instant, completedAt: null, steps: [] }], checkpoints: [{ checkpointId: 'hsk1-checkpoint-01', state: 'NOT_STARTED', latestScore: null, bestScore: null, attemptCount: 0, latestSubmittedAttemptId: null, latestStartedAt: null, latestSubmittedAt: null }], serverNow: instant }
     const checkpointDetail = {
       ...detail,
       checkpoints: [{
@@ -93,6 +93,10 @@ describe('course public response contracts', () => {
     })).toBe(false)
     expect(Value.Check(CourseProgressResponse, progress)).toBe(true)
     expect(Value.Check(CourseProgressResponse, { ...progress, sourcePath: 'content/courses/hsk1' })).toBe(false)
+    expect(Value.Check(CourseProgressResponse, {
+      ...progress,
+      checkpoints: [{ ...progress.checkpoints[0], questionSnapshot: [{ correctOptionId: optionId }] }],
+    })).toBe(false)
   })
 
   it('accepts public lesson data and rejects answer leakage', () => {
@@ -140,6 +144,24 @@ describe('course public response contracts', () => {
     }
     expect(Value.Check(CourseAssessmentAttemptResponse, attempt)).toBe(true)
     expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, questions: [{ ...attempt.questions[0], explanation: 'private' }] })).toBe(false)
+  })
+
+  it.each([
+    ['LESSON', null, null],
+    ['LESSON', 'hsk1-lesson-01', 'hsk1-checkpoint-01'],
+    ['LESSON', null, 'hsk1-checkpoint-01'],
+    ['CHECKPOINT', null, null],
+    ['CHECKPOINT', 'hsk1-lesson-01', 'hsk1-checkpoint-01'],
+    ['CHECKPOINT', 'hsk1-lesson-01', null],
+  ] as const)('rejects a %s attempt with mismatched targets', (kind, lessonId, checkpointId) => {
+    const attempt = {
+      attemptId, courseId: 'hsk1', courseVersion: 1, lessonId, checkpointId, kind,
+      status: 'IN_PROGRESS', revision: 0, startedAt: instant, submittedAt: null,
+      questions: [{ id: questionId, index: 0, kind: 'READING', prompt: 'Choose.', audio: [], options: [{ id: optionId, text: 'A' }, { id: '00000000-0000-4000-8000-000000000006', text: 'B' }], selectedOptionId: null, revision: 0 }],
+      serverNow: instant,
+    }
+
+    expect(Value.Check(CourseAssessmentAttemptResponse, attempt)).toBe(false)
   })
 
   it('reveals answer feedback only in the submitted assessment result', () => {

@@ -60,7 +60,7 @@ describe('course enrollment and progress API', () => {
     expect(repeated.statusCode, repeated.body).toBe(201)
     expect(repeated.json().enrollment.id).toBe(first.json().enrollment.id)
     expect(first.json()).toMatchObject({
-      courseId, courseVersion: 1,
+      courseId, courseVersion: 4,
       enrollment: {
         status: 'IN_PROGRESS', currentLessonId: lessonId, currentStepId: overviewStepId, completedAt: null,
       },
@@ -101,6 +101,72 @@ describe('course enrollment and progress API', () => {
       expectedRevision: 0, completed: false, state: {},
     })
     expectApiError(stale, 409, 'COURSE_PROGRESS_STALE')
+  })
+
+  it('normalizes a pre-checkpoint idempotency outcome before replaying the current response contract', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance, 'course-legacy-replay')
+    await enroll(instance, learner.accessToken)
+    const firstKey = randomUUID()
+    const replayKey = randomUUID()
+    const input = { expectedRevision: 0, completed: true, state: { position: 1 } }
+    const first = await saveStep(instance, learner.accessToken, overviewStepId, firstKey, input)
+    expect(first.statusCode, first.body).toBe(200)
+    const legacyOutcome = first.json() as Record<string, unknown>
+    delete legacyOutcome.checkpoints
+    const cutoff = new Date(String(legacyOutcome.serverNow))
+    const at = (offsetMilliseconds: number) => new Date(cutoff.getTime() + offsetMilliseconds)
+    const submittedBefore = randomUUID()
+    const openBefore = randomUUID()
+    const needsReviewBefore = randomUUID()
+    await prisma.courseAssessmentAttempt.createMany({ data: [
+      {
+        id: submittedBefore, userId: learner.id, courseId, courseVersion: 4, lessonVersion: null, lessonId: null,
+        checkpointId: 'hsk1-checkpoint-01', kind: 'CHECKPOINT', status: 'SUBMITTED', questionSnapshot: [],
+        resultSnapshot: { attemptId: submittedBefore, status: 'SUBMITTED', score: 80 }, score: 80, revision: 1,
+        startedAt: at(-3_000), submittedAt: at(-2_000),
+      },
+      {
+        id: openBefore, userId: learner.id, courseId, courseVersion: 4, lessonVersion: null, lessonId: null,
+        checkpointId: 'hsk1-checkpoint-01', kind: 'CHECKPOINT', status: 'IN_PROGRESS', questionSnapshot: [], revision: 0,
+        startedAt: at(-1_000), submittedAt: null,
+      },
+      {
+        id: needsReviewBefore, userId: learner.id, courseId, courseVersion: 4, lessonVersion: null, lessonId: null,
+        checkpointId: 'hsk1-checkpoint-02', kind: 'CHECKPOINT', status: 'SUBMITTED', questionSnapshot: [],
+        resultSnapshot: { attemptId: needsReviewBefore, status: 'SUBMITTED', score: 69 }, score: 69, revision: 1,
+        startedAt: at(-1_500), submittedAt: at(-500),
+      },
+      {
+        userId: learner.id, courseId, courseVersion: 4, lessonVersion: null, lessonId: null,
+        checkpointId: 'hsk1-checkpoint-03', kind: 'CHECKPOINT', status: 'SUBMITTED', questionSnapshot: [],
+        resultSnapshot: { status: 'SUBMITTED', score: 100 }, score: 100, revision: 1,
+        startedAt: at(1_000), submittedAt: at(2_000),
+      },
+    ] })
+    const firstMutation = await prisma.courseProgressMutation.findUniqueOrThrow({
+      where: { userId_idempotencyKey: { userId: learner.id, idempotencyKey: firstKey.toLowerCase() } },
+    })
+    await prisma.courseProgressMutation.create({
+      data: {
+        userId: learner.id,
+        lessonProgressId: firstMutation.lessonProgressId,
+        stepId: firstMutation.stepId,
+        idempotencyKey: replayKey.toLowerCase(),
+        requestHash: firstMutation.requestHash,
+        canonicalStatus: 200,
+        canonicalOutcome: legacyOutcome,
+      },
+    })
+
+    const replay = await saveStep(instance, learner.accessToken, overviewStepId, replayKey, input)
+
+    expect(replay.statusCode, replay.body).toBe(200)
+    expect(replay.json().checkpoints).toEqual([
+      { checkpointId: 'hsk1-checkpoint-01', state: 'IN_PROGRESS', latestScore: 80, bestScore: 80, attemptCount: 1, latestSubmittedAttemptId: submittedBefore, latestStartedAt: at(-1_000).toISOString(), latestSubmittedAt: at(-2_000).toISOString() },
+      { checkpointId: 'hsk1-checkpoint-02', state: 'NEEDS_REVIEW', latestScore: 69, bestScore: 69, attemptCount: 1, latestSubmittedAttemptId: needsReviewBefore, latestStartedAt: at(-1_500).toISOString(), latestSubmittedAt: at(-500).toISOString() },
+      { checkpointId: 'hsk1-checkpoint-03', state: 'NOT_STARTED', latestScore: null, bestScore: null, attemptCount: 0, latestSubmittedAttemptId: null, latestStartedAt: null, latestSubmittedAt: null },
+    ])
   })
 
   it('fails closed for a second user and rejects removed identifiers before writing', async () => {
@@ -269,6 +335,63 @@ describe('course enrollment and progress API', () => {
     expectApiError(downgrade, 409, 'COURSE_VERSION_UNAVAILABLE')
     expect((await prisma.courseEnrollment.findUniqueOrThrow({ where: { userId_courseId: { userId: newerLearner.id, courseId } } })).courseVersion).toBe(3)
   })
+
+  it('projects checkpoint progress in course order from only the authenticated learner submitted attempts', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance, 'checkpoint-progress-owner')
+    const other = await registerLearner(instance, 'checkpoint-progress-other')
+    await enroll(instance, learner.accessToken)
+    await enroll(instance, other.accessToken)
+
+    const empty = await instance.inject({ method: 'GET', url: `/api/v1/courses/${courseId}/progress`, headers: auth(learner.accessToken) })
+    expect(empty.statusCode, empty.body).toBe(200)
+    expect(empty.json().checkpoints).toEqual([
+      { checkpointId: 'hsk1-checkpoint-01', state: 'NOT_STARTED', latestScore: null, bestScore: null, attemptCount: 0, latestSubmittedAttemptId: null, latestStartedAt: null, latestSubmittedAt: null },
+      { checkpointId: 'hsk1-checkpoint-02', state: 'NOT_STARTED', latestScore: null, bestScore: null, attemptCount: 0, latestSubmittedAttemptId: null, latestStartedAt: null, latestSubmittedAt: null },
+      { checkpointId: 'hsk1-checkpoint-03', state: 'NOT_STARTED', latestScore: null, bestScore: null, attemptCount: 0, latestSubmittedAttemptId: null, latestStartedAt: null, latestSubmittedAt: null },
+    ])
+
+    const submitted = async (userId: string, checkpointId: string, score: number, at: string, scopedCourseId = courseId) => {
+      const id = randomUUID()
+      await prisma.courseAssessmentAttempt.create({ data: {
+        id, userId, courseId: scopedCourseId, courseVersion: 1, lessonVersion: null, lessonId: null, checkpointId,
+        kind: 'CHECKPOINT', status: 'SUBMITTED', questionSnapshot: [],
+        resultSnapshot: { attemptId: id, status: 'SUBMITTED', score }, score, revision: 1,
+        startedAt: new Date(at), submittedAt: new Date(at),
+      } })
+      return id
+    }
+    const checkpointOneFirst = await submitted(learner.id, 'hsk1-checkpoint-01', 69, '2026-08-08T01:00:00.000Z')
+    const checkpointOneLatest = await submitted(learner.id, 'hsk1-checkpoint-01', 80, '2026-08-08T02:00:00.000Z')
+    await prisma.courseAssessmentAttempt.create({ data: {
+      userId: learner.id, courseId, courseVersion: 1, lessonVersion: null, lessonId: null,
+      checkpointId: 'hsk1-checkpoint-01', kind: 'CHECKPOINT', status: 'IN_PROGRESS',
+      questionSnapshot: [], revision: 0, startedAt: new Date('2026-08-08T03:00:00.000Z'),
+    } })
+    const needsReview = await submitted(learner.id, 'hsk1-checkpoint-02', 69, '2026-08-08T04:00:00.000Z')
+    const completed = await submitted(learner.id, 'hsk1-checkpoint-03', 70, '2026-08-08T05:00:00.000Z')
+    await submitted(other.id, 'hsk1-checkpoint-01', 100, '2026-08-08T06:00:00.000Z')
+    await submitted(learner.id, 'hsk1-checkpoint-01', 100, '2026-08-08T07:00:00.000Z', 'other-course')
+
+    const progress = await instance.inject({ method: 'GET', url: `/api/v1/courses/${courseId}/progress`, headers: auth(learner.accessToken) })
+    expect(progress.statusCode, progress.body).toBe(200)
+    expect(progress.json().checkpoints).toEqual([
+      { checkpointId: 'hsk1-checkpoint-01', state: 'IN_PROGRESS', latestScore: 80, bestScore: 80, attemptCount: 2, latestSubmittedAttemptId: checkpointOneLatest, latestStartedAt: '2026-08-08T03:00:00.000Z', latestSubmittedAt: '2026-08-08T02:00:00.000Z' },
+      { checkpointId: 'hsk1-checkpoint-02', state: 'NEEDS_REVIEW', latestScore: 69, bestScore: 69, attemptCount: 1, latestSubmittedAttemptId: needsReview, latestStartedAt: '2026-08-08T04:00:00.000Z', latestSubmittedAt: '2026-08-08T04:00:00.000Z' },
+      { checkpointId: 'hsk1-checkpoint-03', state: 'COMPLETED', latestScore: 70, bestScore: 70, attemptCount: 1, latestSubmittedAttemptId: completed, latestStartedAt: '2026-08-08T05:00:00.000Z', latestSubmittedAt: '2026-08-08T05:00:00.000Z' },
+    ])
+    expect(JSON.stringify(progress.json().checkpoints)).not.toMatch(/questionSnapshot|resultSnapshot|answer|correct|explanation|source/i)
+    expect(checkpointOneFirst).not.toBe(checkpointOneLatest)
+
+    const mastered = await submitted(learner.id, 'hsk1-checkpoint-03', 80, '2026-08-08T08:00:00.000Z')
+    const refreshed = await instance.inject({ method: 'GET', url: `/api/v1/courses/${courseId}/progress`, headers: auth(learner.accessToken) })
+    expect(refreshed.statusCode, refreshed.body).toBe(200)
+    expect(refreshed.json().checkpoints[2]).toEqual({
+      checkpointId: 'hsk1-checkpoint-03', state: 'MASTERED', latestScore: 80, bestScore: 80,
+      attemptCount: 2, latestSubmittedAttemptId: mastered,
+      latestStartedAt: '2026-08-08T08:00:00.000Z', latestSubmittedAt: '2026-08-08T08:00:00.000Z',
+    })
+  })
 })
 
 async function twoLessonProvider(): Promise<CourseContentProvider> {
@@ -285,6 +408,7 @@ async function mutableTwoLessonProvider(): Promise<{
   const first = loaded.lessons[0]!
   const second = cloneLesson(first, 'hsk1-lesson-02', 2)
   const course: PrivateCourse = { ...loaded, lessons: [first, second] }
+  course.version = 1
   for (const lesson of course.lessons) (lesson as typeof lesson & { version: number }).version = 1
   const provider: CourseContentProvider = {
     listCourses: () => [{ id: course.id, version: course.version, title: course.title, lessonCount: course.lessons.length }],

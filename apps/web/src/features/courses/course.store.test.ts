@@ -1,10 +1,18 @@
 import { createPinia, setActivePinia } from 'pinia'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useAuthStore } from '../auth/auth.store'
+import { studyApi } from '../study/study.api'
+import { courseApi } from './course.api'
 import { useCourseStore } from './course.store'
 
 const user = { id: '10000000-0000-4000-8000-000000000001', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Ho_Chi_Minh' }
 const course = { courseId: 'hsk1', version: 1, title: 'HSK 1', lessons: [], checkpoints: [] }
+const courseProgress = {
+  courseId: 'hsk1', courseVersion: 1,
+  enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: null, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
+  lessons: [], checkpoints: [], serverNow: '2026-08-08T00:00:00.000Z',
+}
+const courseSession = { id: '40000000-0000-4000-8000-000000000001', userId: user.id, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 }
 
 function deferred<T>() {
   let resolve!: (value: T) => void
@@ -17,6 +25,14 @@ const assessmentAttempt = (lessonId: string, attemptId: string) => ({
   attemptId, courseId: 'hsk1', courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
   startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [], serverNow: '2026-08-08T00:00:00.000Z',
 })
+const checkpointAttempt = (checkpointId: string, attemptId: string) => ({
+  attemptId, courseId: 'hsk1', courseVersion: 1, lessonId: null, checkpointId, kind: 'CHECKPOINT', status: 'IN_PROGRESS', revision: 0,
+  startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [], serverNow: '2026-08-08T00:00:00.000Z',
+})
+const assessmentResult = (attemptId: string) => ({
+  attemptId, status: 'SUBMITTED', score: 80, lessonStatus: 'MASTERED', submittedAt: '2026-08-08T00:01:00.000Z',
+  questions: [], serverNow: '2026-08-08T00:01:00.000Z',
+})
 
 describe('course store', () => {
   beforeEach(() => {
@@ -25,7 +41,7 @@ describe('course store', () => {
     vi.stubGlobal('fetch', vi.fn())
     localStorage.clear()
   })
-  afterEach(() => vi.unstubAllGlobals())
+  afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals() })
 
   it('clears in-memory course state and aborts old requests on logout', async () => {
     const pending = deferred<Response>()
@@ -40,6 +56,53 @@ describe('course store', () => {
 
     expect(signal?.aborted).toBe(true)
     expect(store.course).toBeNull()
+  })
+
+  it.each([
+    ['course load', 'resolve'], ['course load', 'reject'],
+    ['auto-enroll', 'resolve'], ['auto-enroll', 'reject'],
+    ['session start', 'resolve'], ['session start', 'reject'],
+  ] as const)('does not publish an aborted route-owned %s after late %s', async (operation, settlement) => {
+    const pending = deferred<typeof course | typeof courseProgress | typeof courseSession>()
+    if (operation === 'course load') vi.spyOn(courseApi, 'get').mockReturnValue(pending.promise as never)
+    else if (operation === 'auto-enroll') vi.spyOn(courseApi, 'enroll').mockReturnValue(pending.promise as never)
+    else vi.spyOn(studyApi, 'startSession').mockReturnValue(pending.promise as never)
+    const store = useCourseStore()
+    const controller = new AbortController()
+    const request = operation === 'course load'
+      ? store.loadCourse('hsk1', controller.signal)
+      : operation === 'auto-enroll'
+        ? store.enroll('hsk1', controller.signal)
+        : store.startCourseSession(controller.signal)
+
+    controller.abort(new DOMException('Route replaced', 'AbortError'))
+    if (settlement === 'resolve') {
+      const body = operation === 'course load' ? course : operation === 'auto-enroll' ? courseProgress : courseSession
+      pending.resolve(body)
+    } else pending.reject(new Error('late private failure'))
+
+    await expect(request).rejects.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.course).toBeNull()
+    expect(store.progress).toBeNull()
+    expect(store.courseSession).toBeNull()
+    expect(store.error).toBeNull()
+  })
+
+  it.each(['course load', 'progress load', 'auto-enroll'] as const)('rejects a mismatched course identity from %s before publication', async (operation) => {
+    const body = operation === 'course load'
+      ? { ...course, courseId: 'other-course' }
+      : { ...courseProgress, courseId: 'other-course' }
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+    const request = operation === 'course load'
+      ? store.loadCourse('hsk1')
+      : operation === 'progress load'
+        ? store.loadProgress('hsk1')
+        : store.enroll('hsk1')
+
+    await expect(request).rejects.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.course).toBeNull()
+    expect(store.progress).toBeNull()
   })
 
   it('enqueues a progress-only operation when an online save cannot reach the server', async () => {
@@ -258,6 +321,78 @@ describe('course store', () => {
     expect(outcome).toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
     expect(store.assessment).toEqual(newAttempt)
     expect(store.loading).toBe(false)
+    expect(store.error).toBeNull()
+  })
+
+  it('starts a checkpoint through its target API and publishes only an exact checkpoint response', async () => {
+    const started = checkpointAttempt('hsk1-checkpoint-03', '50000000-0000-4000-8000-000000000003')
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(started), { status: 201, headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+
+    await expect(store.startCheckpointAssessment('hsk1', 'hsk1-checkpoint-03')).resolves.toEqual(started)
+
+    expect(String(vi.mocked(fetch).mock.calls[0]?.[0])).toBe('/api/v1/courses/hsk1/checkpoints/hsk1-checkpoint-03/assessments')
+    expect(store.assessment).toEqual(started)
+  })
+
+  it.each([
+    { courseId: 'other-course', kind: 'CHECKPOINT', checkpointId: 'hsk1-checkpoint-03', lessonId: null },
+    { courseId: 'hsk1', kind: 'LESSON', checkpointId: null, lessonId: 'hsk1-lesson-03' },
+    { courseId: 'hsk1', kind: 'CHECKPOINT', checkpointId: 'hsk1-checkpoint-02', lessonId: null },
+  ])('rejects a checkpoint start response outside the captured workspace: $kind $checkpointId', async (mismatch) => {
+    const started = { ...checkpointAttempt('hsk1-checkpoint-03', '50000000-0000-4000-8000-000000000003'), ...mismatch }
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(started), { status: 201, headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+
+    await expect(store.startCheckpointAssessment('hsk1', 'hsk1-checkpoint-03')).rejects.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.assessment).toBeNull()
+    expect(store.error).toBeNull()
+  })
+
+  it.each(['resolve', 'reject'] as const)('suppresses a late checkpoint start after authenticated user replacement on %s', async (settlement) => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    const request = store.startCheckpointAssessment('hsk1', 'hsk1-checkpoint-03').catch((cause) => cause)
+
+    useAuthStore().user = { ...user, id: '10000000-0000-4000-8000-000000000002' }
+    if (settlement === 'resolve') pending.resolve(new Response(JSON.stringify(checkpointAttempt('hsk1-checkpoint-03', '50000000-0000-4000-8000-000000000003')), { status: 201, headers: { 'content-type': 'application/json' } }))
+    else pending.reject(new Error('late checkpoint start failure'))
+
+    await expect(request).resolves.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.assessment).toBeNull()
+    expect(store.error).toBeNull()
+    expect(store.loading).toBe(false)
+  })
+
+  it.each([
+    ['clear', 'resolve'],
+    ['clear', 'reject'],
+    ['auth-change', 'resolve'],
+    ['auth-change', 'reject'],
+  ] as const)('does not publish a deferred persisted result after %s on late %s', async (invalidation, settlement) => {
+    const pending = deferred<Response>()
+    vi.mocked(fetch).mockReturnValueOnce(pending.promise)
+    const store = useCourseStore()
+    const request = store.loadAssessmentResult('50000000-0000-4000-8000-000000000003').catch((cause) => cause)
+
+    if (invalidation === 'clear') store.clearAssessment()
+    else useAuthStore().user = { ...user, id: '10000000-0000-4000-8000-000000000002' }
+    if (settlement === 'resolve') pending.resolve(new Response(JSON.stringify(assessmentResult('50000000-0000-4000-8000-000000000003')), { headers: { 'content-type': 'application/json' } }))
+    else pending.reject(new Error('late persisted result failure'))
+
+    await expect(request).resolves.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.assessmentResult).toBeNull()
+    expect(store.error).toBeNull()
+    expect(store.loading).toBe(false)
+  })
+
+  it('rejects a persisted result whose attempt identity does not match the captured summary', async () => {
+    vi.mocked(fetch).mockResolvedValueOnce(new Response(JSON.stringify(assessmentResult('50000000-0000-4000-8000-000000000099')), { headers: { 'content-type': 'application/json' } }))
+    const store = useCourseStore()
+
+    await expect(store.loadAssessmentResult('50000000-0000-4000-8000-000000000003')).rejects.toMatchObject({ code: 'COURSE_CONTEXT_INVALIDATED' })
+    expect(store.assessmentResult).toBeNull()
     expect(store.error).toBeNull()
   })
 

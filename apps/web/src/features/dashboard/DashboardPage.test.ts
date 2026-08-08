@@ -71,6 +71,7 @@ async function mountPage() {
     { path: '/decks/:deckId', name: 'deck-detail', component: { template: '<div>Chi tiết</div>' } },
   ] })
   router.addRoute({ path: '/courses/:courseId/lessons/:lessonId', name: 'course-lesson', component: { template: '<div />' } })
+  router.addRoute({ path: '/courses/:courseId', name: 'course-overview', component: { template: '<div />' } })
   await router.push('/app')
   await router.isReady()
   return {
@@ -149,22 +150,42 @@ describe('learning dashboard', () => {
     expect(wrapper.find('[data-testid="recent-deck"]').exists()).toBe(false)
   })
 
-  it('shows a course resume only from the current enrolled progress response', async () => {
+  it('resumes only the enrollment cursor instead of scanning for an earlier incomplete lesson', async () => {
     const progress: CourseProgressResponse = {
       courseId: 'hsk1', courseVersion: 1,
-      enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-01', currentStepId: 'hsk1-lesson-01-step-vocabulary', startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
-      lessons: [], serverNow: '2026-08-08T00:00:00.000Z',
+      enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-15', currentStepId: 'hsk1-lesson-15-step-vocabulary', startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
+      lessons: [
+        { lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-01-step-overview', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] },
+        { lessonId: 'hsk1-lesson-15', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-15-step-vocabulary', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] },
+      ],
+      checkpoints: [], serverNow: '2026-08-08T00:00:00.000Z',
     }
     useCourseStore(pinia).progress = progress
-    vi.mocked(fetch).mockResolvedValueOnce(json(stats))
+    vi.mocked(fetch).mockResolvedValueOnce(json(stats)).mockResolvedValueOnce(json(progress))
     const { auth, wrapper } = await mountPage()
     await flushPromises()
 
-    expect(wrapper.get('[data-testid="continue-course"]').text()).toContain('Bài 1')
+    expect(wrapper.get('[data-testid="continue-course"]').text()).toContain('Bài 15')
+    expect(wrapper.get('[data-testid="continue-course"]').attributes('href')).toBe('/courses/hsk1/lessons/hsk1-lesson-15')
 
     auth.$reset()
     await flushPromises()
     expect(wrapper.find('[data-testid="continue-course"]').exists()).toBe(false)
+  })
+
+  it.each([null, 'removed-lesson'])('links a null or unresolved enrollment cursor to the course overview (%s)', async (currentLessonId) => {
+    const cached = useCourseStore(pinia).progress = {
+      courseId: 'hsk1', courseVersion: 1,
+      enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId, currentStepId: null, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
+      lessons: [{ lessonId: 'hsk1-lesson-01', status: 'IN_PROGRESS', currentStepId: 'hsk1-lesson-01-step-overview', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }],
+      checkpoints: [], serverNow: '2026-08-08T00:00:00.000Z',
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(json(stats)).mockResolvedValueOnce(json(cached))
+
+    const { wrapper } = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.get('[data-testid="continue-course"]').attributes('href')).toBe('/courses/hsk1')
   })
 
   it('aborts its owned progress request on unmount', async () => {
@@ -177,6 +198,38 @@ describe('learning dashboard', () => {
     wrapper.unmount()
 
     expect(signal?.aborted).toBe(true)
+  })
+
+  it('never renders another course cursor as the HSK1 resume target', async () => {
+    useCourseStore(pinia).progress = {
+      courseId: 'other-course', courseVersion: 1,
+      enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: 'other-lesson-09', currentStepId: null, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
+      lessons: [{ lessonId: 'other-lesson-09', status: 'IN_PROGRESS', currentStepId: 'intro', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }],
+      checkpoints: [], serverNow: '2026-08-08T00:00:00.000Z',
+    }
+    vi.mocked(fetch).mockResolvedValueOnce(json(stats)).mockRejectedValueOnce(new Error('offline'))
+
+    const { wrapper } = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="continue-course"]').exists()).toBe(false)
+  })
+
+  it('clears cached HSK1 resume data when the server reports no enrollment', async () => {
+    useCourseStore(pinia).progress = {
+      courseId: 'hsk1', courseVersion: 1,
+      enrollment: { id: '30000000-0000-4000-8000-000000000001', status: 'IN_PROGRESS', currentLessonId: 'hsk1-lesson-15', currentStepId: null, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null },
+      lessons: [{ lessonId: 'hsk1-lesson-15', status: 'IN_PROGRESS', currentStepId: 'intro', latestScore: null, bestScore: null, attemptCount: 0, studySeconds: 0, revision: 0, startedAt: '2026-08-08T00:00:00.000Z', completedAt: null, steps: [] }],
+      checkpoints: [], serverNow: '2026-08-08T00:00:00.000Z',
+    }
+    vi.mocked(fetch)
+      .mockResolvedValueOnce(json(stats))
+      .mockResolvedValueOnce(json({ error: { code: 'COURSE_ENROLLMENT_NOT_FOUND', message: 'Missing', requestId: 'request-1' } }, 404))
+
+    const { wrapper } = await mountPage()
+    await flushPromises()
+
+    expect(wrapper.find('[data-testid="continue-course"]').exists()).toBe(false)
   })
 
   it('discards a pending stats response after logout instead of rendering the prior account data', async () => {

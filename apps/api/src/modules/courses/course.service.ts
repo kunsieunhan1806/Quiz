@@ -9,6 +9,7 @@ import type {
   SaveLessonStepInput,
   SaveCourseAssessmentAnswerInput,
 } from '@hanzi/shared'
+import { lessonStatusForScore } from '@hanzi/shared'
 import type { PrivateCourse, PrivateLesson } from '@hanzi/course-content'
 import { createHash } from 'node:crypto'
 import { AppError } from '../../errors.js'
@@ -120,11 +121,11 @@ export class CourseService {
         })
         const created = await this.repository.findProgressInTransaction(transaction, userId, courseId)
         if (!created || created.id !== enrollment.id) internalError()
-        return presentProgress(created, now)
+        return presentProgress(created, course.checkpoints, now)
       }
       const existing = await this.repository.findProgressInTransaction(transaction, userId, courseId)
       if (!existing || existing.id !== bound.id || existing.courseVersion !== course.version) enrollmentNotFound()
-      return presentProgress(existing, now)
+      return presentProgress(existing, course.checkpoints, now)
     })
   }
 
@@ -138,7 +139,7 @@ export class CourseService {
       if (!enrollment) enrollmentNotFound()
       const progress = await this.repository.findProgressInTransaction(transaction, userId, courseId)
       if (!progress || progress.id !== enrollment.id || progress.courseVersion !== course.version) enrollmentNotFound()
-      return presentProgress(progress, now)
+      return presentProgress(progress, course.checkpoints, now)
     })
   }
 
@@ -184,7 +185,11 @@ export class CourseService {
       if (existing) {
         if (existing.requestHash !== requestHash) idempotencyConflict()
         if (existing.lessonProgressId !== progressLock.id || existing.stepId !== stepId || existing.canonicalStatus !== 200) internalError()
-        return parseStoredProgress(existing.canonicalOutcome)
+        const cutoff = legacyCheckpointCutoff(existing.canonicalOutcome)
+        const attempts = cutoff
+          ? await this.repository.findCheckpointAttemptsThrough(transaction, userId, courseId, cutoff)
+          : []
+        return parseStoredProgress(existing.canonicalOutcome, course.checkpoints, attempts, cutoff)
       }
       const progress = await this.repository.findLessonProgress(transaction, progressLock.id)
       if (!progress || progress.courseVersion !== course.version || progress.lessonVersion !== lesson.version) {
@@ -211,7 +216,7 @@ export class CourseService {
       })
       const response = await this.repository.findProgressInTransaction(transaction, userId, courseId)
       if (!response) internalError()
-      const canonical = presentProgress(response, now)
+      const canonical = presentProgress(response, course.checkpoints, now)
       await this.repository.createMutation(transaction, {
         userId,
         lessonProgressId: progress.id,
@@ -280,6 +285,15 @@ export function courseProgressRequestHash(value: {
     .digest('hex')
 }
 
+type CheckpointAttemptProjection = {
+  id: string
+  checkpointId: string | null
+  status: 'IN_PROGRESS' | 'SUBMITTED'
+  score: number | null
+  startedAt: Date
+  submittedAt: Date | null
+}
+
 function presentProgress(progress: {
   courseId: string
   courseVersion: number
@@ -309,7 +323,8 @@ function presentProgress(progress: {
       completedAt: Date | null
     }>
   }>
-}, now: Date): CourseProgressResponse {
+  checkpointAttempts: CheckpointAttemptProjection[]
+}, checkpoints: readonly { id: string; order: number }[], now: Date): CourseProgressResponse {
   return {
     courseId: progress.courseId,
     courseVersion: progress.courseVersion,
@@ -341,13 +356,76 @@ function presentProgress(progress: {
         completedAt: step.completedAt?.toISOString() ?? null,
       })),
     })),
+    checkpoints: presentCheckpointProgress(checkpoints, progress.checkpointAttempts),
     serverNow: now.toISOString(),
   }
 }
 
-function parseStoredProgress(value: Prisma.JsonValue): CourseProgressResponse {
+function presentCheckpointProgress(
+  checkpoints: readonly { id: string; order: number }[],
+  checkpointAttempts: CheckpointAttemptProjection[],
+): CourseProgressResponse['checkpoints'] {
+  return checkpoints.toSorted((left, right) => left.order - right.order).map((checkpoint) => {
+      const attempts = checkpointAttempts.filter((attempt) => attempt.checkpointId === checkpoint.id)
+      const newestAttempt = attempts[0] ?? null
+      const submitted = attempts
+        .filter((attempt): attempt is typeof attempt & { status: 'SUBMITTED'; score: number; submittedAt: Date } => (
+          attempt.status === 'SUBMITTED' && attempt.score !== null && attempt.submittedAt !== null
+        ))
+        .toSorted((left, right) => right.submittedAt.getTime() - left.submittedAt.getTime() || right.id.localeCompare(left.id))
+      const latestSubmitted = submitted[0] ?? null
+      return {
+        checkpointId: checkpoint.id,
+        state: !newestAttempt
+          ? 'NOT_STARTED'
+          : newestAttempt.status === 'IN_PROGRESS'
+            ? 'IN_PROGRESS'
+            : latestSubmitted
+              ? lessonStatusForScore(latestSubmitted.score)
+              : 'NOT_STARTED',
+        latestScore: latestSubmitted?.score ?? null,
+        bestScore: submitted.length ? Math.max(...submitted.map((attempt) => attempt.score)) : null,
+        attemptCount: submitted.length,
+        latestSubmittedAttemptId: latestSubmitted?.id ?? null,
+        latestStartedAt: newestAttempt?.startedAt.toISOString() ?? null,
+        latestSubmittedAt: latestSubmitted?.submittedAt.toISOString() ?? null,
+      }
+    })
+}
+
+function legacyCheckpointCutoff(value: Prisma.JsonValue): Date | null {
   if (!value || Array.isArray(value) || typeof value !== 'object') internalError()
-  return value as unknown as CourseProgressResponse
+  if ('checkpoints' in value) {
+    if (!Array.isArray(value.checkpoints)) internalError()
+    return null
+  }
+  if (typeof value.serverNow !== 'string') internalError()
+  const cutoff = new Date(value.serverNow)
+  if (Number.isNaN(cutoff.getTime())) internalError()
+  return cutoff
+}
+
+function parseStoredProgress(
+  value: Prisma.JsonValue,
+  checkpoints: readonly { id: string; order: number }[],
+  checkpointAttempts: CheckpointAttemptProjection[],
+  cutoff: Date | null,
+): CourseProgressResponse {
+  if (!value || Array.isArray(value) || typeof value !== 'object') internalError()
+  if ('checkpoints' in value) {
+    if (!Array.isArray(value.checkpoints)) internalError()
+    return value as unknown as CourseProgressResponse
+  }
+  if (!cutoff) internalError()
+  const historicalAttempts = checkpointAttempts.map((attempt) => (
+    attempt.submittedAt && attempt.submittedAt.getTime() <= cutoff.getTime()
+      ? attempt
+      : { ...attempt, status: 'IN_PROGRESS' as const, score: null, submittedAt: null }
+  ))
+  return {
+    ...(value as unknown as Omit<CourseProgressResponse, 'checkpoints'>),
+    checkpoints: presentCheckpointProgress(checkpoints, historicalAttempts),
+  }
 }
 
 function courseNotFound(): never {

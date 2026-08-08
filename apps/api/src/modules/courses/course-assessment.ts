@@ -48,9 +48,10 @@ type AttemptRecord = {
   answers: Array<{ questionIndex: number; selectedOptionId: string | null; revision: number; answeredAt: Date | null; isCorrect?: boolean | null }>
 }
 
-type CanonicalAttempt = Omit<CourseAssessmentAttemptResponse, 'serverNow'>
-type CanonicalAnswer = Omit<CourseAssessmentAnswerResponse, 'serverNow'>
-type CanonicalResult = Omit<CourseAssessmentResultResponse, 'serverNow'>
+type WithoutServerNow<T> = T extends unknown ? Omit<T, 'serverNow'> : never
+type CanonicalAttempt = WithoutServerNow<CourseAssessmentAttemptResponse>
+type CanonicalAnswer = WithoutServerNow<CourseAssessmentAnswerResponse>
+type CanonicalResult = WithoutServerNow<CourseAssessmentResultResponse>
 
 export class CourseAssessmentService {
   constructor(
@@ -472,10 +473,9 @@ export function privacyAudit(value: unknown, sensitiveValues: readonly string[] 
 function canonicalAttempt(attempt: AttemptRecord): CanonicalAttempt {
   const questions = parseSnapshot(attempt.questionSnapshot)
   const answers = new Map(attempt.answers.map((answer) => [answer.questionIndex, answer]))
-  return {
+  const common = {
     attemptId: attempt.id, courseId: attempt.courseId, courseVersion: attempt.courseVersion,
-    lessonId: attempt.lessonId, checkpointId: attempt.checkpointId, kind: attempt.kind, status: attempt.status,
-    revision: attempt.revision, startedAt: attempt.startedAt.toISOString(), submittedAt: attempt.submittedAt?.toISOString() ?? null,
+    status: attempt.status, revision: attempt.revision, startedAt: attempt.startedAt.toISOString(), submittedAt: attempt.submittedAt?.toISOString() ?? null,
     questions: questions.map((question) => ({
       id: question.id, index: question.index, ...(question.lessonId ? { lessonId: question.lessonId } : {}), kind: question.kind, prompt: question.prompt,
       audio: question.audio,
@@ -484,6 +484,13 @@ function canonicalAttempt(attempt: AttemptRecord): CanonicalAttempt {
       revision: answers.get(question.index)?.revision ?? 0,
     })),
   }
+  if (attempt.kind === 'LESSON' && attempt.lessonId && attempt.checkpointId === null) {
+    return { ...common, kind: 'LESSON', lessonId: attempt.lessonId, checkpointId: null }
+  }
+  if (attempt.kind === 'CHECKPOINT' && attempt.checkpointId && attempt.lessonId === null) {
+    return { ...common, kind: 'CHECKPOINT', lessonId: null, checkpointId: attempt.checkpointId }
+  }
+  internalError()
 }
 
 function withServerNow<T extends object>(value: T, now: Date): T & { serverNow: string } {

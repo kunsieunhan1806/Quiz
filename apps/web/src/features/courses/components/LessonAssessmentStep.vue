@@ -3,12 +3,17 @@ import type { CourseAssessmentAttemptResponse, CourseAssessmentResultResponse } 
 import { computed } from 'vue'
 import CourseAudioPlayer from './CourseAudioPlayer.vue'
 
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   attempt: CourseAssessmentAttemptResponse | null
   result: CourseAssessmentResultResponse | null
   loading: boolean
   error: string | null
-}>()
+  title?: string
+  startLabel?: string
+}>(), {
+  title: 'Kiểm tra cuối bài',
+  startLabel: 'Bắt đầu kiểm tra',
+})
 const emit = defineEmits<{
   start: []
   answer: [index: number, optionId: string]
@@ -24,12 +29,15 @@ function choose(index: number, optionId: string): void {
   if (props.loading || complete.value) return
   emit('answer', index, optionId)
 }
+function optionText(question: CourseAssessmentResultResponse['questions'][number], optionId: string | null): string {
+  return question.options.find((option) => option.id === optionId)?.text ?? 'Chưa trả lời'
+}
 </script>
 
 <template>
   <section>
-    <h2>Kiểm tra cuối bài</h2>
-    <button v-if="!attempt" type="button" :disabled="loading" @click="$emit('start')">Bắt đầu kiểm tra</button>
+    <h2>{{ title }}</h2>
+    <button v-if="!attempt" type="button" :disabled="loading" @click="$emit('start')">{{ startLabel }}</button>
     <p v-if="loading" role="status">Đang tải kiểm tra…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <template v-if="attempt">
@@ -49,5 +57,19 @@ function choose(index: number, optionId: string): void {
       <button v-if="!complete" type="button" :disabled="loading" @click="$emit('submit')">Nộp bài</button>
     </template>
     <p v-if="result" data-testid="assessment-result">{{ resultCopy }}. Kết quả do máy chủ chấm: {{ result.score }}%</p>
+    <ol v-if="result" data-testid="assessment-review">
+      <li v-for="question in result.questions" :key="question.id">
+        <h3>{{ question.index + 1 }}. {{ question.prompt }}</h3>
+        <CourseAudioPlayer
+          v-if="!attempt?.questions.some((attemptQuestion) => attemptQuestion.id === question.id)"
+          :audio="question.audio"
+          @error="$emit('audioError', $event)"
+        />
+        <p>{{ question.isCorrect ? 'Trả lời đúng' : 'Cần xem lại' }}</p>
+        <p>Đáp án đã chọn: {{ optionText(question, question.selectedOptionId) }}</p>
+        <p>Đáp án đúng: {{ optionText(question, question.correctOptionId) }}</p>
+        <p>{{ question.explanation }}</p>
+      </li>
+    </ol>
   </section>
 </template>

@@ -254,11 +254,23 @@ const CourseLessonProgress = Type.Object({
   steps: Type.Array(CourseStepProgress, { maxItems: 100 }),
 }, { additionalProperties: false })
 
+const CourseCheckpointProgress = Type.Object({
+  checkpointId: ContentId,
+  state: LessonProgressStatus,
+  latestScore: Type.Union([Type.Integer({ minimum: 0, maximum: 100 }), Type.Null()]),
+  bestScore: Type.Union([Type.Integer({ minimum: 0, maximum: 100 }), Type.Null()]),
+  attemptCount: Type.Integer({ minimum: 0 }),
+  latestSubmittedAttemptId: Type.Union([Uuid, Type.Null()]),
+  latestStartedAt: Type.Union([Instant, Type.Null()]),
+  latestSubmittedAt: Type.Union([Instant, Type.Null()]),
+}, { additionalProperties: false })
+
 export const CourseProgressResponse = Type.Object({
   courseId: ContentId,
   courseVersion: Type.Integer({ minimum: 1 }),
   enrollment: CourseEnrollment,
   lessons: Type.Array(CourseLessonProgress, { maxItems: 500 }),
+  checkpoints: Type.Array(CourseCheckpointProgress, { maxItems: 100 }),
   serverNow: Instant,
 }, { additionalProperties: false })
 
@@ -279,20 +291,32 @@ const CourseAssessmentQuestionPublic = Type.Object({
   revision: Type.Integer({ minimum: 0 }),
 }, { additionalProperties: false })
 
-export const CourseAssessmentAttemptResponse = Type.Object({
+const courseAssessmentAttemptProperties = {
   attemptId: Uuid,
   courseId: ContentId,
   courseVersion: Type.Integer({ minimum: 1 }),
-  lessonId: Type.Union([ContentId, Type.Null()]),
-  checkpointId: Type.Union([ContentId, Type.Null()]),
-  kind: CourseAssessmentKind,
   status: CourseAssessmentStatus,
   revision: Type.Integer({ minimum: 0 }),
   startedAt: Instant,
   submittedAt: Type.Union([Instant, Type.Null()]),
   questions: Type.Array(CourseAssessmentQuestionPublic, { minItems: 1, maxItems: 50 }),
   serverNow: Instant,
-}, { additionalProperties: false })
+} as const
+
+export const CourseAssessmentAttemptResponse = Type.Union([
+  Type.Object({
+    ...courseAssessmentAttemptProperties,
+    lessonId: ContentId,
+    checkpointId: Type.Null(),
+    kind: Type.Literal('LESSON'),
+  }, { additionalProperties: false }),
+  Type.Object({
+    ...courseAssessmentAttemptProperties,
+    lessonId: Type.Null(),
+    checkpointId: ContentId,
+    kind: Type.Literal('CHECKPOINT'),
+  }, { additionalProperties: false }),
+])
 
 export const CourseAssessmentAnswerResponse = Type.Object({
   attemptId: Uuid,

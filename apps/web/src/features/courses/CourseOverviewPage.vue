@@ -4,6 +4,7 @@ import { RouterLink, useRoute } from 'vue-router'
 import HButton from '../../components/ui/HButton.vue'
 import { CourseApiError } from './course.api'
 import { CourseContextInvalidated, useCourseStore } from './course.store'
+import CheckpointCard from './components/CheckpointCard.vue'
 
 const route = useRoute()
 const store = useCourseStore()
@@ -12,13 +13,24 @@ let alive = true
 let controller: AbortController | null = null
 const courseId = computed(() => String(route.params.courseId))
 const plannedLessonCount = computed(() => store.course?.stages.reduce((total, stage) => total + stage.lessons.length, 0) ?? 0)
-const lessonStatus = (lessonId: string) => store.progress?.lessons.find((lesson) => lesson.lessonId === lessonId)?.status
+const activeProgress = computed(() => store.progress?.courseId === courseId.value ? store.progress : null)
+const lessonStatus = (lessonId: string) => activeProgress.value?.lessons.find((lesson) => lesson.lessonId === lessonId)?.status
+const checkpointState = (checkpointId: string) => activeProgress.value?.checkpoints.find((checkpoint) => checkpoint.checkpointId === checkpointId)?.state ?? 'NOT_STARTED'
+const lessonOrder = (lessonId: string) => store.course?.lessons.find((lesson) => lesson.id === lessonId)?.order ?? 0
+const checkpointRecommendation = (lessonIds: string[]) => Math.max(0, ...lessonIds.map(lessonOrder))
+const checkpointsForStage = (stageLessonOrders: number[]) => {
+  const lastOrder = Math.max(0, ...stageLessonOrders)
+  return store.course?.checkpoints
+    .filter((checkpoint) => checkpointRecommendation(checkpoint.lessonIds) === lastOrder)
+    .toSorted((left, right) => left.order - right.order) ?? []
+}
 
 async function load(): Promise<void> {
   controller?.abort()
   const request = new AbortController()
   controller = request
   pageError.value = null
+  store.clearProgress(courseId.value)
   try { await store.loadCourse(courseId.value, request.signal); try { await store.loadProgress(courseId.value, request.signal) } catch (cause) { if (!(cause instanceof CourseApiError && cause.code === 'COURSE_ENROLLMENT_NOT_FOUND')) throw cause } } catch (cause) {
     if (alive && !request.signal.aborted && !(cause instanceof CourseContextInvalidated)) pageError.value = 'Không thể tải lộ trình khóa học. Vui lòng thử lại.'
   }
@@ -54,6 +66,16 @@ onBeforeUnmount(() => { alive = false; controller?.abort() })
             </article>
           </li>
         </ol>
+        <ul class="roadmap__checkpoints" aria-label="Các checkpoint">
+          <li v-for="checkpoint in checkpointsForStage(stage.lessons.map((lesson) => lesson.order))" :key="checkpoint.id">
+            <CheckpointCard
+              :course-id="courseId"
+              :checkpoint="checkpoint"
+              :state="checkpointState(checkpoint.id)"
+              :recommend-after="checkpointRecommendation(checkpoint.lessonIds)"
+            />
+          </li>
+        </ul>
       </section>
     </section>
   </main>
@@ -71,6 +93,7 @@ h2 { font-size: clamp(1.45rem, 3vw, 2.1rem); }
 .roadmap { display: grid; gap: 2rem; margin-top: 2rem; }
 .roadmap__stage { border-top: 1px solid rgb(32 30 29 / 16%); padding-top: 1.5rem; }
 .roadmap__lessons { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .8rem; margin: 1rem 0 0; padding: 0; list-style: none; }
+.roadmap__checkpoints { display: grid; gap: .8rem; margin: .8rem 0 0; padding: 0; list-style: none; }
 .lesson-card { display: grid; min-height: 10rem; align-content: space-between; gap: .8rem; border: 1px solid rgb(32 30 29 / 14%); border-radius: var(--hz-radius-md); background: var(--hz-surface); padding: 1rem; color: var(--hz-ink); }
 a.lesson-card { text-decoration: none; }.lesson-card--open { border-color: var(--hz-clay); background: linear-gradient(145deg, var(--hz-surface), var(--hz-paper)); box-shadow: 0 .5rem 1.5rem rgb(73 45 33 / 10%); }.lesson-card--open:hover { transform: translateY(-2px); }
 .lesson-card__number { color: var(--hz-olive-dark); font-size: .8rem; font-weight: 800; }.lesson-card__soon { width: fit-content; border-radius: 999px; background: var(--hz-paper); padding: .35rem .55rem; color: var(--hz-olive-dark); font-size: .78rem; font-weight: 800; }

@@ -39,6 +39,7 @@ describe('application routes', () => {
     expect(router.resolve({ name: 'courses' }).path).toBe('/courses')
     expect(router.resolve({ name: 'course-overview', params: { courseId: 'hsk1' } }).href).toBe('/courses/hsk1')
     expect(router.resolve({ name: 'course-lesson', params: { courseId: 'hsk1', lessonId: 'hsk1-lesson-01' } }).path).toBe('/courses/hsk1/lessons/hsk1-lesson-01')
+    expect(router.resolve({ name: 'course-checkpoint', params: { courseId: 'hsk1', checkpointId: 'hsk1-checkpoint-03' } }).path).toBe('/courses/hsk1/checkpoints/hsk1-checkpoint-03')
   })
 
   it('scrolls landing hash navigation to its target section', async () => {
@@ -100,6 +101,7 @@ describe('application routes', () => {
     '/profile?section=timezone#settings',
     '/courses?level=hsk1#roadmap',
     '/courses/hsk1/lessons/hsk1-lesson-01?step=overview#lesson',
+    '/courses/hsk1/checkpoints/hsk1-checkpoint-03?resume=1#checkpoint',
     '/exams?length=20#setup',
     '/exams/attempt-1?resume=1#question-4',
     '/exams/attempt-1/result?from=expiry#answers',
@@ -123,6 +125,7 @@ describe('application routes', () => {
     '/courses',
     '/courses/hsk1',
     '/courses/hsk1/lessons/hsk1-lesson-01',
+    '/courses/hsk1/checkpoints/hsk1-checkpoint-03',
   ])('allows an authenticated learner to enter %s', async (target) => {
     const auth = useAuthStore(pinia)
     auth.$reset()
