@@ -125,6 +125,28 @@ export class CourseAssessmentService {
           })
         }
       }
+      const inProgress = await this.repository.findCanonicalInProgressAssessment(
+        transaction,
+        userId,
+        courseId,
+        target,
+      )
+      if (inProgress) {
+        const snapshot = parseSnapshot(inProgress.questionSnapshot)
+        const response = canonicalAttempt(inProgress)
+        assertPublicAssessment(response, snapshot)
+        await this.repository.createAssessmentMutation(transaction, {
+          userId,
+          attemptId: inProgress.id,
+          kind: 'START',
+          questionIndex: null,
+          idempotencyKey: normalizedKey,
+          requestHash,
+          canonicalStatus: 201,
+          canonicalOutcome: response as unknown as Prisma.InputJsonObject,
+        })
+        return response
+      }
       const snapshot = lesson
         ? buildAssessmentSnapshot(attemptId, lesson, course.audio, issuePublicId)
         : buildCheckpointAssessmentSnapshot(attemptId, checkpoint!, course.lessons, course.audio, issuePublicId)

@@ -31,9 +31,9 @@ describe('course assessment API', () => {
     expect(response.statusCode, response.body).toBe(201)
   }
 
-  async function start(instance: Awaited<ReturnType<typeof buildApp>>, token: string, key = randomUUID()) {
+  async function start(instance: Awaited<ReturnType<typeof buildApp>>, token: string, key = randomUUID(), targetLessonId = lessonId) {
     return instance.inject({
-      method: 'POST', url: `/api/v1/courses/${courseId}/lessons/${lessonId}/assessments`,
+      method: 'POST', url: `/api/v1/courses/${courseId}/lessons/${targetLessonId}/assessments`,
       headers: { ...auth(token), 'idempotency-key': key }, payload: {},
     })
   }
@@ -109,6 +109,107 @@ describe('course assessment API', () => {
       .toEqual(new Set(['hsk1-lesson-01', 'hsk1-lesson-02', 'hsk1-lesson-03', 'hsk1-lesson-04', 'hsk1-lesson-05']))
     expect(noPrivateAssessmentMaterial(response.json())).toBe(true)
   })
+
+  it('resumes one canonical in-progress attempt with saved answers under new and concurrent start keys', async () => {
+    const instance = await app()
+    const owner = await registerLearner(instance, 'assessment-canonical-owner')
+    const other = await registerLearner(instance, 'assessment-canonical-other')
+    await enroll(instance, owner.accessToken)
+    await enroll(instance, other.accessToken)
+    const originalKey = randomUUID()
+    const original = await start(instance, owner.accessToken, originalKey)
+    expect(original.statusCode, original.body).toBe(201)
+    const originalAttempt = original.json() as {
+      attemptId: string
+      revision: number
+      questions: Array<{ index: number; selectedOptionId: string | null; options: Array<{ id: string }> }>
+    }
+    const selectedOptionId = originalAttempt.questions[0]!.options[0]!.id
+    const saved = await instance.inject({
+      method: 'PUT', url: `/api/v1/course-assessments/${originalAttempt.attemptId}/answers/0`,
+      headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() },
+      payload: { expectedRevision: originalAttempt.revision, selectedOptionId },
+    })
+    expect(saved.statusCode, saved.body).toBe(200)
+
+    const originalReplay = await start(instance, owner.accessToken, originalKey)
+    expect(withoutServerNow(originalReplay.json())).toEqual(withoutServerNow(original.json()))
+    const resumeKeys = [randomUUID(), randomUUID()]
+    const resumed = await Promise.all(resumeKeys.map((key) => start(instance, owner.accessToken, key)))
+    for (const response of resumed) {
+      expect(response.statusCode, response.body).toBe(201)
+      const resumedAttempt = response.json() as {
+        attemptId: string
+        revision: number
+        questions: Array<{ index: number; selectedOptionId: string | null; revision: number }>
+      }
+      expect(resumedAttempt).toMatchObject({
+        attemptId: originalAttempt.attemptId,
+        revision: saved.json().revision,
+      })
+      expect(resumedAttempt.questions[0]).toMatchObject({ index: 0, selectedOptionId, revision: saved.json().revision })
+    }
+    expect(withoutServerNow(resumed[1]!.json())).toEqual(withoutServerNow(resumed[0]!.json()))
+    expect(await prisma.courseAssessmentAttempt.count({ where: { userId: owner.id, courseId, lessonId, status: 'IN_PROGRESS' } })).toBe(1)
+    const startMutations = await prisma.courseAssessmentMutation.findMany({
+      where: { userId: owner.id, kind: 'START', idempotencyKey: { in: [originalKey, ...resumeKeys] } },
+      orderBy: { createdAt: 'asc' },
+    })
+    expect(startMutations).toHaveLength(3)
+    expect(startMutations.every((mutation) => mutation.attemptId === originalAttempt.attemptId)).toBe(true)
+    for (const mutation of startMutations.filter((item) => resumeKeys.includes(item.idempotencyKey))) {
+      const outcome = mutation.canonicalOutcome as {
+        attemptId: string
+        revision: number
+        questions: Array<{ index: number; selectedOptionId: string | null; revision: number }>
+      }
+      expect(outcome).toMatchObject({ attemptId: originalAttempt.attemptId, revision: saved.json().revision })
+      expect(outcome.questions[0]).toMatchObject({ index: 0, selectedOptionId, revision: saved.json().revision })
+    }
+
+    const foreignUser = await start(instance, other.accessToken)
+    expect(foreignUser.statusCode, foreignUser.body).toBe(201)
+    expect(foreignUser.json().attemptId).not.toBe(originalAttempt.attemptId)
+    const differentLesson = await start(instance, owner.accessToken, randomUUID(), 'hsk1-lesson-02')
+    expect(differentLesson.statusCode, differentLesson.body).toBe(201)
+    expect(differentLesson.json().attemptId).not.toBe(originalAttempt.attemptId)
+    const checkpoint = await startCheckpoint(instance, owner.accessToken)
+    expect(checkpoint.statusCode, checkpoint.body).toBe(201)
+    expect(checkpoint.json().attemptId).not.toBe(originalAttempt.attemptId)
+  }, 30_000)
+
+  it('starts a fresh attempt under a new key after the canonical attempt is submitted', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance, 'assessment-submitted-not-resumed')
+    await enroll(instance, learner.accessToken)
+    const started = await start(instance, learner.accessToken)
+    const attempt = started.json() as {
+      attemptId: string
+      revision: number
+      questions: Array<{ index: number; options: Array<{ id: string }> }>
+    }
+    let revision = attempt.revision
+    for (const question of attempt.questions) {
+      const answer = await instance.inject({
+        method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${question.index}`,
+        headers: { ...auth(learner.accessToken), 'idempotency-key': randomUUID() },
+        payload: { expectedRevision: revision, selectedOptionId: question.options[0]!.id },
+      })
+      expect(answer.statusCode, answer.body).toBe(200)
+      revision = answer.json().revision as number
+    }
+    const submitted = await instance.inject({
+      method: 'POST', url: `/api/v1/course-assessments/${attempt.attemptId}/submit`,
+      headers: { ...auth(learner.accessToken), 'idempotency-key': randomUUID() }, payload: {},
+    })
+    expect(submitted.statusCode, submitted.body).toBe(200)
+
+    const fresh = await start(instance, learner.accessToken, randomUUID())
+    expect(fresh.statusCode, fresh.body).toBe(201)
+    expect(fresh.json()).toMatchObject({ status: 'IN_PROGRESS', revision: 0 })
+    expect(fresh.json().attemptId).not.toBe(attempt.attemptId)
+    expect(await prisma.courseAssessmentAttempt.count({ where: { userId: learner.id, courseId, lessonId } })).toBe(2)
+  }, 30_000)
 
   it.each(['hsk1-checkpoint-01', 'hsk1-checkpoint-02', 'hsk1-checkpoint-03'] as const)('keeps %s lifecycle idempotent, isolated, review-safe, and separate from lesson scores', async (checkpointId) => {
     const instance = await app()

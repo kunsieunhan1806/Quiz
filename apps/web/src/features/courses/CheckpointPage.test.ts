@@ -124,6 +124,7 @@ describe('CheckpointPage', () => {
     const { wrapper } = await mountCheckpoint()
     expect(wrapper.find('[role="alert"]').exists()).toBe(false)
     expect(wrapper.text()).toContain('Bài 15')
+    expect(wrapper.findComponent(LessonAssessmentStep).get('button').text()).toBe('Bắt đầu hoặc tiếp tục checkpoint')
 
     wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
     await flushPromises()

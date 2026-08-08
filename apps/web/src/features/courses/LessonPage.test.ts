@@ -37,7 +37,7 @@ function routeProgress(courseId: string, lessonId: string, revision: number) {
 }
 
 function session(id: string, userId: string) { return { id, userId, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 } }
-function attempt(courseId: string, lessonId: string, attemptId = attemptAId) { return { attemptId, courseId, courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: questionId, index: 0, kind: 'LISTENING', prompt: 'A?', audio: [{ id: 'workbook-04', url: '/course-media/hsk1/workbook/01-04.mp3' }], options: [{ id: optionAId, text: 'A' }, { id: optionBId, text: 'B' }], selectedOptionId: null, revision: 0 }], serverNow: '2026-08-08T00:00:00.000Z' } }
+function attempt(courseId: string, lessonId: string, attemptId = attemptAId, selectedOptionId: string | null = null, revision = 0) { return { attemptId, courseId, courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: questionId, index: 0, kind: 'LISTENING', prompt: 'A?', audio: [{ id: 'workbook-04', url: '/course-media/hsk1/workbook/01-04.mp3' }], options: [{ id: optionAId, text: 'A' }, { id: optionBId, text: 'B' }], selectedOptionId, revision }], serverNow: '2026-08-08T00:00:00.000Z' } }
 function result() { return { attemptId: attemptAId, status: 'SUBMITTED', submittedAt: '2026-08-08T00:01:00.000Z', questions: [{ ...attempt('course-a', 'lesson-a').questions[0], correctOptionId: optionAId, explanation: 'Because A.', isCorrect: false }], serverNow: '2026-08-08T00:01:00.000Z', score: 0, lessonStatus: 'NEEDS_REVIEW' } }
 
 async function mountLesson(path: string) {
@@ -92,6 +92,52 @@ describe('LessonPage', () => {
 
     expect(wrapper.findAll('[data-testid="audio-track"]')).toHaveLength(1)
     expect(wrapper.get('[aria-label="Phát âm thanh"]').attributes('type')).toBe('button')
+  })
+
+  it('re-enters without auto-starting and restores the canonical attempt with its saved answer', async () => {
+    let persistedAttempt = attempt('course-a', 'lesson-a')
+    let startRequests = 0
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Assessment A', 'ASSESSMENT'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 0))
+      if (path === '/api/v1/study/sessions') return json(session(sessionAId, useAuthStore().user!.id))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') { startRequests += 1; return json(persistedAttempt) }
+      if (path === `/api/v1/course-assessments/${attemptAId}/answers/0`) {
+        persistedAttempt = {
+          ...persistedAttempt,
+          revision: 1,
+          questions: [{ ...persistedAttempt.questions[0]!, selectedOptionId: optionAId, revision: 1 }],
+        }
+        return json({ attemptId: attemptAId, questionIndex: 0, selectedOptionId: optionAId, revision: 1, answeredAt: '2026-08-08T00:00:01.000Z', serverNow: '2026-08-08T00:00:01.000Z' })
+      }
+      throw new Error(`Unhandled request: ${path}`)
+    })
+
+    const firstVisit = await mountLesson('/courses/course-a/lessons/lesson-a')
+    expect(firstVisit.wrapper.findComponent(LessonAssessmentStep).get('button').text()).toBe('Bắt đầu hoặc tiếp tục kiểm tra')
+    firstVisit.wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+    await firstVisit.wrapper.findAll('input[type="radio"]')[0]!.trigger('click')
+    await flushPromises()
+    expect(persistedAttempt.questions[0]!.selectedOptionId).toBe(optionAId)
+    firstVisit.wrapper.unmount()
+
+    setActivePinia(createPinia())
+    const auth = useAuthStore()
+    auth.user = { id: '10000000-0000-4000-8000-000000000001', email: 'mai@example.com', displayName: 'Mai', timezone: 'Asia/Bangkok' }
+    auth.accessToken = 'token'
+    const secondVisit = await mountLesson('/courses/course-a/lessons/lesson-a')
+    expect(startRequests).toBe(1)
+    expect(secondVisit.wrapper.find('input[type="radio"]').exists()).toBe(false)
+    expect(secondVisit.wrapper.findComponent(LessonAssessmentStep).get('button').text()).toBe('Bắt đầu hoặc tiếp tục kiểm tra')
+
+    secondVisit.wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+
+    expect(startRequests).toBe(2)
+    expect(secondVisit.store.assessment).toMatchObject({ attemptId: attemptAId, revision: 1 })
+    expect((secondVisit.wrapper.findAll('input[type="radio"]')[0]!.element as HTMLInputElement).checked).toBe(true)
   })
 
   it.each(['resolve', 'reject'] as const)('discards a deferred assessment start after route replacement on late %s', async (settlement) => {

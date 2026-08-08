@@ -294,6 +294,26 @@ export class CourseRepository {
     return transaction.courseAssessmentAttempt.create({ data, include: { answers: true } })
   }
 
+  findCanonicalInProgressAssessment(
+    transaction: Prisma.TransactionClient,
+    userId: string,
+    courseId: string,
+    target: { kind: 'LESSON'; lessonId: string } | { kind: 'CHECKPOINT'; checkpointId: string },
+  ) {
+    return transaction.courseAssessmentAttempt.findFirst({
+      where: {
+        userId,
+        courseId,
+        status: 'IN_PROGRESS',
+        ...(target.kind === 'LESSON'
+          ? { kind: 'LESSON', lessonId: target.lessonId, checkpointId: null }
+          : { kind: 'CHECKPOINT', lessonId: null, checkpointId: target.checkpointId }),
+      },
+      orderBy: [{ startedAt: 'asc' }, { id: 'asc' }],
+      include: { answers: { orderBy: { questionIndex: 'asc' } } },
+    })
+  }
+
   updateAssessmentAttempt(
     transaction: Prisma.TransactionClient,
     id: string,

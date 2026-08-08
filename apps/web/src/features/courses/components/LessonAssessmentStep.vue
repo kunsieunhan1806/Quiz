@@ -12,7 +12,7 @@ const props = withDefaults(defineProps<{
   startLabel?: string
 }>(), {
   title: 'Kiểm tra cuối bài',
-  startLabel: 'Bắt đầu kiểm tra',
+  startLabel: 'Bắt đầu hoặc tiếp tục kiểm tra',
 })
 const emit = defineEmits<{
   start: []
