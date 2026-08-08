@@ -74,14 +74,22 @@ export class CourseAssessmentService {
       const assessmentStepId = assessmentStep(lesson)
       const enrollment = await this.repository.lockEnrollment(transaction, userId, courseId)
       if (!enrollment) enrollmentNotFound()
-      const progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
-      if (!progress) courseLessonNotFound()
-      const [enrollmentState, progressState] = await Promise.all([
-        this.repository.findEnrollment(transaction, enrollment.id),
-        this.repository.findLessonProgress(transaction, progress.id),
-      ])
-      if (!enrollmentState || !progressState || enrollmentState.courseVersion !== course.version || progressState.courseVersion !== course.version) {
+      const enrollmentState = await this.repository.findEnrollment(transaction, enrollment.id)
+      if (!enrollmentState || enrollmentState.courseVersion !== course.version) {
         enrollmentNotFound()
+      }
+      let progress = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
+      if (!progress) {
+        progress = await this.repository.createLessonProgress(transaction, {
+          userId,
+          courseId,
+          courseVersion: course.version,
+          lessonId,
+          status: 'IN_PROGRESS',
+          currentStepId: lesson.steps[0]!.id,
+          startedAt: now,
+          completedAt: null,
+        })
       }
       const snapshot = buildAssessmentSnapshot(attemptId, lesson)
       const attempt = await this.repository.createAssessmentAttempt(transaction, {

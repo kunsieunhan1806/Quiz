@@ -1,7 +1,10 @@
 import { randomUUID } from 'node:crypto'
+import { resolve } from 'node:path'
+import { loadCourse, type PrivateCourse, type PrivateLesson } from '@hanzi/course-content'
 import { afterAll, beforeEach, describe, expect, it } from 'vitest'
 import { buildApp } from '../src/app.js'
 import { prisma } from '../src/db/prisma.js'
+import type { CourseContentProvider } from '../src/modules/courses/course.service.js'
 import { resetDatabase } from './database.js'
 import { auth, registerLearner } from './study-test-helpers.js'
 
@@ -20,8 +23,8 @@ describe('course enrollment and progress API', () => {
     await prisma.$disconnect()
   })
 
-  async function app() {
-    const instance = await buildApp({ logger: false, jwtAccessSecret, nodeEnv: 'test' })
+  async function app(courseContentProvider?: CourseContentProvider) {
+    const instance = await buildApp({ logger: false, jwtAccessSecret, nodeEnv: 'test', courseContentProvider })
     apps.push(instance)
     return instance
   }
@@ -145,7 +148,91 @@ describe('course enrollment and progress API', () => {
       lessons: [{ lessonId, revision: 1, steps: [{ stepId: overviewStepId, completed: true }] }],
     })
   })
+
+  it('lazily creates exactly one user-scoped progress row when a later lesson is first saved', async () => {
+    const provider = await twoLessonProvider()
+    const instance = await app(provider)
+    const learner = await registerLearner(instance, 'course-later-save')
+    const other = await registerLearner(instance, 'course-later-save-other')
+    await enroll(instance, learner.accessToken)
+    await enroll(instance, other.accessToken)
+    const laterLesson = provider.getLesson(courseId, 'hsk1-lesson-02')!
+    const laterStep = laterLesson.steps[0]!
+    const key = randomUUID()
+
+    const first = await instance.inject({
+      method: 'PUT',
+      url: `/api/v1/courses/${courseId}/lessons/${laterLesson.id}/steps/${laterStep.id}/progress`,
+      headers: { ...auth(learner.accessToken), 'idempotency-key': key },
+      payload: { expectedRevision: 0, completed: true, state: {} },
+    })
+    const replay = await instance.inject({
+      method: 'PUT',
+      url: `/api/v1/courses/${courseId}/lessons/${laterLesson.id}/steps/${laterStep.id}/progress`,
+      headers: { ...auth(learner.accessToken), 'idempotency-key': key },
+      payload: { expectedRevision: 0, completed: true, state: {} },
+    })
+
+    expect(first.statusCode, first.body).toBe(200)
+    expect(replay.body).toBe(first.body)
+    expect(first.json()).toMatchObject({ enrollment: { currentLessonId: laterLesson.id } })
+    expect(first.json().lessons).toEqual(expect.arrayContaining([
+      expect.objectContaining({ lessonId: laterLesson.id, revision: 1 }),
+    ]))
+    expect(await prisma.lessonProgress.count({ where: { userId: learner.id, courseId, lessonId: laterLesson.id } })).toBe(1)
+    expect(await prisma.lessonProgress.count({ where: { userId: other.id, courseId, lessonId: laterLesson.id } })).toBe(0)
+  })
+
+  it('lazily creates later-lesson progress before concurrent assessment starts', async () => {
+    const provider = await twoLessonProvider()
+    const instance = await app(provider)
+    const learner = await registerLearner(instance, 'course-later-assessment')
+    await enroll(instance, learner.accessToken)
+    const laterLessonId = 'hsk1-lesson-02'
+
+    const started = await Promise.all([randomUUID(), randomUUID()].map((key) => instance.inject({
+      method: 'POST',
+      url: `/api/v1/courses/${courseId}/lessons/${laterLessonId}/assessments`,
+      headers: { ...auth(learner.accessToken), 'idempotency-key': key },
+      payload: {},
+    })))
+
+    expect(started.map((response) => response.statusCode)).toEqual([201, 201])
+    expect(await prisma.lessonProgress.count({ where: { userId: learner.id, courseId, lessonId: laterLessonId } })).toBe(1)
+    expect(await prisma.courseAssessmentAttempt.count({ where: { userId: learner.id, lessonId: laterLessonId } })).toBe(2)
+  })
 })
+
+async function twoLessonProvider(): Promise<CourseContentProvider> {
+  const loaded = await loadCourse(resolve(import.meta.dirname, '../../../content/courses'), courseId)
+  const first = loaded.lessons[0]!
+  const second = cloneLesson(first, 'hsk1-lesson-02', 2)
+  const course: PrivateCourse = { ...loaded, lessons: [first, second] }
+  return {
+    listCourses: () => [{ id: course.id, version: course.version, title: course.title, lessonCount: course.lessons.length }],
+    getCourse: (id) => id === course.id ? course : null,
+    getLesson: (id, idLesson) => id === course.id ? course.lessons.find((lesson) => lesson.id === idLesson) ?? null : null,
+  }
+}
+
+function cloneLesson(source: PrivateLesson, id: string, order: number): PrivateLesson {
+  const cloned = structuredClone(source)
+  const questionIds = new Map(cloned.assessment.questions.map((question) => [question.id, question.id.replace('lesson-01', 'lesson-02')]))
+  cloned.id = id
+  cloned.order = order
+  cloned.steps = cloned.steps.map((step) => ({
+    ...step,
+    id: step.id.replace('lesson-01', 'lesson-02'),
+    ...(step.type === 'ASSESSMENT' ? { questionIds: step.questionIds.map((questionId) => questionIds.get(questionId)!) } : {}),
+  }))
+  cloned.assessment.questions = cloned.assessment.questions.map((question) => ({
+    ...question,
+    id: questionIds.get(question.id)!,
+    options: question.options.map((option) => ({ ...option, id: option.id.replace('lesson-01', 'lesson-02') })),
+    correctOptionId: question.correctOptionId.replace('lesson-01', 'lesson-02'),
+  }))
+  return cloned
+}
 
 function expectApiError(response: { statusCode: number; json(): { error: { code: string } } }, status: number, code: string) {
   expect(response.statusCode, response.body).toBe(status)

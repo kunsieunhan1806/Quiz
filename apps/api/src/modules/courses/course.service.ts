@@ -157,8 +157,21 @@ export class CourseService {
       if (!user) authRequired()
       const enrollmentLock = await this.repository.lockEnrollment(transaction, userId, courseId)
       if (!enrollmentLock) enrollmentNotFound()
-      const progressLock = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
-      if (!progressLock) courseLessonNotFound()
+      const enrollment = await this.repository.findEnrollment(transaction, enrollmentLock.id)
+      if (!enrollment || enrollment.courseVersion !== course.version) enrollmentNotFound()
+      let progressLock = await this.repository.lockLessonProgress(transaction, userId, courseId, lessonId)
+      if (!progressLock) {
+        progressLock = await this.repository.createLessonProgress(transaction, {
+          userId,
+          courseId,
+          courseVersion: course.version,
+          lessonId,
+          status: 'IN_PROGRESS',
+          currentStepId: lesson.steps[0]!.id,
+          startedAt: now,
+          completedAt: null,
+        })
+      }
       await this.repository.lockStepProgress(transaction, progressLock.id, stepId)
       const existing = await this.repository.findMutationByKey(transaction, userId, normalizedKey)
       if (existing) {
@@ -166,9 +179,8 @@ export class CourseService {
         if (existing.lessonProgressId !== progressLock.id || existing.stepId !== stepId || existing.canonicalStatus !== 200) internalError()
         return parseStoredProgress(existing.canonicalOutcome)
       }
-      const enrollment = await this.repository.findEnrollment(transaction, enrollmentLock.id)
       const progress = await this.repository.findLessonProgress(transaction, progressLock.id)
-      if (!enrollment || !progress || enrollment.courseVersion !== course.version || progress.courseVersion !== course.version) {
+      if (!progress || progress.courseVersion !== course.version) {
         enrollmentNotFound()
       }
       if (input.expectedRevision !== progress.revision) courseProgressStale()
