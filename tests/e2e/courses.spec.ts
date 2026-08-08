@@ -97,12 +97,14 @@ test('HSK course: preserves public learner progress, offline sync, and account i
         && url.pathname === '/course-media/hsk1/course/01-01.mp3'
         && response.request().method() === 'GET'
     })
-    await learner.getByRole('button', { name: 'Phát âm thanh' }).click()
-    const response = await audioResponse
+    const [response] = await Promise.all([
+      audioResponse,
+      learner.getByRole('button', { name: 'Tạm dừng' }).waitFor({ state: 'visible' }),
+      learner.getByRole('button', { name: 'Phát âm thanh' }).click(),
+    ])
     expect([200, 206]).toContain(response.status())
     expect(response.ok()).toBe(true)
-    const contentType = response.headers()['content-type']
-    if (contentType) expect(contentType).toMatch(/^audio\/(?:mpeg|mp3)(?:;|$)/iu)
+    expect(response.headers()['content-type']).toMatch(/^audio\/(?:mpeg|mp3)(?:;|$)/iu)
     await expect(learner.getByRole('alert')).toHaveCount(0)
 
     await learner.getByRole('button', { name: 'Phát âm và luyện viết' }).click()
