@@ -5,7 +5,7 @@ import { tmpdir } from 'node:os'
 import { promisify } from 'node:util'
 import { join, relative, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { buildMediaSyncPlan } from './sync-hsk1-media.js'
+import { buildMediaSyncPlan, syncLessons } from './sync-hsk1-media.js'
 
 const sourceRoot = resolve(process.cwd(), '..', '..', 'HSK1')
 const runtimeRoot = resolve(process.cwd(), 'apps', 'web', 'public', 'course-media', 'hsk1')
@@ -60,6 +60,24 @@ describe('HSK 1 media sync', () => {
       runtimePath: 'course-media/hsk1/course/00-intro.mp3',
     })
     expect(await snapshotTree(sourceRoot)).toEqual(before)
+  })
+
+  it('rejects an in-range lesson whose track configuration is not registered through the plan and CLI', async () => {
+    await expect(buildMediaSyncPlan(sourceRoot, runtimeRoot, [6]))
+      .rejects.toThrow('track configuration is not registered for HSK lesson 6')
+    await expect(execFileAsync(process.execPath, ['node_modules/tsx/dist/cli.mjs', 'scripts/sync-hsk1-media.ts', '--lessons', '6'], { cwd: process.cwd() }))
+      .rejects.toMatchObject({ stderr: expect.stringMatching(/track configuration is not registered for HSK lesson 6/i) })
+  })
+
+  it('rejects a mixed configured and unconfigured request before copying any file', async () => {
+    const destinationRoot = await mkdtemp(join(runtimeRoot, '.sync-atomic-'))
+    try {
+      await expect(syncLessons({ sourceRoot, destinationRoot, lessons: [1, 6] }))
+        .rejects.toThrow('track configuration is not registered for HSK lesson 6')
+      expect(await readdir(destinationRoot)).toEqual([])
+    } finally {
+      await rm(destinationRoot, { recursive: true, force: true })
+    }
   })
 
   it('keeps duplicate basenames distinct across source directories', async () => {

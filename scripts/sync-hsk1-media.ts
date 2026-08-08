@@ -39,7 +39,7 @@ function sourceFile(sourceRoot: string, folder: string, lesson: number, track: n
   return resolve(sourceRoot, folder, `${String(lesson).padStart(2, '0')}-${track}.mp3`)
 }
 
-const trackCounts: Record<number, { course: number; workbook: number }> = {
+const trackCounts: Partial<Record<number, { course: number; workbook: number }>> = {
   1: { course: 9, workbook: 5 },
   2: { course: 10, workbook: 5 },
   3: { course: 7, workbook: 2 },
@@ -57,6 +57,11 @@ export async function buildMediaSyncPlan(
   const resolvedDestination = assertRuntimeRoot(destinationRoot)
   const uniqueLessons = [...new Set(lessons)].sort((left, right) => left - right)
   if (uniqueLessons.length === 0 || uniqueLessons.some((lesson) => !Number.isInteger(lesson) || lesson < 1 || lesson > 15)) throw new Error('lessons must contain HSK lesson numbers from 1 through 15')
+  const configuredLessons = uniqueLessons.map((lesson) => {
+    const counts = trackCounts[lesson]
+    if (!counts) throw new Error(`track configuration is not registered for HSK lesson ${lesson}`)
+    return { lesson, counts }
+  })
 
   const plan: MediaSyncPlanItem[] = []
   if (options.includeIntro) {
@@ -72,8 +77,7 @@ export async function buildMediaSyncPlan(
       sha256: await hashFile(sourcePath),
     })
   }
-  for (const lesson of uniqueLessons) {
-    const counts = trackCounts[lesson] ?? { course: 0, workbook: 0 }
+  for (const { lesson, counts } of configuredLessons) {
     const groups = [
       { folder: 'MP3 giáo trình HSK 1', destinationFolder: 'course', count: counts.course },
       { folder: 'MP3 bài tập HSK 1', destinationFolder: 'workbook', count: counts.workbook },
