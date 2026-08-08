@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { CourseSyncConflict, CourseSyncStorageError, createCourseSyncQueue } from './course-sync-queue'
+import { CourseSyncConflict, CourseSyncStorageError, createCourseSyncQueue, type CourseProgressOperation } from './course-sync-queue'
 
 const operation = {
   courseId: 'hsk1', lessonId: 'lesson-1', stepId: 'step-1', expectedRevision: 2,
@@ -10,6 +10,12 @@ const operation = {
 function memoryStorage(): Storage {
   const values = new Map<string, string>()
   return { get length() { return values.size }, clear: () => values.clear(), getItem: (key) => values.get(key) ?? null, key: (index) => [...values.keys()][index] ?? null, removeItem: (key) => { values.delete(key) }, setItem: (key, value) => { values.set(key, value) } }
+}
+
+function deferred<T>() {
+  let resolve!: (value: T) => void
+  const promise = new Promise<T>((done) => { resolve = done })
+  return { promise, resolve }
 }
 
 describe('course progress queue', () => {
@@ -57,6 +63,61 @@ describe('course progress queue', () => {
     ])
     expect(afterReload.read()).toEqual([])
     expect(storage.getItem('hanzi:course-progress:v1:user-a:hsk1')).toBeNull()
+  })
+
+  it('drains an operation appended while a shared flush request is active', async () => {
+    const queue = createCourseSyncQueue(memoryStorage(), 'user-a', 'hsk1')
+    const firstResponse = deferred<number>()
+    const sent: Array<{ stepId: string; expectedRevision: number }> = []
+    queue.enqueue(operation)
+    const send = (entry: CourseProgressOperation) => {
+      sent.push({ stepId: entry.stepId, expectedRevision: entry.expectedRevision })
+      return entry.stepId === 'step-1' ? firstResponse.promise : Promise.resolve(4)
+    }
+
+    const firstFlush = queue.flush(send)
+    queue.enqueue({ ...operation, stepId: 'step-2', idempotencyKey: '60000000-0000-4000-8000-000000000002', createdAt: '2026-08-08T00:00:01.000Z' })
+    const concurrentFlush = queue.flush(send)
+    expect(concurrentFlush).toBe(firstFlush)
+    firstResponse.resolve(3)
+
+    await expect(Promise.all([firstFlush, concurrentFlush])).resolves.toEqual([
+      { sent: 2, remaining: 0 },
+      { sent: 2, remaining: 0 },
+    ])
+    expect(sent).toEqual([
+      { stepId: 'step-1', expectedRevision: 2 },
+      { stepId: 'step-2', expectedRevision: 3 },
+    ])
+    expect(queue.read()).toEqual([])
+  })
+
+  it('rechecks the queue when an append races with active-flush completion', async () => {
+    const queue = createCourseSyncQueue(memoryStorage(), 'user-a', 'hsk1')
+    const firstResponse = deferred<number>()
+    const sent: Array<{ stepId: string; expectedRevision: number }> = []
+    queue.enqueue(operation)
+    const send = (entry: CourseProgressOperation) => {
+      sent.push({ stepId: entry.stepId, expectedRevision: entry.expectedRevision })
+      return entry.stepId === 'step-1' ? firstResponse.promise : Promise.resolve(4)
+    }
+
+    const activeFlush = queue.flush(send)
+    let boundaryFlush: Promise<{ sent: number; remaining: number }> | undefined
+    void firstResponse.promise.then(() => {
+      queue.enqueue({ ...operation, stepId: 'step-2', idempotencyKey: '60000000-0000-4000-8000-000000000002', createdAt: '2026-08-08T00:00:01.000Z' })
+      boundaryFlush = queue.flush(send)
+    })
+    firstResponse.resolve(3)
+
+    await expect(activeFlush).resolves.toEqual({ sent: 2, remaining: 0 })
+    await Promise.resolve()
+    expect(boundaryFlush).toBe(activeFlush)
+    expect(sent).toEqual([
+      { stepId: 'step-1', expectedRevision: 2 },
+      { stepId: 'step-2', expectedRevision: 3 },
+    ])
+    expect(queue.read()).toEqual([])
   })
 
   it('persists a rebased queue head and stops fail-closed on a genuine external stale conflict', async () => {

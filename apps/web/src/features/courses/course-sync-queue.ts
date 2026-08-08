@@ -70,6 +70,7 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
   const key = courseProgressKey(userId, courseId)
   let operations: CourseProgressOperation[] = []
   let flushing: Promise<{ sent: number; remaining: number }> | null = null
+  let mutationVersion = 0
 
   const persist = (): void => {
     if (operations.length === 0) storage.removeItem(key)
@@ -92,19 +93,30 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
       const entry = parseOperation({ ...input, idempotencyKey: input.idempotencyKey.toLowerCase() }, courseId)
       if (operations.some((operation) => operation.idempotencyKey === entry.idempotencyKey)) throw new CourseSyncStorageError()
       operations = [...operations, entry].sort((left, right) => left.createdAt.localeCompare(right.createdAt) || left.idempotencyKey.localeCompare(right.idempotencyKey))
+      mutationVersion += 1
       persist()
       return queue.read().find((operation) => operation.idempotencyKey === entry.idempotencyKey)!
     },
-    clear(): void { operations = []; storage.removeItem(key) },
+    clear(): void { operations = []; mutationVersion += 1; storage.removeItem(key) },
     flush(send: (entry: CourseProgressOperation) => Promise<number>): Promise<{ sent: number; remaining: number }> {
       if (flushing) return flushing
       const run = async (): Promise<{ sent: number; remaining: number }> => {
         let sent = 0
-        const orderedKeys = operations.map((entry) => entry.idempotencyKey)
-        for (const idempotencyKey of orderedKeys) {
-          const currentIndex = operations.findIndex((entry) => entry.idempotencyKey === idempotencyKey)
-          if (currentIndex < 0) continue
-          const current = operations[currentIndex]!
+        const canonicalRevisions = new Map<string, number>()
+        while (true) {
+          let current = operations[0]
+          if (!current) {
+            const observedVersion = mutationVersion
+            await Promise.resolve()
+            if (operations.length === 0 && mutationVersion === observedVersion) return { sent, remaining: 0 }
+            continue
+          }
+          const latestCanonicalRevision = canonicalRevisions.get(current.lessonId)
+          if (latestCanonicalRevision !== undefined && current.expectedRevision !== latestCanonicalRevision) {
+            current = { ...current, expectedRevision: latestCanonicalRevision }
+            operations = [current, ...operations.slice(1)]
+            persist()
+          }
           const snapshot = { ...current, body: { ...current.body, state: { ...current.body.state } } }
           let canonicalRevision: number
           try { canonicalRevision = await send(snapshot) } catch (cause) {
@@ -112,6 +124,7 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
             throw cause
           }
           if (!Number.isInteger(canonicalRevision) || canonicalRevision < 0) throw new CourseSyncStorageError()
+          canonicalRevisions.set(snapshot.lessonId, canonicalRevision)
           const acceptedIndex = operations.findIndex((entry) => entry.idempotencyKey === snapshot.idempotencyKey)
           if (acceptedIndex >= 0) operations = [...operations.slice(0, acceptedIndex), ...operations.slice(acceptedIndex + 1)]
           operations = operations.map((entry) => entry.lessonId === snapshot.lessonId
@@ -120,7 +133,6 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
           persist()
           sent += 1
         }
-        return { sent, remaining: operations.length }
       }
       const request = run().finally(() => { if (flushing === request) flushing = null })
       flushing = request
