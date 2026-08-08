@@ -73,6 +73,33 @@ describe('course assessments', () => {
     expect(privacyAudit(response)).toEqual([])
   })
 
+  it('does not preserve a private correct-first source position across a server-issued assessment', () => {
+    const correctFirstLesson = {
+      id: 'hsk1-lesson-order-privacy',
+      assessment: {
+        questions: Array.from({ length: 20 }, (_, index) => ({
+          id: `hsk1-order-question-${String(index + 1).padStart(2, '0')}`,
+          kind: 'READING' as const,
+          prompt: `Question ${index + 1}`,
+          options: [
+            { id: `hsk1-order-${index}-correct`, text: 'Correct source option' },
+            { id: `hsk1-order-${index}-distractor-a`, text: 'Distractor A' },
+            { id: `hsk1-order-${index}-distractor-b`, text: 'Distractor B' },
+            { id: `hsk1-order-${index}-distractor-c`, text: 'Distractor C' },
+          ],
+          correctOptionId: `hsk1-order-${index}-correct`,
+          explanation: 'Private feedback',
+          sourceCardId: null,
+        })),
+      },
+    }
+
+    const snapshot = buildAssessmentSnapshot('30000000-0000-4000-8000-000000000001', correctFirstLesson)
+
+    expect(snapshot.some((question) => question.options[0]?.id !== question.correctOptionId)).toBe(true)
+    expect(snapshot.every((question) => question.options.filter((option) => option.id === question.correctOptionId).length === 1)).toBe(true)
+  })
+
   it.each([
     [69, 'NEEDS_REVIEW'],
     [70, 'COMPLETED'],

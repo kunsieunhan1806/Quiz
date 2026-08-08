@@ -307,13 +307,19 @@ describe('course assessment API', () => {
     expect(withoutServerNow(startReplay.json())).toEqual(withoutServerNow(started.json()))
     const privateSnapshot = await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: attempt.attemptId } })
     expect(JSON.stringify(privateSnapshot.questionSnapshot)).toMatch(/correctOptionId|explanation|sourceCardId/)
+    const privateQuestions = privateSnapshot.questionSnapshot as unknown as Array<{ index: number; correctOptionId: string }>
+    const correctOptionByIndex = new Map(privateQuestions.map((question) => [question.index, question.correctOptionId]))
 
     const answerKey = randomUUID()
     const first = attempt.questions[0]
+    const firstCorrectOptionId = correctOptionByIndex.get(first.index)
+    if (!firstCorrectOptionId) throw new Error('Private assessment snapshot omitted its correct option')
+    const firstIncorrectOptionId = first.options.find((option) => option.id !== firstCorrectOptionId)?.id
+    if (!firstIncorrectOptionId) throw new Error('Assessment question omitted a distinct incorrect option')
     const answered = await instance.inject({
       method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${first.index}`,
       headers: { ...auth(owner.accessToken), 'idempotency-key': answerKey },
-      payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[0].id },
+      payload: { expectedRevision: attempt.revision, selectedOptionId: firstCorrectOptionId },
     })
     expect(answered.statusCode, answered.body).toBe(200)
     expect(answered.headers['cache-control']).toBe('private, no-store')
@@ -322,30 +328,32 @@ describe('course assessment API', () => {
     const replay = await instance.inject({
       method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${first.index}`,
       headers: { ...auth(owner.accessToken), 'idempotency-key': answerKey },
-      payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[0].id },
+      payload: { expectedRevision: attempt.revision, selectedOptionId: firstCorrectOptionId },
     })
     expect(replay.statusCode, replay.body).toBe(200)
     const conflict = await instance.inject({
       method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${first.index}`,
       headers: { ...auth(owner.accessToken), 'idempotency-key': answerKey },
-      payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[1].id },
+      payload: { expectedRevision: attempt.revision, selectedOptionId: firstIncorrectOptionId },
     })
     expectError(conflict, 409, 'IDEMPOTENCY_CONFLICT')
     expect(conflict.headers['cache-control']).toBe('private, no-store')
     const stale = await instance.inject({
       method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${first.index}`,
       headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() },
-      payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[0].id },
+      payload: { expectedRevision: attempt.revision, selectedOptionId: firstCorrectOptionId },
     })
     expectError(stale, 409, 'COURSE_ASSESSMENT_STALE')
     expect(stale.headers['cache-control']).toBe('private, no-store')
 
     let revision = answered.json().revision as number
     for (const question of attempt.questions.slice(1)) {
+      const correctOptionId = correctOptionByIndex.get(question.index)
+      if (!correctOptionId) throw new Error('Private assessment snapshot omitted its correct option')
       const response = await instance.inject({
         method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${question.index}`,
         headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() },
-        payload: { expectedRevision: revision, selectedOptionId: question.options[0].id },
+        payload: { expectedRevision: revision, selectedOptionId: correctOptionId },
       })
       expect(response.statusCode, response.body).toBe(200)
       revision = response.json().revision as number
@@ -447,9 +455,17 @@ describe('course assessment API', () => {
     await enroll(instance, learner.accessToken)
     const started = await start(instance, learner.accessToken)
     const attempt = started.json() as { attemptId: string; revision: number; questions: Array<{ index: number; options: Array<{ id: string }> }> }
+    const privateSnapshot = await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: attempt.attemptId } })
+    const privateQuestions = privateSnapshot.questionSnapshot as unknown as Array<{ index: number; correctOptionId: string }>
+    const correctOptionByIndex = new Map(privateQuestions.map((question) => [question.index, question.correctOptionId]))
     let revision = attempt.revision
     for (const question of attempt.questions) {
-      const selectedOptionId = question.index === 0 ? question.options[1].id : question.options[0].id
+      const correctOptionId = correctOptionByIndex.get(question.index)
+      if (!correctOptionId) throw new Error('Private assessment snapshot omitted its correct option')
+      const selectedOptionId = question.index === 0
+        ? question.options.find((option) => option.id !== correctOptionId)?.id
+        : question.options[0]?.id
+      if (!selectedOptionId) throw new Error('Assessment question omitted a selectable option')
       const response = await instance.inject({
         method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${question.index}`,
         headers: { ...auth(learner.accessToken), 'idempotency-key': randomUUID() },

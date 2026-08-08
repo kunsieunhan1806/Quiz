@@ -433,7 +433,7 @@ function buildQuestionSnapshots(
     }),
     options: question.options.map((option) => ({
       id: deterministicUuid('course-assessment-option', attemptId, question.id, option.id), sourceOptionId: option.id, text: option.text,
-    })),
+    })).toSorted((left, right) => left.id.localeCompare(right.id)),
     correctOptionId: deterministicUuid('course-assessment-option', attemptId, question.id, question.correctOptionId),
     explanation: question.explanation,
     sourceDeckId,
