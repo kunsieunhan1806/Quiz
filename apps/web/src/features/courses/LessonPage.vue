@@ -133,7 +133,7 @@ onBeforeUnmount(() => { alive = false; controller?.abort(); if (ownedSessionId) 
         <DialogueStep v-else-if="activeStep?.type==='DIALOGUE'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
         <GrammarStep v-else-if="activeStep?.type==='GRAMMAR'" :key="workspaceIdentity" :step="activeStep" @complete="save(true)" @audio-error="actionError=$event" />
         <PronunciationWritingStep v-else-if="activeStep?.type==='PRONUNCIATION_WRITING'" :key="workspaceIdentity" :step="activeStep" :deck-id="store.lesson.lesson.deck.id" @complete="save(true)" @audio-error="actionError=$event" />
-        <LessonAssessmentStep v-else-if="activeStep?.type==='ASSESSMENT'" :attempt="currentAssessment" :result="currentAssessmentResult" :loading="store.loading" :error="actionError" @start="startAssessment" @answer="answer" @submit="submit" />
+        <LessonAssessmentStep v-else-if="activeStep?.type==='ASSESSMENT'" :attempt="currentAssessment" :result="currentAssessmentResult" :loading="store.loading" :error="actionError" @start="startAssessment" @answer="answer" @submit="submit" @audio-error="actionError=$event" />
         <div class="lesson__footer"><HButton type="button" data-testid="save-and-exit" @click="save(false,true)">Lưu và thoát</HButton></div>
       </section>
     </template>

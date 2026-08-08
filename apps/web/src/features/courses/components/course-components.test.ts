@@ -14,7 +14,7 @@ class FakeAudio extends EventTarget {
   pause = vi.fn()
   play = vi.fn<() => Promise<void>>(() => FakeAudio.playImpl())
   removed = 0
-  constructor(_url: string) { super(); FakeAudio.instances.push(this) }
+  constructor(readonly url: string) { super(); FakeAudio.instances.push(this) }
   override removeEventListener(...args: Parameters<EventTarget['removeEventListener']>): void { this.removed += 1; super.removeEventListener(...args) }
 }
 
@@ -75,6 +75,54 @@ describe('lesson workspace components', () => {
     await wrapper.setProps({ audio: [{ id: 'b', url: '/course-media/b.mp3' }] })
     expect(first.removed).toBe(3)
     wrapper.unmount()
+  })
+
+  it('renders and independently controls every public audio track without duplicate native objects', async () => {
+    vi.stubGlobal('Audio', FakeAudio)
+    const wrapper = mount(CourseAudioPlayer, { props: { audio: [
+      { id: 'a', url: '/course-media/a.mp3' },
+      { id: 'b', url: '/course-media/b.mp3' },
+      { id: 'c', url: '/course-media/c.mp3' },
+    ] } })
+
+    expect(wrapper.findAll('[data-testid="audio-track"]')).toHaveLength(3)
+    expect(wrapper.get('[aria-label="Phát bản ghi âm 2"]')).toBeTruthy()
+    await wrapper.get('[aria-label="Phát bản ghi âm 2"]').trigger('click')
+    expect(FakeAudio.instances.map(({ url }) => url)).toEqual(['/course-media/b.mp3'])
+    await wrapper.get('[aria-label="Tạm dừng bản ghi âm 2"]').trigger('click')
+    await wrapper.get('[aria-label="Phát bản ghi âm 2"]').trigger('click')
+    expect(FakeAudio.instances).toHaveLength(1)
+    await wrapper.get('[aria-label="Phát bản ghi âm 3"]').trigger('click')
+    expect(FakeAudio.instances.map(({ url }) => url)).toEqual(['/course-media/b.mp3', '/course-media/c.mp3'])
+
+    wrapper.unmount()
+    expect(FakeAudio.instances.every(({ pause, removed }) => pause.mock.calls.length > 0 && removed === 3)).toBe(true)
+  })
+
+  it('renders playable audio supplied with a listening assessment question', async () => {
+    vi.stubGlobal('Audio', FakeAudio)
+    const wrapper = mount(LessonAssessmentStep, { props: {
+      loading: false,
+      error: null,
+      result: null,
+      attempt: {
+        attemptId: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1,
+        lessonId: 'hsk1-lesson-01', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
+        startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, serverNow: '2026-08-08T00:00:00.000Z',
+        questions: [{
+          id: '10000000-0000-4000-8000-000000000002', index: 0, kind: 'LISTENING', prompt: 'Nghe rồi chọn.',
+          audio: [{ id: 'workbook-04', url: '/course-media/hsk1/workbook/01-04.mp3' }],
+          options: [
+            { id: '10000000-0000-4000-8000-000000000003', text: 'A' },
+            { id: '10000000-0000-4000-8000-000000000004', text: 'B' },
+          ],
+          selectedOptionId: null, revision: 0,
+        }],
+      } as never,
+    } })
+
+    await wrapper.get('[aria-label="Phát âm thanh"]').trigger('click')
+    expect(FakeAudio.instances.map(({ url }) => url)).toEqual(['/course-media/hsk1/workbook/01-04.mp3'])
   })
 
   it('ignores a deferred play resolution after disposal', async () => {

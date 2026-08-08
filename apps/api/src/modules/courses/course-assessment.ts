@@ -22,6 +22,7 @@ type PrivateQuestionSnapshot = {
   sourceQuestionId: string
   kind: 'LISTENING' | 'READING' | 'VOCABULARY' | 'GRAMMAR'
   prompt: string
+  audio: Array<{ id: string; url: string }>
   options: Array<{ id: string; sourceOptionId: string; text: string }>
   correctOptionId: string
   explanation: string
@@ -90,7 +91,7 @@ export class CourseAssessmentService {
           completedAt: null,
         })
       }
-      const snapshot = buildAssessmentSnapshot(attemptId, lesson)
+      const snapshot = buildAssessmentSnapshot(attemptId, lesson, course.audio)
       const attempt = await this.repository.createAssessmentAttempt(transaction, {
         id: attemptId,
         userId,
@@ -238,6 +239,7 @@ export class CourseAssessmentService {
         lessonStatus,
         questions: answered.map(({ question, selectedOptionId, isCorrect }) => ({
           id: question.id, index: question.index, kind: question.kind, prompt: question.prompt,
+          audio: question.audio,
           options: question.options.map(({ id, text }) => ({ id, text })), selectedOptionId,
           revision: answers.get(question.index)?.revision ?? 0,
           correctOptionId: question.correctOptionId, explanation: question.explanation, isCorrect,
@@ -314,13 +316,24 @@ export class CourseAssessmentService {
   }
 }
 
-export function buildAssessmentSnapshot(attemptId: string, lesson: Pick<PrivateLesson, 'assessment'> & { deck?: { id: string } }): PrivateQuestionSnapshot[] {
+export function buildAssessmentSnapshot(
+  attemptId: string,
+  lesson: Pick<PrivateLesson, 'assessment'> & { deck?: { id: string } },
+  audioAssets: Array<{ id: string; runtimePath: string }> = [],
+): PrivateQuestionSnapshot[] {
+  const audioById = new Map(audioAssets.flatMap(({ id, runtimePath }) => (
+    /^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(runtimePath) ? [[id, `/${runtimePath}`] as const] : []
+  )))
   return lesson.assessment.questions.map((question, index) => ({
     id: deterministicUuid('course-assessment-question', attemptId, question.id),
     index,
     sourceQuestionId: question.id,
     kind: question.kind,
     prompt: question.prompt,
+    audio: (question.audioAssetIds ?? []).flatMap((id) => {
+      const url = audioById.get(id)
+      return url ? [{ id, url }] : []
+    }),
     options: question.options.map((option) => ({
       id: deterministicUuid('course-assessment-option', attemptId, question.id, option.id), sourceOptionId: option.id, text: option.text,
     })),
@@ -369,6 +382,7 @@ function canonicalAttempt(attempt: AttemptRecord): CanonicalAttempt {
     revision: attempt.revision, startedAt: attempt.startedAt.toISOString(), submittedAt: attempt.submittedAt?.toISOString() ?? null,
     questions: questions.map((question) => ({
       id: question.id, index: question.index, kind: question.kind, prompt: question.prompt,
+      audio: question.audio,
       options: question.options.map(({ id, text }) => ({ id, text })),
       selectedOptionId: answers.get(question.index)?.selectedOptionId ?? null,
       revision: answers.get(question.index)?.revision ?? 0,
@@ -402,10 +416,11 @@ function parseSnapshot(value: Prisma.JsonValue): PrivateQuestionSnapshot[] {
   const questions = value as unknown as PrivateQuestionSnapshot[]
   if (!questions.length || questions.some((question, index) => (
     !question || typeof question.id !== 'string' || question.index !== index || typeof question.correctOptionId !== 'string'
-    || typeof question.explanation !== 'string' || !Array.isArray(question.options) || question.options.length < 2
+    || typeof question.explanation !== 'string' || (question.audio !== undefined && !Array.isArray(question.audio))
+    || !Array.isArray(question.options) || question.options.length < 2
     || question.options.some((option) => typeof option.id !== 'string' || typeof option.text !== 'string')
   ))) internalError()
-  return questions
+  return questions.map((question) => ({ ...question, audio: question.audio ?? [] }))
 }
 
 function parseCanonicalAttempt(value: Prisma.JsonValue): CanonicalAttempt {

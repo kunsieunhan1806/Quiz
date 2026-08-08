@@ -96,6 +96,24 @@ describe('course content loader', () => {
     expect(officialDeckSeeds(course)).toEqual([{ id: 'hsk1-deck-01', title: 'Lesson 1', description: 'Official Lesson 1 deck.', cards: expect.arrayContaining([expect.objectContaining({ id: 'hsk1-lesson-01-card-01', hanzi: '你' })]) }])
   })
 
+  it('requires listening-question audio mappings to resolve through the media manifest', async () => {
+    const fixtureRoot = await createFixture()
+    const lessonPath = join(fixtureRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+    const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as { assessment: { questions: Array<Record<string, unknown>> } }
+    lesson.assessment.questions[0]!.kind = 'LISTENING'
+    lesson.assessment.questions[0]!.audioAssetIds = ['missing-listening-track']
+    await writeJson(lessonPath, lesson)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/question hsk1-lesson-01-question-01 references missing audio asset missing-listening-track/i)
+  })
+
+  it('maps the production listening question to its workbook tracks', async () => {
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    const listening = course.lessons[0]!.assessment.questions.find((question) => question.kind === 'LISTENING')
+
+    expect(listening?.audioAssetIds).toEqual(['hsk1-audio-workbook-01-04', 'hsk1-audio-workbook-01-05'])
+  })
+
   it('loads runtime media from the trusted application public root', async () => {
     const fixtureRoot = await createFixture({ publicRuntime: true })
     await expect(loadCourse(fixtureRoot, 'hsk1')).resolves.toMatchObject({ id: 'hsk1' })

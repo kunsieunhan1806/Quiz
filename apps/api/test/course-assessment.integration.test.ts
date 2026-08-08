@@ -46,6 +46,13 @@ describe('course assessment API', () => {
     const started = await start(instance, owner.accessToken, startKey)
     expect(started.statusCode, started.body).toBe(201)
     expect(noPrivateAssessmentMaterial(started.json())).toBe(true)
+    expect(started.json().questions[0]).toMatchObject({
+      kind: 'LISTENING',
+      audio: [
+        { id: 'hsk1-audio-workbook-01-04', url: '/course-media/hsk1/workbook/01-04.mp3' },
+        { id: 'hsk1-audio-workbook-01-05', url: '/course-media/hsk1/workbook/01-05.mp3' },
+      ],
+    })
     const attempt = started.json() as { attemptId: string; revision: number; questions: Array<{ index: number; options: Array<{ id: string }> }> }
     const startReplay = await start(instance, owner.accessToken, startKey)
     expect(startReplay.statusCode, startReplay.body).toBe(201)

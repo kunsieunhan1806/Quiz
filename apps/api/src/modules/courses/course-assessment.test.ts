@@ -12,6 +12,17 @@ const lesson = {
   },
 }
 
+const listeningLesson = {
+  id: 'hsk1-lesson-01',
+  assessment: {
+    questions: [{
+      id: 'hsk1-question-listening', kind: 'LISTENING' as const, prompt: 'Listen and choose.', audioAssetIds: ['workbook-04'],
+      options: [{ id: 'hsk1-option-a', text: 'Hello' }, { id: 'hsk1-option-b', text: 'Goodbye' }],
+      correctOptionId: 'hsk1-option-a', explanation: 'Hello is correct.', sourceCardId: null,
+    }],
+  },
+}
+
 describe('course assessments', () => {
   it('derives repeatable UUID snapshots and removes private answer material before submission', () => {
     const first = buildAssessmentSnapshot('10000000-0000-4000-8000-000000000001', lesson)
@@ -39,6 +50,27 @@ describe('course assessments', () => {
 
     expect(assessmentPrivacyFindings({ label: snapshot[0].sourceDeckId }, snapshot)).toEqual(['$.label'])
     expect(privacyAudit({ sourceDeckId: 'safe-looking' })).toEqual(['$.sourceDeckId'])
+  })
+
+  it('publishes only same-origin listening audio resolved from the private snapshot', () => {
+    const snapshot = (buildAssessmentSnapshot as unknown as (
+      attemptId: string,
+      lesson: typeof listeningLesson,
+      audio: Array<{ id: string; runtimePath: string }>,
+    ) => ReturnType<typeof buildAssessmentSnapshot>)(
+      '10000000-0000-4000-8000-000000000001',
+      listeningLesson,
+      [{ id: 'workbook-04', runtimePath: 'course-media/hsk1/workbook/01-04.mp3' }],
+    )
+    const response = presentAssessmentAttempt({
+      id: '10000000-0000-4000-8000-000000000001', courseId: 'hsk1', courseVersion: 1, lessonVersion: 1,
+      lessonId: 'hsk1-lesson-01', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0,
+      startedAt: new Date('2026-08-08T00:00:00.000Z'), submittedAt: null, questionSnapshot: snapshot,
+      answers: [],
+    }, new Date('2026-08-08T00:00:00.000Z'))
+
+    expect(response.questions[0]?.audio).toEqual([{ id: 'workbook-04', url: '/course-media/hsk1/workbook/01-04.mp3' }])
+    expect(privacyAudit(response)).toEqual([])
   })
 
   it.each([

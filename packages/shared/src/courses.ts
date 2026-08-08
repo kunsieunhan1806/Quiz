@@ -265,6 +265,7 @@ const CourseAssessmentQuestionPublic = Type.Object({
   index: Type.Integer({ minimum: 0, maximum: 49 }),
   kind: CourseAssessmentQuestionKind,
   prompt: Type.String({ minLength: 1, maxLength: 4_000 }),
+  audio: Audio,
   options: Type.Array(CourseAssessmentOption, { minItems: 2, maxItems: 4 }),
   selectedOptionId: Type.Union([Uuid, Type.Null()]),
   revision: Type.Integer({ minimum: 0 }),

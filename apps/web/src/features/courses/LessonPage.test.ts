@@ -37,7 +37,7 @@ function routeProgress(courseId: string, lessonId: string, revision: number) {
 }
 
 function session(id: string, userId: string) { return { id, userId, deckId: null, mode: 'COURSE', startedAt: '2026-08-08T00:00:00.000Z', endedAt: null, completedItems: 0 } }
-function attempt(courseId: string, lessonId: string, attemptId = attemptAId) { return { attemptId, courseId, courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: questionId, index: 0, kind: 'READING', prompt: 'A?', options: [{ id: optionAId, text: 'A' }, { id: optionBId, text: 'B' }], selectedOptionId: null, revision: 0 }], serverNow: '2026-08-08T00:00:00.000Z' } }
+function attempt(courseId: string, lessonId: string, attemptId = attemptAId) { return { attemptId, courseId, courseVersion: 1, lessonId, checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [{ id: questionId, index: 0, kind: 'LISTENING', prompt: 'A?', audio: [{ id: 'workbook-04', url: '/course-media/hsk1/workbook/01-04.mp3' }], options: [{ id: optionAId, text: 'A' }, { id: optionBId, text: 'B' }], selectedOptionId: null, revision: 0 }], serverNow: '2026-08-08T00:00:00.000Z' } }
 function result() { return { attemptId: attemptAId, status: 'SUBMITTED', submittedAt: '2026-08-08T00:01:00.000Z', questions: [{ ...attempt('course-a', 'lesson-a').questions[0], correctOptionId: optionAId, explanation: 'Because A.', isCorrect: false }], serverNow: '2026-08-08T00:01:00.000Z', score: 0, lessonStatus: 'NEEDS_REVIEW' } }
 
 async function mountLesson(path: string) {
@@ -74,6 +74,24 @@ describe('LessonPage', () => {
     await flushPromises()
 
     expect(vi.mocked(fetch).mock.calls.filter(([url]) => String(url) === '/api/v1/study/sessions')).toHaveLength(1)
+  })
+
+  it('renders listening audio returned when the assessment starts', async () => {
+    vi.mocked(fetch).mockImplementation(async (input) => {
+      const path = String(input)
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a') return json(lesson('course-a', 'lesson-a', 'Assessment A', 'ASSESSMENT'))
+      if (path === '/api/v1/courses/course-a/progress') return json(routeProgress('course-a', 'lesson-a', 0))
+      if (path === '/api/v1/study/sessions') return json(session(sessionAId, useAuthStore().user!.id))
+      if (path === '/api/v1/courses/course-a/lessons/lesson-a/assessments') return json(attempt('course-a', 'lesson-a'))
+      throw new Error(`Unhandled request: ${path}`)
+    })
+    const { wrapper } = await mountLesson('/courses/course-a/lessons/lesson-a')
+
+    wrapper.findComponent(LessonAssessmentStep).vm.$emit('start')
+    await flushPromises()
+
+    expect(wrapper.findAll('[data-testid="audio-track"]')).toHaveLength(1)
+    expect(wrapper.get('[aria-label="Phát âm thanh"]').attributes('type')).toBe('button')
   })
 
   it('keeps the main landmark labelled while the lesson is loading or retryable', async () => {

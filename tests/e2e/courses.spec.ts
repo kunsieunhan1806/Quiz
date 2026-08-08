@@ -29,6 +29,18 @@ async function completeWithMastery(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Kiểm tra cuối bài' }).click()
   await page.getByRole('button', { name: 'Bắt đầu kiểm tra' }).click()
   const questions = page.getByRole('article')
+  const assessmentAudio = page.waitForResponse((response) => {
+    const url = new URL(response.url())
+    return url.origin === new URL(page.url()).origin
+      && url.pathname === '/course-media/hsk1/workbook/01-05.mp3'
+      && response.request().method() === 'GET'
+  })
+  const [listeningResponse] = await Promise.all([
+    assessmentAudio,
+    questions.nth(0).getByRole('button', { name: 'Phát bản ghi âm 2' }).click(),
+  ])
+  expect([200, 206]).toContain(listeningResponse.status())
+  expect(listeningResponse.headers()['content-type']).toMatch(/^audio\/(?:mpeg|mp3)(?:;|$)/iu)
   for (const [index, answer] of ['您好！', '没关系！', '你们', 'ní hǎo'].entries()) {
     const option = questions.nth(index).getByLabel(answer, { exact: true })
     const [response] = await Promise.all([
@@ -91,16 +103,17 @@ test('HSK course: preserves public learner progress, offline sync, and account i
     await expect(pinyinLines.first()).toBeVisible()
 
     const appOrigin = new URL(learner.url()).origin
+    await expect(learner.locator('[data-testid="audio-track"]')).toHaveCount(3)
     const audioResponse = learner.waitForResponse((response) => {
       const url = new URL(response.url())
       return url.origin === appOrigin
-        && url.pathname === '/course-media/hsk1/course/01-01.mp3'
+        && url.pathname === '/course-media/hsk1/course/01-03.mp3'
         && response.request().method() === 'GET'
     })
     const [response] = await Promise.all([
       audioResponse,
-      learner.getByRole('button', { name: 'Tạm dừng' }).waitFor({ state: 'visible' }),
-      learner.getByRole('button', { name: 'Phát âm thanh' }).click(),
+      learner.getByRole('button', { name: 'Tạm dừng bản ghi âm 3' }).waitFor({ state: 'visible' }),
+      learner.getByRole('button', { name: 'Phát bản ghi âm 3' }).click(),
     ])
     expect([200, 206]).toContain(response.status())
     expect(response.ok()).toBe(true)

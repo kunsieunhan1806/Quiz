@@ -86,6 +86,8 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
     addUnique(ids, card.id, 'card', errors)
     cards.add(card.id)
   }
+  const mediaIds = new Set(media.assets.map((asset) => asset.id))
+  const publicRuntime = new Set(media.assets.filter((asset) => /^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(asset.runtimePath)).map((asset) => asset.id))
   const questions = new Set<string>()
   for (const question of lesson.assessment.questions) {
     addUnique(ids, question.id, 'question', errors)
@@ -97,8 +99,12 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
     }
     if (!options.has(question.correctOptionId)) errors.push(`question ${question.id} must have exactly one correct option`)
     if (question.sourceCardId !== null && !cards.has(question.sourceCardId)) errors.push(`question ${question.id} references missing source card ${question.sourceCardId}`)
+    if (question.kind === 'LISTENING' && !question.audioAssetIds?.length) errors.push(`listening question ${question.id} must reference at least one audio asset`)
+    for (const audioId of question.audioAssetIds ?? []) {
+      if (!mediaIds.has(audioId)) errors.push(`question ${question.id} references missing audio asset ${audioId}`)
+      else if (!publicRuntime.has(audioId)) errors.push(`question ${question.id} audio asset ${audioId} is not a public course-media MP3`)
+    }
   }
-  const mediaIds = new Set(media.assets.map((asset) => asset.id))
   for (const step of lesson.steps) {
     addUnique(ids, step.id, 'step', errors)
     for (const audioId of step.audioAssetIds ?? []) if (!mediaIds.has(audioId)) errors.push(`missing audio asset: ${audioId}`)

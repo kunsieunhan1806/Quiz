@@ -106,11 +106,12 @@ describe('course public response contracts', () => {
       revision: 0,
       startedAt: instant,
       submittedAt: null,
-      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: null, revision: 0 }],
+      questions: [{ id: questionId, index: 0, kind: 'LISTENING', prompt: 'Choose.', audio: [{ id: 'workbook-04', url: '/course-media/hsk1/workbook/01-04.mp3' }], options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: null, revision: 0 }],
       serverNow: instant,
     }
     const answer = { attemptId, questionIndex: 0, selectedOptionId: optionId, revision: 1, answeredAt: instant, serverNow: instant }
     expect(Value.Check(CourseAssessmentAttemptResponse, attempt)).toBe(true)
+    expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, questions: [{ ...attempt.questions[0], audio: [{ id: 'outside', url: 'https://example.test/listening.mp3' }] }] })).toBe(false)
     expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, correctOptionId: optionId })).toBe(false)
     expect(Value.Check(CourseAssessmentAttemptResponse, { ...attempt, questions: [{ ...attempt.questions[0], explanation: 'private' }] })).toBe(false)
     expect(Value.Check(CourseAssessmentAnswerResponse, answer)).toBe(true)
@@ -123,7 +124,7 @@ describe('course public response contracts', () => {
       score: 80,
       lessonStatus: 'MASTERED',
       submittedAt: instant,
-      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
+      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', audio: [], options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
       serverNow: instant,
     }
     expect(Value.Check(CourseAssessmentResultResponse, result)).toBe(true)
@@ -142,7 +143,7 @@ describe('course public response contracts', () => {
       score,
       lessonStatus,
       submittedAt: instant,
-      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
+      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', audio: [], options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
       serverNow: instant,
     }
     expect(Value.Check(CourseAssessmentResultResponse, result)).toBe(true)
@@ -162,7 +163,7 @@ describe('course public response contracts', () => {
       score,
       lessonStatus,
       submittedAt: instant,
-      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
+      questions: [{ id: questionId, index: 0, kind: 'VOCABULARY', prompt: 'Choose.', audio: [], options: [{ id: optionId, text: '你' }, { id: '00000000-0000-4000-8000-000000000006', text: '好' }], selectedOptionId: optionId, revision: 1, correctOptionId: optionId, explanation: 'Correct.', isCorrect: true }],
       serverNow: instant,
     }
     expect(Value.Check(CourseAssessmentResultResponse, result)).toBe(false)

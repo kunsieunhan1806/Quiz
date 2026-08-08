@@ -146,7 +146,7 @@ describe('course store', () => {
     const attemptId = '50000000-0000-4000-8000-000000000001'
     const optionA = '60000000-0000-4000-8000-000000000001'
     const optionB = '60000000-0000-4000-8000-000000000002'
-    const question = (index: number) => ({ id: `70000000-0000-4000-8000-00000000000${index + 1}`, index, kind: 'READING', prompt: `Question ${index + 1}`, options: [{ id: optionA, text: 'A' }, { id: optionB, text: 'B' }], selectedOptionId: null, revision: 0 })
+    const question = (index: number) => ({ id: `70000000-0000-4000-8000-00000000000${index + 1}`, index, kind: 'READING', prompt: `Question ${index + 1}`, audio: [], options: [{ id: optionA, text: 'A' }, { id: optionB, text: 'B' }], selectedOptionId: null, revision: 0 })
     vi.mocked(fetch)
       .mockResolvedValueOnce(new Response(JSON.stringify({ attemptId, courseId: 'hsk1', courseVersion: 1, lessonId: 'lesson-1', checkpointId: null, kind: 'LESSON', status: 'IN_PROGRESS', revision: 0, startedAt: '2026-08-08T00:00:00.000Z', submittedAt: null, questions: [question(0), question(1)], serverNow: '2026-08-08T00:00:00.000Z' }), { headers: { 'content-type': 'application/json' } }))
       .mockResolvedValueOnce(new Response(JSON.stringify({ attemptId, questionIndex: 0, selectedOptionId: optionA, revision: 1, answeredAt: '2026-08-08T00:00:01.000Z', serverNow: '2026-08-08T00:00:01.000Z' }), { headers: { 'content-type': 'application/json' } }))

@@ -16,6 +16,7 @@ export const PrivateAssessmentQuestionSchema = Type.Object({
   id: Id,
   kind: Type.Union([Type.Literal('LISTENING'), Type.Literal('READING'), Type.Literal('VOCABULARY'), Type.Literal('GRAMMAR')]),
   prompt: Text,
+  audioAssetIds: Type.Optional(Type.Array(Id, { minItems: 1, uniqueItems: true })),
   options: Type.Array(Type.Object({ id: Id, text: Text }, { additionalProperties: false }), { minItems: 2 }),
   correctOptionId: Id,
   explanation: Text,
