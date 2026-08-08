@@ -71,6 +71,8 @@ test('HSK course: preserves public learner progress, offline sync, and account i
     await test.step('save offline and reconnect', async () => {
     await learnerContext.setOffline(true)
     await learner.getByRole('button', { name: 'Hoàn thành bước' }).click()
+    await learner.getByRole('button', { name: 'Từ vựng chào hỏi' }).click()
+    await learner.getByRole('button', { name: 'Hoàn thành bước' }).click()
     await expect(learner.getByRole('status')).toContainText('Đang chờ đồng bộ')
     await learnerContext.setOffline(false)
     await expect(learner.getByRole('status')).toContainText('Đã lưu tiến độ')
@@ -78,7 +80,7 @@ test('HSK course: preserves public learner progress, offline sync, and account i
 
     await test.step('resume, play audio, and return from exact writing target', async () => {
     await learner.reload()
-    await expect(learner.getByRole('button', { name: 'Từ vựng chào hỏi' })).toHaveAttribute('aria-current', 'step')
+    await expect(learner.getByRole('button', { name: 'Hội thoại và nghe' })).toHaveAttribute('aria-current', 'step')
     await learner.getByRole('button', { name: 'Hội thoại và nghe' }).click()
     const transcriptToggle = learner.getByRole('button', { name: 'Bản chép lời' })
     const transcript = learner.locator('.transcript')

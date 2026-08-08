@@ -140,6 +140,12 @@ export const useCourseStore = defineStore('courses', () => {
       window.addEventListener('online', listener)
       onlineListener = listener
     }
+    if (queue.read().length > 0 && (typeof navigator === 'undefined' || navigator.onLine)) {
+      queueMicrotask(() => {
+        if (!current(value) || queueCourseId !== courseId) return
+        void flushPending(courseId).catch(() => undefined)
+      })
+    }
     return queue
   }
 
@@ -242,7 +248,12 @@ export const useCourseStore = defineStore('courses', () => {
     const value = context(); const activeQueue = ensureQueue(courseId, value); const key = crypto.randomUUID().toLowerCase()
     if (activeQueue.read().length > 0) {
       activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key))
-      return flushPending(courseId, signal).then(() => progress.value)
+      syncStatus.value = 'PENDING'
+      if (typeof navigator !== 'undefined' && !navigator.onLine) return null
+      try { await flushPending(courseId, signal); return progress.value } catch (cause) {
+        if (current(value) && offline(cause)) { error.value = null; syncStatus.value = 'PENDING'; return null }
+        throw cause
+      }
     }
     try {
       return await run(async (requestSignal, requestContext) => {
@@ -251,7 +262,7 @@ export const useCourseStore = defineStore('courses', () => {
       }, signal)
     } catch (cause) {
       if (!current(value)) throw cause
-      if (offline(cause)) { activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key)); syncStatus.value = 'PENDING'; return null }
+      if (offline(cause)) { activeQueue.enqueue(queuedOperation(courseId, lessonId, stepId, input, key)); error.value = null; syncStatus.value = 'PENDING'; return null }
       throw cause
     }
   }
@@ -263,6 +274,9 @@ export const useCourseStore = defineStore('courses', () => {
       try {
         const result = await courseApi.saveStep(entry.courseId, entry.lessonId, entry.stepId, { expectedRevision: entry.expectedRevision, ...entry.body }, entry.idempotencyKey, requestSignal)
         assertCurrent(requestContext); progress.value = result
+        const lessonProgress = result.lessons.find((item) => item.lessonId === entry.lessonId)
+        if (!lessonProgress) throw new CourseSyncConflict()
+        return lessonProgress.revision
       } catch (cause) {
         if (cause instanceof CourseApiError && cause.code === 'COURSE_PROGRESS_STALE') throw new CourseSyncConflict()
         throw cause

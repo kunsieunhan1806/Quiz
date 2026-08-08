@@ -30,9 +30,53 @@ describe('course progress queue', () => {
     await expect(queue.flush(async (entry) => {
       sent.push(entry.stepId)
       if (entry.stepId === 'step-1') throw new CourseSyncConflict()
+      return entry.expectedRevision + 1
     })).rejects.toBeInstanceOf(CourseSyncConflict)
     expect(sent).toEqual(['step-1'])
     expect(queue.read().map((entry) => entry.stepId)).toEqual(['step-1', 'step-2'])
+  })
+
+  it('hydrates an offline chain and rebases each same-lesson revision from the prior canonical response', async () => {
+    const storage = memoryStorage()
+    const beforeReload = createCourseSyncQueue(storage, 'user-a', 'hsk1')
+    beforeReload.enqueue(operation)
+    beforeReload.enqueue({ ...operation, stepId: 'step-2', idempotencyKey: '60000000-0000-4000-8000-000000000002', createdAt: '2026-08-08T00:00:01.000Z' })
+    beforeReload.enqueue({ ...operation, lessonId: 'lesson-2', stepId: 'step-a', expectedRevision: 7, idempotencyKey: '60000000-0000-4000-8000-000000000003', createdAt: '2026-08-08T00:00:02.000Z' })
+
+    const afterReload = createCourseSyncQueue(storage, 'user-a', 'hsk1')
+    const sent: Array<{ lessonId: string; stepId: string; expectedRevision: number; idempotencyKey: string }> = []
+    await afterReload.flush(async (entry) => {
+      sent.push({ lessonId: entry.lessonId, stepId: entry.stepId, expectedRevision: entry.expectedRevision, idempotencyKey: entry.idempotencyKey })
+      return entry.expectedRevision + 1
+    })
+
+    expect(sent).toEqual([
+      { lessonId: 'lesson-1', stepId: 'step-1', expectedRevision: 2, idempotencyKey: '60000000-0000-4000-8000-000000000001' },
+      { lessonId: 'lesson-1', stepId: 'step-2', expectedRevision: 3, idempotencyKey: '60000000-0000-4000-8000-000000000002' },
+      { lessonId: 'lesson-2', stepId: 'step-a', expectedRevision: 7, idempotencyKey: '60000000-0000-4000-8000-000000000003' },
+    ])
+    expect(afterReload.read()).toEqual([])
+    expect(storage.getItem('hanzi:course-progress:v1:user-a:hsk1')).toBeNull()
+  })
+
+  it('persists a rebased queue head and stops fail-closed on a genuine external stale conflict', async () => {
+    const storage = memoryStorage()
+    const queue = createCourseSyncQueue(storage, 'user-a', 'hsk1')
+    queue.enqueue(operation)
+    queue.enqueue({ ...operation, stepId: 'step-2', idempotencyKey: '60000000-0000-4000-8000-000000000002', createdAt: '2026-08-08T00:00:01.000Z' })
+    const revisions: number[] = []
+
+    await expect(queue.flush(async (entry) => {
+      revisions.push(entry.expectedRevision)
+      if (entry.stepId === 'step-2') throw new CourseSyncConflict()
+      return 3
+    })).rejects.toBeInstanceOf(CourseSyncConflict)
+
+    expect(revisions).toEqual([2, 3])
+    expect(queue.read()).toEqual([expect.objectContaining({ stepId: 'step-2', expectedRevision: 3 })])
+    expect(JSON.parse(storage.getItem('hanzi:course-progress:v1:user-a:hsk1') ?? '').operations).toEqual([
+      expect.objectContaining({ stepId: 'step-2', expectedRevision: 3 }),
+    ])
   })
 
   it('rejects sensitive state so credentials and assessment answers cannot enter persistent progress', () => {
@@ -83,6 +127,7 @@ describe('course progress queue', () => {
     queue.enqueue({ ...operation, stepId: 'step-2', idempotencyKey: '60000000-0000-4000-8000-000000000002', createdAt: '2026-08-08T00:00:01.000Z' })
     await expect(queue.flush(async (entry) => {
       if (entry.stepId === 'step-2') throw new Error('network')
+      return entry.expectedRevision + 1
     })).rejects.toThrow('network')
     expect(queue.read().map((entry) => entry.stepId)).toEqual(['step-2'])
   })

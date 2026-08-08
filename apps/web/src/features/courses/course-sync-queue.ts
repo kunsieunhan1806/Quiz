@@ -96,19 +96,29 @@ export function createCourseSyncQueue(storage: Storage, userId: string, courseId
       return queue.read().find((operation) => operation.idempotencyKey === entry.idempotencyKey)!
     },
     clear(): void { operations = []; storage.removeItem(key) },
-    flush(send: (entry: CourseProgressOperation) => Promise<unknown>): Promise<{ sent: number; remaining: number }> {
+    flush(send: (entry: CourseProgressOperation) => Promise<number>): Promise<{ sent: number; remaining: number }> {
       if (flushing) return flushing
       const run = async (): Promise<{ sent: number; remaining: number }> => {
         let sent = 0
-        for (const snapshot of [...operations]) {
-          if (!operations.some((entry) => entry.idempotencyKey === snapshot.idempotencyKey)) continue
-          try { await send(snapshot) } catch (cause) {
+        const orderedKeys = operations.map((entry) => entry.idempotencyKey)
+        for (const idempotencyKey of orderedKeys) {
+          const currentIndex = operations.findIndex((entry) => entry.idempotencyKey === idempotencyKey)
+          if (currentIndex < 0) continue
+          const current = operations[currentIndex]!
+          const snapshot = { ...current, body: { ...current.body, state: { ...current.body.state } } }
+          let canonicalRevision: number
+          try { canonicalRevision = await send(snapshot) } catch (cause) {
             if (cause instanceof CourseSyncConflict || (record(cause) && cause.code === 'COURSE_PROGRESS_STALE')) throw new CourseSyncConflict()
             throw cause
           }
+          if (!Number.isInteger(canonicalRevision) || canonicalRevision < 0) throw new CourseSyncStorageError()
           const acceptedIndex = operations.findIndex((entry) => entry.idempotencyKey === snapshot.idempotencyKey)
           if (acceptedIndex >= 0) operations = [...operations.slice(0, acceptedIndex), ...operations.slice(acceptedIndex + 1)]
-          persist(); sent += 1
+          operations = operations.map((entry) => entry.lessonId === snapshot.lessonId
+            ? { ...entry, expectedRevision: canonicalRevision }
+            : entry)
+          persist()
+          sent += 1
         }
         return { sent, remaining: operations.length }
       }
