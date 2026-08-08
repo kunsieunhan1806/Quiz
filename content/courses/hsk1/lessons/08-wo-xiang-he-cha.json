@@ -1,0 +1,49 @@
+{
+  "id": "hsk1-lesson-08", "version": 1, "order": 8,
+  "titleZh": "我想喝茶", "titleVi": "Tôi muốn uống trà",
+  "description": "Nói điều mình muốn với 想, hỏi số lượng hoặc giá bằng 多少 và dùng đơn vị tiền tệ.",
+  "deck": { "id": "10000000-0000-4000-8108-000000000001", "title": "HSK 1 - Bài 8: 我想喝茶", "description": "Mười lăm mục từ chính thức của Bài 8.", "cards": [
+    { "id": "10000000-0000-4000-8208-000000000001", "hanzi": "想", "pinyin": "xiǎng", "meaningVi": "muốn", "exampleZh": "我想喝茶。", "examplePinyin": "wǒ xiǎng hē chá.", "exampleVi": "Tôi muốn uống trà." },
+    { "id": "10000000-0000-4000-8208-000000000002", "hanzi": "喝", "pinyin": "hē", "meaningVi": "uống", "exampleZh": "你想喝什么？", "examplePinyin": "nǐ xiǎng hē shénme?", "exampleVi": "Bạn muốn uống gì?" },
+    { "id": "10000000-0000-4000-8208-000000000003", "hanzi": "茶", "pinyin": "chá", "meaningVi": "trà", "exampleZh": "我想喝茶。", "examplePinyin": "wǒ xiǎng hē chá.", "exampleVi": "Tôi muốn uống trà." },
+    { "id": "10000000-0000-4000-8208-000000000004", "hanzi": "吃", "pinyin": "chī", "meaningVi": "ăn", "exampleZh": "你想吃什么？", "examplePinyin": "nǐ xiǎng chī shénme?", "exampleVi": "Bạn muốn ăn gì?" },
+    { "id": "10000000-0000-4000-8208-000000000005", "hanzi": "米饭", "pinyin": "mǐfàn", "meaningVi": "cơm", "exampleZh": "我想吃米饭。", "examplePinyin": "wǒ xiǎng chī mǐfàn.", "exampleVi": "Tôi muốn ăn cơm." },
+    { "id": "10000000-0000-4000-8208-000000000006", "hanzi": "下午", "pinyin": "xiàwǔ", "meaningVi": "buổi chiều", "exampleZh": "下午你想做什么？", "examplePinyin": "xiàwǔ nǐ xiǎng zuò shénme?", "exampleVi": "Buổi chiều bạn muốn làm gì?" },
+    { "id": "10000000-0000-4000-8208-000000000007", "hanzi": "商店", "pinyin": "shāngdiàn", "meaningVi": "cửa hàng", "exampleZh": "下午我想去商店。", "examplePinyin": "xiàwǔ wǒ xiǎng qù shāngdiàn.", "exampleVi": "Buổi chiều tôi muốn đi cửa hàng." },
+    { "id": "10000000-0000-4000-8208-000000000008", "hanzi": "买", "pinyin": "mǎi", "meaningVi": "mua", "exampleZh": "你想买什么？", "examplePinyin": "nǐ xiǎng mǎi shénme?", "exampleVi": "Bạn muốn mua gì?" },
+    { "id": "10000000-0000-4000-8208-000000000009", "hanzi": "个", "pinyin": "gè", "meaningVi": "cái; lượng từ thông dụng", "exampleZh": "我想买一个杯子。", "examplePinyin": "wǒ xiǎng mǎi yí ge bēizi.", "exampleVi": "Tôi muốn mua một cái cốc." },
+    { "id": "10000000-0000-4000-8208-000000000010", "hanzi": "杯子", "pinyin": "bēizi", "meaningVi": "cốc; ly", "exampleZh": "这个杯子多少钱？", "examplePinyin": "zhège bēizi duōshao qián?", "exampleVi": "Cái cốc này bao nhiêu tiền?" },
+    { "id": "10000000-0000-4000-8208-000000000011", "hanzi": "这", "pinyin": "zhè", "meaningVi": "này; đây", "exampleZh": "这个杯子多少钱？", "examplePinyin": "zhège bēizi duōshao qián?", "exampleVi": "Cái cốc này bao nhiêu tiền?" },
+    { "id": "10000000-0000-4000-8208-000000000012", "hanzi": "多少", "pinyin": "duōshao", "meaningVi": "bao nhiêu", "exampleZh": "那个杯子多少钱？", "examplePinyin": "nàge bēizi duōshao qián?", "exampleVi": "Cái cốc kia bao nhiêu tiền?" },
+    { "id": "10000000-0000-4000-8208-000000000013", "hanzi": "钱", "pinyin": "qián", "meaningVi": "tiền", "exampleZh": "这个杯子多少钱？", "examplePinyin": "zhège bēizi duōshao qián?", "exampleVi": "Cái cốc này bao nhiêu tiền?" },
+    { "id": "10000000-0000-4000-8208-000000000014", "hanzi": "块", "pinyin": "kuài", "meaningVi": "đồng; tệ (khẩu ngữ)", "exampleZh": "28块。", "examplePinyin": "èrshíbā kuài.", "exampleVi": "28 đồng." },
+    { "id": "10000000-0000-4000-8208-000000000015", "hanzi": "那", "pinyin": "nà", "meaningVi": "kia; đó", "exampleZh": "那个杯子18块钱。", "examplePinyin": "nàge bēizi shíbā kuài qián.", "exampleVi": "Cái cốc kia giá 18 đồng." }
+  ] },
+  "steps": [
+    { "id": "hsk1-lesson-08-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ nói món muốn ăn hoặc uống, nói thứ muốn mua và hỏi giá hàng hóa.", "audioAssetIds": ["hsk1-audio-course-08-01"] },
+    { "id": "hsk1-lesson-08-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng ăn uống và mua sắm", "cardIds": ["10000000-0000-4000-8208-000000000001", "10000000-0000-4000-8208-000000000002", "10000000-0000-4000-8208-000000000003", "10000000-0000-4000-8208-000000000004", "10000000-0000-4000-8208-000000000005", "10000000-0000-4000-8208-000000000006", "10000000-0000-4000-8208-000000000007", "10000000-0000-4000-8208-000000000008", "10000000-0000-4000-8208-000000000009", "10000000-0000-4000-8208-000000000010", "10000000-0000-4000-8208-000000000011", "10000000-0000-4000-8208-000000000012", "10000000-0000-4000-8208-000000000013", "10000000-0000-4000-8208-000000000014", "10000000-0000-4000-8208-000000000015"], "audioAssetIds": ["hsk1-audio-course-08-01", "hsk1-audio-course-08-02", "hsk1-audio-course-08-03"] },
+    { "id": "hsk1-lesson-08-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về mong muốn và giá tiền", "lines": [
+      { "speaker": "A", "hanzi": "你想喝什么？", "pinyin": "nǐ xiǎng hē shénme?", "vietnamese": "Bạn muốn uống gì?" },
+      { "speaker": "B", "hanzi": "我想喝茶。", "pinyin": "wǒ xiǎng hē chá.", "vietnamese": "Tôi muốn uống trà." },
+      { "speaker": "A", "hanzi": "你想吃什么？", "pinyin": "nǐ xiǎng chī shénme?", "vietnamese": "Bạn muốn ăn gì?" },
+      { "speaker": "B", "hanzi": "我想吃米饭。", "pinyin": "wǒ xiǎng chī mǐfàn.", "vietnamese": "Tôi muốn ăn cơm." },
+      { "speaker": "A", "hanzi": "下午你想做什么？", "pinyin": "xiàwǔ nǐ xiǎng zuò shénme?", "vietnamese": "Buổi chiều bạn muốn làm gì?" },
+      { "speaker": "B", "hanzi": "下午我想去商店。", "pinyin": "xiàwǔ wǒ xiǎng qù shāngdiàn.", "vietnamese": "Buổi chiều tôi muốn đi cửa hàng." },
+      { "speaker": "A", "hanzi": "你想买什么？", "pinyin": "nǐ xiǎng mǎi shénme?", "vietnamese": "Bạn muốn mua gì?" },
+      { "speaker": "B", "hanzi": "我想买一个杯子。", "pinyin": "wǒ xiǎng mǎi yí ge bēizi.", "vietnamese": "Tôi muốn mua một cái cốc." },
+      { "speaker": "A", "hanzi": "你好！这个杯子多少钱？", "pinyin": "nǐ hǎo! zhège bēizi duōshao qián?", "vietnamese": "Xin chào! Cái cốc này bao nhiêu tiền?" },
+      { "speaker": "B", "hanzi": "28块。", "pinyin": "èrshíbā kuài.", "vietnamese": "28 đồng." },
+      { "speaker": "A", "hanzi": "那个杯子多少钱？", "pinyin": "nàge bēizi duōshao qián?", "vietnamese": "Cái cốc kia bao nhiêu tiền?" },
+      { "speaker": "B", "hanzi": "那个杯子18块钱。", "pinyin": "nàge bēizi shíbā kuài qián.", "vietnamese": "Cái cốc kia giá 18 đồng." }
+    ], "audioAssetIds": ["hsk1-audio-course-08-01", "hsk1-audio-course-08-02", "hsk1-audio-course-08-03"] },
+    { "id": "hsk1-lesson-08-step-grammar", "type": "GRAMMAR", "title": "想, 多少, lượng từ và tiền", "explanation": "想 đứng trước động từ để nói mong muốn. 多少 hỏi số lượng khi chưa biết con số, và 多少钱 dùng để hỏi giá. 个 là lượng từ thông dụng trong 一个杯子; 口 dùng cho người trong gia đình. 元 là đơn vị tiền tệ trang trọng, còn 块 thường dùng trong khẩu ngữ." },
+    { "id": "hsk1-lesson-08-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Luyện các tổ hợp hai âm tiết thanh 3 + thanh 1, 2, 3 và 4 theo mẫu trong bài.", "Giữ đúng biến đổi tự nhiên khi hai âm tiết thanh 3 đứng cạnh nhau.", "Luyện hai mươi chữ mục tiêu theo thứ tự của phần tập viết."], "writingTargets": ["想", "喝", "茶", "吃", "米", "饭", "下", "午", "商", "店", "买", "个", "杯", "子", "这", "多", "少", "钱", "块", "那"], "audioAssetIds": ["hsk1-audio-course-08-04", "hsk1-audio-workbook-08-02"] },
+    { "id": "hsk1-lesson-08-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-08-question-listening", "hsk1-lesson-08-question-reading", "hsk1-lesson-08-question-vocabulary", "hsk1-lesson-08-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-08-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-08-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn giá của cái cốc trong hội thoại.", "audioAssetIds": ["hsk1-audio-workbook-08-01"], "options": [{ "id": "hsk1-lesson-08-option-listening-a", "text": "38块" }, { "id": "hsk1-lesson-08-option-listening-b", "text": "28块" }, { "id": "hsk1-lesson-08-option-listening-c", "text": "18块" }], "correctOptionId": "hsk1-lesson-08-option-listening-a", "explanation": "Người bán trả lời 三十八块。", "sourceCardId": "10000000-0000-4000-8208-000000000014" },
+    { "id": "hsk1-lesson-08-question-reading", "kind": "READING", "prompt": "Chọn câu có nghĩa “Tôi muốn mua một cái cốc.”", "options": [{ "id": "hsk1-lesson-08-option-reading-a", "text": "我想买一个杯子。" }, { "id": "hsk1-lesson-08-option-reading-b", "text": "我想喝茶。" }, { "id": "hsk1-lesson-08-option-reading-c", "text": "我想吃米饭。" }], "correctOptionId": "hsk1-lesson-08-option-reading-a", "explanation": "买 là mua, 一个杯子 là một cái cốc.", "sourceCardId": "10000000-0000-4000-8208-000000000010" },
+    { "id": "hsk1-lesson-08-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào dùng để hỏi “bao nhiêu”?", "options": [{ "id": "hsk1-lesson-08-option-vocabulary-a", "text": "多少" }, { "id": "hsk1-lesson-08-option-vocabulary-b", "text": "什么" }, { "id": "hsk1-lesson-08-option-vocabulary-c", "text": "怎么" }], "correctOptionId": "hsk1-lesson-08-option-vocabulary-a", "explanation": "多少 dùng để hỏi số lượng hoặc kết hợp với 钱 để hỏi giá.", "sourceCardId": "10000000-0000-4000-8208-000000000012" },
+    { "id": "hsk1-lesson-08-question-grammar", "kind": "GRAMMAR", "prompt": "Câu nào hỏi đúng giá của cái cốc này?", "options": [{ "id": "hsk1-lesson-08-option-grammar-a", "text": "这个杯子多少钱？" }, { "id": "hsk1-lesson-08-option-grammar-b", "text": "这个杯子什么？" }, { "id": "hsk1-lesson-08-option-grammar-c", "text": "这个杯子怎么？" }], "correctOptionId": "hsk1-lesson-08-option-grammar-a", "explanation": "多少钱 là mẫu hỏi giá.", "sourceCardId": "10000000-0000-4000-8208-000000000013" }
+  ] }
+}

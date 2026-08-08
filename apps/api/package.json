@@ -1,0 +1,36 @@
+{
+  "name": "@hanzi/api",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "prebuild": "npm --prefix ../.. run prisma:generate",
+    "pretest": "npm --prefix ../.. run prisma:generate",
+    "pretest:integration": "npm --prefix ../.. run prisma:generate",
+    "pretypecheck": "npm --prefix ../.. run prisma:generate",
+    "build": "tsc -p tsconfig.json",
+    "test": "vitest run --config vitest.config.ts",
+    "test:integration": "vitest run --config vitest.integration.config.ts",
+    "typecheck": "tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.2",
+    "@fastify/cors": "^11.3.0",
+    "@fastify/helmet": "^13.1.0",
+    "@fastify/jwt": "^10.2.1",
+    "@fastify/rate-limit": "^11.2.0",
+    "@hanzi/course-content": "^1.0.0",
+    "@hanzi/shared": "^1.0.0",
+    "@prisma/adapter-pg": "^7.9.1",
+    "@prisma/client": "^7.9.1",
+    "@sinclair/typebox": "^0.34.52",
+    "argon2": "^0.45.1",
+    "fastify": "^5.11.2",
+    "ipaddr.js": "^2.5.0",
+    "pg": "^8.22.0"
+  },
+  "devDependencies": {
+    "@types/pg": "^8.20.4",
+    "tsx": "^4.23.8"
+  }
+}

@@ -1,0 +1,85 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    env:
+      DATABASE_URL: postgresql://unused:unused@127.0.0.1:65432/hanzi_application
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5433/hanzi_test
+      JWT_ACCESS_SECRET: ci-only-secret-not-for-any-real-environment
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7
+
+      - name: Use Node.js 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: package-lock.json
+
+      - name: Install locked dependencies
+        run: npm ci
+
+      - name: Verify local Hanzi data
+        run: npm run verify:hanzi-data
+
+      - name: Typecheck
+        run: npm run typecheck
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Run unit and component tests
+        run: |
+          npm test
+          npm run test:e2e-lifecycle
+
+      - name: Start integration PostgreSQL
+        run: docker compose --project-name hanzi-ci-integration --file compose.test.yaml up --detach --wait db-test
+
+      - name: Apply integration migrations and seed
+        run: |
+          DATABASE_URL="$TEST_DATABASE_URL" npx prisma migrate deploy
+          DATABASE_URL="$TEST_DATABASE_URL" npx tsx prisma/seed.ts
+
+      - name: Run integration tests
+        run: npm run test:integration
+
+      - name: Build production Compose images
+        run: docker compose --file compose.yaml build
+
+      - name: Install Chromium and system dependencies
+        run: npx playwright install --with-deps chromium
+
+      - name: Run core browser journey
+        run: npm run test:e2e
+
+      - name: Upload browser diagnostics
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-diagnostics
+          path: |
+            test-results/**/*.png
+            test-results/**/*.webm
+          if-no-files-found: ignore
+          retention-days: 7
+
+      - name: Tear down test stacks
+        if: always()
+        run: |
+          set +e
+          status=0
+          docker compose --project-name hanzi-e2e --file compose.test.yaml down --volumes --remove-orphans || status=1
+          docker compose --project-name hanzi-ci-integration --file compose.test.yaml down --volumes --remove-orphans || status=1
+          docker compose --file compose.yaml down --volumes --remove-orphans || status=1
+          exit "$status"

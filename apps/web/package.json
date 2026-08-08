@@ -1,0 +1,29 @@
+{
+  "name": "@hanzi/web",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "dev": "vite",
+    "prebuild": "npm --prefix ../.. run build -w @hanzi/shared && tsx ../../scripts/build-hanzi-data.ts build",
+    "predev": "npm --prefix ../.. run build -w @hanzi/shared && tsx ../../scripts/build-hanzi-data.ts build",
+    "test": "vitest run",
+    "typecheck": "vue-tsc --noEmit -p tsconfig.json"
+  },
+  "dependencies": {
+    "@fontsource/be-vietnam-pro": "^5.3.0",
+    "@hanzi/shared": "^1.0.0",
+    "hanzi-writer": "3.7.3",
+    "pinia": "^4.0.2",
+    "vue": "^3.5.41",
+    "vue-router": "^4.6.4"
+  },
+  "devDependencies": {
+    "@vitejs/plugin-vue": "^6.0.8",
+    "@vue/test-utils": "^2.4.11",
+    "jsdom": "^29.1.1",
+    "vite": "^8.2.0",
+    "vue-tsc": "^3.3.9"
+  }
+}

@@ -1,0 +1,84 @@
+{
+  "id": "hsk1-lesson-01",
+  "version": 1,
+  "order": 1,
+  "titleZh": "你好",
+  "titleVi": "Xin chào",
+  "description": "Chào hỏi, bốn thanh, biến điệu thanh 3 và những nét chữ Hán đầu tiên.",
+  "deck": {
+    "id": "10000000-0000-4000-8101-000000000001",
+    "title": "HSK 1 - Bài 1: 你好",
+    "description": "Sáu từ vựng chính thức của Bài 1.",
+    "cards": [
+      { "id": "10000000-0000-4000-8201-000000000001", "hanzi": "你", "pinyin": "nǐ", "meaningVi": "bạn; anh/chị", "exampleZh": "你好！", "examplePinyin": "nǐ hǎo!", "exampleVi": "Xin chào!" },
+      { "id": "10000000-0000-4000-8201-000000000002", "hanzi": "好", "pinyin": "hǎo", "meaningVi": "tốt; khỏe", "exampleZh": "你好！", "examplePinyin": "nǐ hǎo!", "exampleVi": "Xin chào!" },
+      { "id": "10000000-0000-4000-8201-000000000003", "hanzi": "您", "pinyin": "nín", "meaningVi": "ngài; ông/bà (lịch sự)", "exampleZh": "您好！", "examplePinyin": "nín hǎo!", "exampleVi": "Xin chào ngài!" },
+      { "id": "10000000-0000-4000-8201-000000000004", "hanzi": "你们", "pinyin": "nǐmen", "meaningVi": "các bạn; các anh/chị", "exampleZh": "你们好！", "examplePinyin": "nǐmen hǎo!", "exampleVi": "Xin chào các bạn!" },
+      { "id": "10000000-0000-4000-8201-000000000005", "hanzi": "对不起", "pinyin": "duìbuqǐ", "meaningVi": "xin lỗi", "exampleZh": "对不起！", "examplePinyin": "duìbuqǐ!", "exampleVi": "Xin lỗi!" },
+      { "id": "10000000-0000-4000-8201-000000000006", "hanzi": "没关系", "pinyin": "méi guānxi", "meaningVi": "không sao; không có vấn đề gì", "exampleZh": "没关系！", "examplePinyin": "méi guānxi!", "exampleVi": "Không sao!" }
+    ]
+  },
+  "steps": [
+    {
+      "id": "hsk1-lesson-01-step-overview",
+      "type": "OVERVIEW",
+      "title": "Khởi động và mục tiêu",
+      "body": "Sau khoảng 25–35 phút, bạn có thể chào một người, chào lịch sự hoặc chào nhiều người, đáp lại lời xin lỗi và nhận biết bốn thanh cơ bản.",
+      "audioAssetIds": ["hsk1-audio-course-01-01"]
+    },
+    {
+      "id": "hsk1-lesson-01-step-vocabulary",
+      "type": "VOCABULARY",
+      "title": "Từ vựng chào hỏi",
+      "cardIds": ["10000000-0000-4000-8201-000000000001", "10000000-0000-4000-8201-000000000002", "10000000-0000-4000-8201-000000000003", "10000000-0000-4000-8201-000000000004", "10000000-0000-4000-8201-000000000005", "10000000-0000-4000-8201-000000000006"],
+      "audioAssetIds": ["hsk1-audio-course-01-02", "hsk1-audio-course-01-03"]
+    },
+    {
+      "id": "hsk1-lesson-01-step-dialogue",
+      "type": "DIALOGUE",
+      "title": "Hội thoại và nghe",
+      "lines": [
+        { "speaker": "A", "hanzi": "你好！", "pinyin": "nǐ hǎo!", "vietnamese": "Xin chào!" },
+        { "speaker": "B", "hanzi": "你好！", "pinyin": "nǐ hǎo!", "vietnamese": "Xin chào!" },
+        { "speaker": "A", "hanzi": "您好！", "pinyin": "nín hǎo!", "vietnamese": "Xin chào ngài!" },
+        { "speaker": "B", "hanzi": "你们好！", "pinyin": "nǐmen hǎo!", "vietnamese": "Xin chào các bạn!" },
+        { "speaker": "A", "hanzi": "对不起！", "pinyin": "duìbuqǐ!", "vietnamese": "Xin lỗi!" },
+        { "speaker": "B", "hanzi": "没关系！", "pinyin": "méi guānxi!", "vietnamese": "Không sao!" }
+      ],
+      "audioAssetIds": ["hsk1-audio-course-01-01", "hsk1-audio-course-01-02", "hsk1-audio-course-01-03"]
+    },
+    {
+      "id": "hsk1-lesson-01-step-grammar",
+      "type": "GRAMMAR",
+      "title": "Ngữ âm và pinyin",
+      "explanation": "Một âm tiết gồm thanh mẫu, vận mẫu và thanh điệu. Luyện bốn thanh; khi hai âm tiết thanh 3 đứng liền nhau, âm tiết đầu được đọc thành thanh 2: 你好 được đọc ní hǎo nhưng vẫn viết nǐ hǎo.",
+      "audioAssetIds": ["hsk1-audio-course-01-04", "hsk1-audio-course-01-05", "hsk1-audio-course-01-06", "hsk1-audio-course-01-07", "hsk1-audio-course-01-08"]
+    },
+    {
+      "id": "hsk1-lesson-01-step-pronunciation-writing",
+      "type": "PRONUNCIATION_WRITING",
+      "title": "Phát âm và luyện viết",
+      "prompts": ["Đọc nǐ hǎo với biến điệu thanh 3.", "Phân biệt bốn thanh qua mā, má, mǎ, mà.", "Tập viết 你、好、您、们、对、不、起、没、关、系; ôn các nét ngang, sổ, phẩy, chấm và mác."],
+      "writingTargets": ["你", "好", "您", "们", "对", "不", "起", "没", "关", "系"],
+      "audioAssetIds": ["hsk1-audio-course-01-07", "hsk1-audio-course-01-08", "hsk1-audio-course-01-09", "hsk1-audio-workbook-01-01", "hsk1-audio-workbook-01-02", "hsk1-audio-workbook-01-03"]
+    },
+    {
+      "id": "hsk1-lesson-01-step-assessment",
+      "type": "ASSESSMENT",
+      "title": "Kiểm tra cuối bài",
+      "questionIds": ["hsk1-lesson-01-question-listening", "hsk1-lesson-01-question-reading", "hsk1-lesson-01-question-vocabulary", "hsk1-lesson-01-question-grammar"],
+      "audioAssetIds": ["hsk1-audio-workbook-01-04", "hsk1-audio-workbook-01-05"]
+    }
+  ],
+  "assessment": {
+    "questions": [
+      { "id": "hsk1-lesson-01-question-listening", "kind": "LISTENING", "prompt": "Nghe lời chào lịch sự rồi chọn câu bạn nghe được.", "audioAssetIds": ["hsk1-audio-workbook-01-04", "hsk1-audio-workbook-01-05"], "options": [{ "id": "hsk1-lesson-01-option-listening-a", "text": "您好！" }, { "id": "hsk1-lesson-01-option-listening-b", "text": "你们好！" }, { "id": "hsk1-lesson-01-option-listening-c", "text": "没关系！" }], "correctOptionId": "hsk1-lesson-01-option-listening-a", "explanation": "您好 dùng để chào một người theo cách lịch sự.", "sourceCardId": "10000000-0000-4000-8201-000000000003" },
+      { "id": "hsk1-lesson-01-question-reading", "kind": "READING", "prompt": "Chọn phản hồi phù hợp với câu 对不起！", "options": [{ "id": "hsk1-lesson-01-option-reading-a", "text": "没关系！" }, { "id": "hsk1-lesson-01-option-reading-b", "text": "你们好！" }, { "id": "hsk1-lesson-01-option-reading-c", "text": "您好！" }], "correctOptionId": "hsk1-lesson-01-option-reading-a", "explanation": "没关系 là cách đáp lại lời xin lỗi trong hội thoại bài học.", "sourceCardId": "10000000-0000-4000-8201-000000000006" },
+      { "id": "hsk1-lesson-01-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào nghĩa là “các bạn”?", "options": [{ "id": "hsk1-lesson-01-option-vocabulary-a", "text": "你们" }, { "id": "hsk1-lesson-01-option-vocabulary-b", "text": "您好" }, { "id": "hsk1-lesson-01-option-vocabulary-c", "text": "对不起" }], "correctOptionId": "hsk1-lesson-01-option-vocabulary-a", "explanation": "你们 là đại từ ngôi thứ hai số nhiều.", "sourceCardId": "10000000-0000-4000-8201-000000000004" },
+      { "id": "hsk1-lesson-01-question-grammar", "kind": "GRAMMAR", "prompt": "Cách đọc tự nhiên của 你好 là gì?", "options": [{ "id": "hsk1-lesson-01-option-grammar-a", "text": "ní hǎo" }, { "id": "hsk1-lesson-01-option-grammar-b", "text": "nǐ hǎo" }, { "id": "hsk1-lesson-01-option-grammar-c", "text": "nì hào" }], "correctOptionId": "hsk1-lesson-01-option-grammar-a", "explanation": "Hai thanh 3 liên tiếp làm âm tiết đầu được đọc thành thanh 2; chính tả pinyin vẫn là nǐ hǎo.", "sourceCardId": "10000000-0000-4000-8201-000000000001" }
+    ]
+  },
+  "checkpointQuestionBank": [
+    { "id": "hsk1-lesson-01-checkpoint-question-listening", "kind": "LISTENING", "prompt": "Nghe hội thoại. Người nghe đáp lại lời xin lỗi như thế nào?", "audioAssetIds": ["hsk1-audio-course-01-03"], "options": [{ "id": "hsk1-lesson-01-checkpoint-option-listening-a", "text": "没关系！" }, { "id": "hsk1-lesson-01-checkpoint-option-listening-b", "text": "你们好！" }, { "id": "hsk1-lesson-01-checkpoint-option-listening-c", "text": "谢谢你！" }], "correctOptionId": "hsk1-lesson-01-checkpoint-option-listening-a", "explanation": "Trong hội thoại 01-03, 没关系 là lời đáp trực tiếp sau 对不起.", "sourceCardId": "10000000-0000-4000-8201-000000000006" }
+  ]
+}

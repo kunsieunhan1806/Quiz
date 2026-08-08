@@ -1,0 +1,46 @@
+{
+  "id": "hsk1-lesson-07", "version": 1, "order": 7,
+  "titleZh": "今天几号", "titleVi": "Hôm nay ngày mấy?",
+  "description": "Hỏi ngày tháng, thứ trong tuần và dùng chuỗi động từ để nói mục đích đi đâu.",
+  "deck": { "id": "10000000-0000-4000-8107-000000000001", "title": "HSK 1 - Bài 7: 今天几号", "description": "Mười hai mục từ chính thức của Bài 7.", "cards": [
+    { "id": "10000000-0000-4000-8207-000000000001", "hanzi": "请", "pinyin": "qǐng", "meaningVi": "xin; mời", "exampleZh": "请问，今天几号？", "examplePinyin": "qǐngwèn, jīntiān jǐ hào?", "exampleVi": "Xin hỏi, hôm nay ngày mấy?" },
+    { "id": "10000000-0000-4000-8207-000000000002", "hanzi": "问", "pinyin": "wèn", "meaningVi": "hỏi", "exampleZh": "请问，今天几号？", "examplePinyin": "qǐngwèn, jīntiān jǐ hào?", "exampleVi": "Xin hỏi, hôm nay ngày mấy?" },
+    { "id": "10000000-0000-4000-8207-000000000003", "hanzi": "今天", "pinyin": "jīntiān", "meaningVi": "hôm nay", "exampleZh": "今天9月1号。", "examplePinyin": "jīntiān jiǔ yuè yī hào.", "exampleVi": "Hôm nay là ngày 1 tháng 9." },
+    { "id": "10000000-0000-4000-8207-000000000004", "hanzi": "号", "pinyin": "hào", "meaningVi": "ngày; số", "exampleZh": "今天几号？", "examplePinyin": "jīntiān jǐ hào?", "exampleVi": "Hôm nay ngày mấy?" },
+    { "id": "10000000-0000-4000-8207-000000000005", "hanzi": "月", "pinyin": "yuè", "meaningVi": "tháng", "exampleZh": "昨天是8月31号。", "examplePinyin": "zuótiān shì bā yuè sānshíyī hào.", "exampleVi": "Hôm qua là ngày 31 tháng 8." },
+    { "id": "10000000-0000-4000-8207-000000000006", "hanzi": "星期", "pinyin": "xīngqī", "meaningVi": "tuần; thứ", "exampleZh": "今天星期几？", "examplePinyin": "jīntiān xīngqī jǐ?", "exampleVi": "Hôm nay thứ mấy?" },
+    { "id": "10000000-0000-4000-8207-000000000007", "hanzi": "昨天", "pinyin": "zuótiān", "meaningVi": "hôm qua", "exampleZh": "昨天是8月31号。", "examplePinyin": "zuótiān shì bā yuè sānshíyī hào.", "exampleVi": "Hôm qua là ngày 31 tháng 8." },
+    { "id": "10000000-0000-4000-8207-000000000008", "hanzi": "明天", "pinyin": "míngtiān", "meaningVi": "ngày mai", "exampleZh": "明天是9月2号。", "examplePinyin": "míngtiān shì jiǔ yuè èr hào.", "exampleVi": "Ngày mai là ngày 2 tháng 9." },
+    { "id": "10000000-0000-4000-8207-000000000009", "hanzi": "去", "pinyin": "qù", "meaningVi": "đi", "exampleZh": "我去学校。", "examplePinyin": "wǒ qù xuéxiào.", "exampleVi": "Tôi đi đến trường." },
+    { "id": "10000000-0000-4000-8207-000000000010", "hanzi": "学校", "pinyin": "xuéxiào", "meaningVi": "trường học", "exampleZh": "我去学校看书。", "examplePinyin": "wǒ qù xuéxiào kàn shū.", "exampleVi": "Tôi đến trường đọc sách." },
+    { "id": "10000000-0000-4000-8207-000000000011", "hanzi": "看", "pinyin": "kàn", "meaningVi": "xem; đọc", "exampleZh": "我去学校看书。", "examplePinyin": "wǒ qù xuéxiào kàn shū.", "exampleVi": "Tôi đến trường đọc sách." },
+    { "id": "10000000-0000-4000-8207-000000000012", "hanzi": "书", "pinyin": "shū", "meaningVi": "sách", "exampleZh": "我去学校看书。", "examplePinyin": "wǒ qù xuéxiào kàn shū.", "exampleVi": "Tôi đến trường đọc sách." }
+  ] },
+  "steps": [
+    { "id": "hsk1-lesson-07-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ hỏi và trả lời ngày tháng, thứ trong tuần, rồi nói đi đâu để làm gì.", "audioAssetIds": ["hsk1-audio-course-07-01"] },
+    { "id": "hsk1-lesson-07-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng ngày tháng và hoạt động", "cardIds": ["10000000-0000-4000-8207-000000000001", "10000000-0000-4000-8207-000000000002", "10000000-0000-4000-8207-000000000003", "10000000-0000-4000-8207-000000000004", "10000000-0000-4000-8207-000000000005", "10000000-0000-4000-8207-000000000006", "10000000-0000-4000-8207-000000000007", "10000000-0000-4000-8207-000000000008", "10000000-0000-4000-8207-000000000009", "10000000-0000-4000-8207-000000000010", "10000000-0000-4000-8207-000000000011", "10000000-0000-4000-8207-000000000012"], "audioAssetIds": ["hsk1-audio-course-07-01", "hsk1-audio-course-07-02", "hsk1-audio-course-07-03"] },
+    { "id": "hsk1-lesson-07-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về ngày tháng", "lines": [
+      { "speaker": "A", "hanzi": "请问，今天几号？", "pinyin": "qǐngwèn, jīntiān jǐ hào?", "vietnamese": "Xin hỏi, hôm nay ngày mấy?" },
+      { "speaker": "B", "hanzi": "今天9月1号。", "pinyin": "jīntiān jiǔ yuè yī hào.", "vietnamese": "Hôm nay là ngày 1 tháng 9." },
+      { "speaker": "A", "hanzi": "今天星期几？", "pinyin": "jīntiān xīngqī jǐ?", "vietnamese": "Hôm nay thứ mấy?" },
+      { "speaker": "B", "hanzi": "星期三。", "pinyin": "xīngqīsān.", "vietnamese": "Thứ Tư." },
+      { "speaker": "A", "hanzi": "昨天是几月几号？", "pinyin": "zuótiān shì jǐ yuè jǐ hào?", "vietnamese": "Hôm qua là ngày mấy tháng mấy?" },
+      { "speaker": "B", "hanzi": "昨天是8月31号，星期二。", "pinyin": "zuótiān shì bā yuè sānshíyī hào, xīngqī'èr.", "vietnamese": "Hôm qua là ngày 31 tháng 8, thứ Ba." },
+      { "speaker": "A", "hanzi": "明天呢？", "pinyin": "míngtiān ne?", "vietnamese": "Còn ngày mai?" },
+      { "speaker": "B", "hanzi": "明天是9月2号，星期四。", "pinyin": "míngtiān shì jiǔ yuè èr hào, xīngqīsì.", "vietnamese": "Ngày mai là ngày 2 tháng 9, thứ Năm." },
+      { "speaker": "A", "hanzi": "明天星期六，你去学校吗？", "pinyin": "míngtiān xīngqīliù, nǐ qù xuéxiào ma?", "vietnamese": "Ngày mai thứ Bảy, bạn đi học không?" },
+      { "speaker": "B", "hanzi": "我去学校。", "pinyin": "wǒ qù xuéxiào.", "vietnamese": "Tôi đi đến trường." },
+      { "speaker": "A", "hanzi": "你去学校做什么？", "pinyin": "nǐ qù xuéxiào zuò shénme?", "vietnamese": "Bạn đến trường làm gì?" },
+      { "speaker": "B", "hanzi": "我去学校看书。", "pinyin": "wǒ qù xuéxiào kàn shū.", "vietnamese": "Tôi đến trường đọc sách." }
+    ], "audioAssetIds": ["hsk1-audio-course-07-01", "hsk1-audio-course-07-02", "hsk1-audio-course-07-03"] },
+    { "id": "hsk1-lesson-07-step-grammar", "type": "GRAMMAR", "title": "Ngày tháng và chuỗi động từ", "explanation": "Ngày tháng theo thứ tự tháng + ngày: 9月1号; thứ trong tuần dùng 星期 + số. Các câu nói ngày hoặc thứ có thể dùng danh từ làm vị ngữ. Trong 我去学校看书, hai cụm động từ nối tiếp nhau: 去学校 nêu nơi đến và 看书 nêu mục đích." },
+    { "id": "hsk1-lesson-07-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Luyện các tổ hợp hai âm tiết thanh 2 + thanh 1, 2, 3 và 4 theo mẫu trong bài.", "Đọc liền từng cặp mà vẫn giữ đúng thanh điệu của mỗi âm tiết.", "Luyện mười lăm chữ mục tiêu theo thứ tự của phần tập viết."], "writingTargets": ["请", "问", "今", "天", "号", "月", "星", "期", "昨", "明", "去", "学", "校", "看", "书"], "audioAssetIds": ["hsk1-audio-course-07-04", "hsk1-audio-workbook-07-02"] },
+    { "id": "hsk1-lesson-07-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-07-question-listening", "hsk1-lesson-07-question-reading", "hsk1-lesson-07-question-vocabulary", "hsk1-lesson-07-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-07-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-07-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn ngày được trả lời cho câu 今天是几月几号？", "audioAssetIds": ["hsk1-audio-workbook-07-01"], "options": [{ "id": "hsk1-lesson-07-option-listening-a", "text": "9月12号" }, { "id": "hsk1-lesson-07-option-listening-b", "text": "8月20号" }, { "id": "hsk1-lesson-07-option-listening-c", "text": "1月22号" }], "correctOptionId": "hsk1-lesson-07-option-listening-a", "explanation": "Đoạn hội thoại trả lời 今天是9月12号。", "sourceCardId": "10000000-0000-4000-8207-000000000005" },
+    { "id": "hsk1-lesson-07-question-reading", "kind": "READING", "prompt": "Chọn câu có nghĩa “Ngày mai là ngày 2 tháng 9, thứ Năm.”", "options": [{ "id": "hsk1-lesson-07-option-reading-a", "text": "明天是9月2号，星期四。" }, { "id": "hsk1-lesson-07-option-reading-b", "text": "昨天是8月31号，星期二。" }, { "id": "hsk1-lesson-07-option-reading-c", "text": "今天9月1号，星期三。" }], "correctOptionId": "hsk1-lesson-07-option-reading-a", "explanation": "明天 chỉ ngày mai; ngày tháng và thứ khớp với câu cần chọn.", "sourceCardId": "10000000-0000-4000-8207-000000000008" },
+    { "id": "hsk1-lesson-07-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào có nghĩa là “hôm qua”?", "options": [{ "id": "hsk1-lesson-07-option-vocabulary-a", "text": "昨天" }, { "id": "hsk1-lesson-07-option-vocabulary-b", "text": "今天" }, { "id": "hsk1-lesson-07-option-vocabulary-c", "text": "明天" }], "correctOptionId": "hsk1-lesson-07-option-vocabulary-a", "explanation": "昨天 là hôm qua.", "sourceCardId": "10000000-0000-4000-8207-000000000007" },
+    { "id": "hsk1-lesson-07-question-grammar", "kind": "GRAMMAR", "prompt": "Câu nào dùng chuỗi động từ để nói mục đích đến trường?", "options": [{ "id": "hsk1-lesson-07-option-grammar-a", "text": "我去学校看书。" }, { "id": "hsk1-lesson-07-option-grammar-b", "text": "今天星期三。" }, { "id": "hsk1-lesson-07-option-grammar-c", "text": "明天是9月2号。" }], "correctOptionId": "hsk1-lesson-07-option-grammar-a", "explanation": "去学校 nêu nơi đến, 看书 nêu mục đích.", "sourceCardId": "10000000-0000-4000-8207-000000000011" }
+  ] }
+}

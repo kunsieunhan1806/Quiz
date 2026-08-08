@@ -1,0 +1,54 @@
+{
+  "id": "hsk1-lesson-06",
+  "version": 1,
+  "order": 6,
+  "titleZh": "我会说汉语",
+  "titleVi": "Tôi biết nói tiếng Trung",
+  "description": "Nói về khả năng với 会, miêu tả bằng 很 và hỏi cách thực hiện với 怎么.",
+  "deck": {
+    "id": "10000000-0000-4000-8106-000000000001",
+    "title": "HSK 1 - Bài 6: 我会说汉语",
+    "description": "Mười hai mục từ chính thức của Bài 6.",
+    "cards": [
+      { "id": "10000000-0000-4000-8206-000000000001", "hanzi": "会", "pinyin": "huì", "meaningVi": "biết; có thể", "exampleZh": "我会说汉语。", "examplePinyin": "wǒ huì shuō Hànyǔ.", "exampleVi": "Tôi biết nói tiếng Trung." },
+      { "id": "10000000-0000-4000-8206-000000000002", "hanzi": "说", "pinyin": "shuō", "meaningVi": "nói", "exampleZh": "你会说汉语吗？", "examplePinyin": "nǐ huì shuō Hànyǔ ma?", "exampleVi": "Bạn biết nói tiếng Trung không?" },
+      { "id": "10000000-0000-4000-8206-000000000003", "hanzi": "妈妈", "pinyin": "māma", "meaningVi": "mẹ", "exampleZh": "你妈妈会说汉语吗？", "examplePinyin": "nǐ māma huì shuō Hànyǔ ma?", "exampleVi": "Mẹ bạn biết nói tiếng Trung không?" },
+      { "id": "10000000-0000-4000-8206-000000000004", "hanzi": "菜", "pinyin": "cài", "meaningVi": "món ăn; rau", "exampleZh": "中国菜很好吃。", "examplePinyin": "Zhōngguó cài hěn hǎochī.", "exampleVi": "Món Trung Quốc rất ngon." },
+      { "id": "10000000-0000-4000-8206-000000000005", "hanzi": "很", "pinyin": "hěn", "meaningVi": "rất", "exampleZh": "中国菜很好吃。", "examplePinyin": "Zhōngguó cài hěn hǎochī.", "exampleVi": "Món Trung Quốc rất ngon." },
+      { "id": "10000000-0000-4000-8206-000000000006", "hanzi": "好吃", "pinyin": "hǎochī", "meaningVi": "ngon", "exampleZh": "中国菜好吃吗？", "examplePinyin": "Zhōngguó cài hǎochī ma?", "exampleVi": "Món Trung Quốc có ngon không?" },
+      { "id": "10000000-0000-4000-8206-000000000007", "hanzi": "做", "pinyin": "zuò", "meaningVi": "làm; nấu", "exampleZh": "你会做中国菜吗？", "examplePinyin": "nǐ huì zuò Zhōngguó cài ma?", "exampleVi": "Bạn biết nấu món Trung Quốc không?" },
+      { "id": "10000000-0000-4000-8206-000000000008", "hanzi": "写", "pinyin": "xiě", "meaningVi": "viết", "exampleZh": "你会写汉字吗？", "examplePinyin": "nǐ huì xiě Hànzì ma?", "exampleVi": "Bạn biết viết chữ Hán không?" },
+      { "id": "10000000-0000-4000-8206-000000000009", "hanzi": "汉字", "pinyin": "Hànzì", "meaningVi": "chữ Hán", "exampleZh": "你会写汉字吗？", "examplePinyin": "nǐ huì xiě Hànzì ma?", "exampleVi": "Bạn biết viết chữ Hán không?" },
+      { "id": "10000000-0000-4000-8206-000000000010", "hanzi": "字", "pinyin": "zì", "meaningVi": "chữ", "exampleZh": "这个字怎么写？", "examplePinyin": "zhège zì zěnme xiě?", "exampleVi": "Chữ này viết thế nào?" },
+      { "id": "10000000-0000-4000-8206-000000000011", "hanzi": "怎么", "pinyin": "zěnme", "meaningVi": "thế nào; làm sao", "exampleZh": "这个字怎么写？", "examplePinyin": "zhège zì zěnme xiě?", "exampleVi": "Chữ này viết thế nào?" },
+      { "id": "10000000-0000-4000-8206-000000000012", "hanzi": "读", "pinyin": "dú", "meaningVi": "đọc", "exampleZh": "这个字我会读，不会写。", "examplePinyin": "zhège zì wǒ huì dú, bú huì xiě.", "exampleVi": "Chữ này tôi biết đọc, không biết viết." }
+    ]
+  },
+  "steps": [
+    { "id": "hsk1-lesson-06-step-overview", "type": "OVERVIEW", "title": "Khởi động và mục tiêu", "body": "Bạn sẽ nói mình hoặc người khác biết làm gì, nhận xét món ăn và hỏi cách đọc hoặc viết một chữ.", "audioAssetIds": ["hsk1-audio-course-06-01"] },
+    { "id": "hsk1-lesson-06-step-vocabulary", "type": "VOCABULARY", "title": "Từ vựng về khả năng", "cardIds": ["10000000-0000-4000-8206-000000000001", "10000000-0000-4000-8206-000000000002", "10000000-0000-4000-8206-000000000003", "10000000-0000-4000-8206-000000000004", "10000000-0000-4000-8206-000000000005", "10000000-0000-4000-8206-000000000006", "10000000-0000-4000-8206-000000000007", "10000000-0000-4000-8206-000000000008", "10000000-0000-4000-8206-000000000009", "10000000-0000-4000-8206-000000000010", "10000000-0000-4000-8206-000000000011", "10000000-0000-4000-8206-000000000012"], "audioAssetIds": ["hsk1-audio-course-06-01", "hsk1-audio-course-06-02", "hsk1-audio-course-06-03"] },
+    { "id": "hsk1-lesson-06-step-dialogue", "type": "DIALOGUE", "title": "Ba hội thoại về khả năng", "lines": [
+      { "speaker": "A", "hanzi": "你会说汉语吗？", "pinyin": "nǐ huì shuō Hànyǔ ma?", "vietnamese": "Bạn biết nói tiếng Trung không?" },
+      { "speaker": "B", "hanzi": "我会说汉语。", "pinyin": "wǒ huì shuō Hànyǔ.", "vietnamese": "Tôi biết nói tiếng Trung." },
+      { "speaker": "A", "hanzi": "你妈妈会说汉语吗？", "pinyin": "nǐ māma huì shuō Hànyǔ ma?", "vietnamese": "Mẹ bạn biết nói tiếng Trung không?" },
+      { "speaker": "B", "hanzi": "她不会说。", "pinyin": "tā bú huì shuō.", "vietnamese": "Bà ấy không biết nói." },
+      { "speaker": "A", "hanzi": "中国菜好吃吗？", "pinyin": "Zhōngguó cài hǎochī ma?", "vietnamese": "Món Trung Quốc có ngon không?" },
+      { "speaker": "B", "hanzi": "中国菜很好吃。", "pinyin": "Zhōngguó cài hěn hǎochī.", "vietnamese": "Món Trung Quốc rất ngon." },
+      { "speaker": "A", "hanzi": "你会做中国菜吗？", "pinyin": "nǐ huì zuò Zhōngguó cài ma?", "vietnamese": "Bạn biết nấu món Trung Quốc không?" },
+      { "speaker": "B", "hanzi": "我不会做。", "pinyin": "wǒ bú huì zuò.", "vietnamese": "Tôi không biết nấu." },
+      { "speaker": "A", "hanzi": "你会写汉字吗？", "pinyin": "nǐ huì xiě Hànzì ma?", "vietnamese": "Bạn biết viết chữ Hán không?" },
+      { "speaker": "B", "hanzi": "我会写。", "pinyin": "wǒ huì xiě.", "vietnamese": "Tôi biết viết." },
+      { "speaker": "A", "hanzi": "这个字怎么写？", "pinyin": "zhège zì zěnme xiě?", "vietnamese": "Chữ này viết thế nào?" },
+      { "speaker": "B", "hanzi": "对不起，这个字我会读，不会写。", "pinyin": "duìbuqǐ, zhège zì wǒ huì dú, bú huì xiě.", "vietnamese": "Xin lỗi, chữ này tôi biết đọc nhưng không biết viết." }
+    ], "audioAssetIds": ["hsk1-audio-course-06-01", "hsk1-audio-course-06-02", "hsk1-audio-course-06-03"] },
+    { "id": "hsk1-lesson-06-step-grammar", "type": "GRAMMAR", "title": "会, 很 và 怎么", "explanation": "会 đứng trước động từ để nói một khả năng đã học được; phủ định là 不会. Trong câu vị ngữ tính từ, 很 thường đứng trước tính từ như 很好吃. 怎么 đứng trước động từ để hỏi cách thực hiện, như 怎么写 hoặc 怎么读." },
+    { "id": "hsk1-lesson-06-step-pronunciation-writing", "type": "PRONUNCIATION_WRITING", "title": "Phát âm và luyện viết", "prompts": ["Luyện các tổ hợp hai âm tiết thanh 1 + thanh 1, 2, 3 và 4 theo mẫu trong bài.", "Đối chiếu từng cặp từ và giữ đúng đường nét của hai thanh đi liền nhau.", "Luyện mười bốn chữ mục tiêu theo thứ tự của phần tập viết."], "writingTargets": ["会", "说", "妈", "菜", "很", "好", "吃", "做", "写", "汉", "字", "怎", "么", "读"], "audioAssetIds": ["hsk1-audio-course-06-04", "hsk1-audio-workbook-06-02"] },
+    { "id": "hsk1-lesson-06-step-assessment", "type": "ASSESSMENT", "title": "Kiểm tra cuối bài", "questionIds": ["hsk1-lesson-06-question-listening", "hsk1-lesson-06-question-reading", "hsk1-lesson-06-question-vocabulary", "hsk1-lesson-06-question-grammar"], "audioAssetIds": ["hsk1-audio-workbook-06-01"] }
+  ],
+  "assessment": { "questions": [
+    { "id": "hsk1-lesson-06-question-listening", "kind": "LISTENING", "prompt": "Nghe phần luyện nghe rồi chọn người biết nói tiếng Trung trong câu hỏi về gia đình.", "audioAssetIds": ["hsk1-audio-workbook-06-01"], "options": [{ "id": "hsk1-lesson-06-option-listening-a", "text": "妈妈" }, { "id": "hsk1-lesson-06-option-listening-b", "text": "朋友" }, { "id": "hsk1-lesson-06-option-listening-c", "text": "老师" }], "correctOptionId": "hsk1-lesson-06-option-listening-a", "explanation": "Đoạn nghe trả lời 我妈妈会说汉语。", "sourceCardId": "10000000-0000-4000-8206-000000000003" },
+    { "id": "hsk1-lesson-06-question-reading", "kind": "READING", "prompt": "Chọn câu có nghĩa “Chữ này viết thế nào?”", "options": [{ "id": "hsk1-lesson-06-option-reading-a", "text": "这个字怎么写？" }, { "id": "hsk1-lesson-06-option-reading-b", "text": "你会写汉字吗？" }, { "id": "hsk1-lesson-06-option-reading-c", "text": "中国菜好吃吗？" }], "correctOptionId": "hsk1-lesson-06-option-reading-a", "explanation": "怎么 đặt trước 写 để hỏi cách viết.", "sourceCardId": "10000000-0000-4000-8206-000000000011" },
+    { "id": "hsk1-lesson-06-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào có nghĩa là “ngon”?", "options": [{ "id": "hsk1-lesson-06-option-vocabulary-a", "text": "好吃" }, { "id": "hsk1-lesson-06-option-vocabulary-b", "text": "汉字" }, { "id": "hsk1-lesson-06-option-vocabulary-c", "text": "怎么" }], "correctOptionId": "hsk1-lesson-06-option-vocabulary-a", "explanation": "好吃 dùng để nhận xét món ăn ngon.", "sourceCardId": "10000000-0000-4000-8206-000000000006" },
+    { "id": "hsk1-lesson-06-question-grammar", "kind": "GRAMMAR", "prompt": "Chọn câu phủ định đúng của 我会做中国菜。", "options": [{ "id": "hsk1-lesson-06-option-grammar-a", "text": "我不会做中国菜。" }, { "id": "hsk1-lesson-06-option-grammar-b", "text": "我会不做中国菜。" }, { "id": "hsk1-lesson-06-option-grammar-c", "text": "我不做会中国菜。" }], "correctOptionId": "hsk1-lesson-06-option-grammar-a", "explanation": "Phủ định của 会 là 不会, đứng trước động từ 做.", "sourceCardId": "10000000-0000-4000-8206-000000000001" }
+  ] }
+}

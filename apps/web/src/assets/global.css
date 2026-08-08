@@ -1,0 +1,24 @@
+@import './tokens.css';
+@import './fonts.css';
+
+* { box-sizing: border-box; }
+
+html { background: var(--hz-paper); }
+
+body {
+  min-width: 320px;
+  margin: 0;
+  background: var(--hz-paper);
+  color: var(--hz-ink);
+  font-family: var(--hz-font-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+button, input, textarea, select { font: inherit; }
+a { color: inherit; }
+
+:focus-visible {
+  outline: 3px solid var(--hz-olive);
+  outline-offset: 3px;
+}

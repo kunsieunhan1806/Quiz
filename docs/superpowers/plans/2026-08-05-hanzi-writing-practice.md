@@ -2,151 +2,223 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Add guided Hanzi stroke animation and stroke-order/direction practice for characters in a deck, with local character data, resilient fallbacks, and persisted writing attempts.
+**Goal:** Add guided Hanzi stroke animation and stroke-order/direction practice for characters in a deck, with local character data, retry-safe persisted attempts, resilient fallbacks, and the landed study-session lifecycle.
 
-**Architecture:** Keep stroke rendering and quiz evaluation in the browser through Hanzi Writer. Package only the starter characters' stroke JSON into the web image, isolate the library behind a Vue-friendly adapter, and send compact validated outcome metadata to the existing study API.
+**Architecture:** Bundle the exact starter-character JSON from pinned `hanzi-writer-data`, validate it before replacement, and serve it only from the app origin. Isolate pinned Hanzi Writer 3.7.3 behind an adapter that uses only real library APIs. Persist writing outcomes as ordinary idempotent `StudyAttempt` rows, while the existing study store remains authoritative for session start, local completed-item count, first-close, unload cleanup, logout/user crossover, and late-response suppression.
 
-**Tech Stack:** Existing phases 1–2, Hanzi Writer, hanzi-writer-data, Vue 3, Vitest/jsdom, Fastify/Prisma, Playwright.
+**Tech Stack:** Node.js 24.x, pinned `hanzi-writer@3.7.3`, pinned `hanzi-writer-data@2.0.1`, Vue 3/Pinia, Vitest/jsdom, Fastify/Prisma/PostgreSQL, Docker/Nginx, Playwright.
 
 ## Global Constraints
 
-- Complete the phase-2 completion gate before starting.
-- Practice checks stroke order/direction only; never claim to grade beauty or free-form handwriting.
-- Never use Hanzi Writer's default runtime CDN loader.
-- Starter characters work offline. Missing character data shows retry/skip and does not lose the session.
-- One card may contain multiple CJK characters; punctuation, Latin text, and duplicate characters are skipped.
-- Persist only character, stroke count, mistakes, hints, completion, card/session references, and timestamps.
-- Keep the approved Hanzi palette and mobile-first writing canvas.
+- Phase 2 is complete at `06ca415bf44f86271453db9e688433eb336d3a6e` before this plan starts.
+- Practice checks stroke order and direction only; UI/docs never claim to grade beauty or free-form handwriting.
+- Hanzi Writer code, fonts, and character JSON are served by the local application origin. No default CDN loader, remote font, runtime query flag, debug route, global factory, or test-only production hook is allowed.
+- “Offline starter data” means no third-party network is needed while the local app origin remains reachable; this phase does not add a service worker or promise disconnected first-load support.
+- One card may contain multiple CJK ideographs. Punctuation, Latin text, variation selectors, unassigned gaps, and repeated characters are skipped.
+- Writing metadata contains only `character`, `strokeCount`, `mistakes`, `hints`, and `completed`; mandatory `StudyAttempt` system columns remain populated separately.
+- `Idempotency-Key` is a required UUID header for writing mutations. Same key/body returns the exact stored result; changed body returns `409 IDEMPOTENCY_CONFLICT`.
+- Writing attempts never mutate `StudySession.completedItems` on the server. The landed study store increments its local count exactly once after a successful/replayed completed result, and first-close sends that snapshot.
+- Lock order for the first insert is `User → Deck → StudySession → Card`. Exact replay is snapshot-authoritative after locking only the user, even if the source card/deck later changes.
+- Keep the approved paper/clay/olive Hanzi palette, responsive Tianzige canvas, keyboard safety, Vietnamese copy, and accessible live status.
+- Every targeted API/web test that consumes shared contracts first runs `npm run build -w @hanzi/shared`. All implementation and Docker gates run on Node 24.x; a host Node 22 warning is not runtime evidence.
 
-## Locked File Additions
+## Locked File Map
 
 ```text
 scripts/build-hanzi-data.ts
 apps/web/public/hanzi-data/*.json
+package.json
+package-lock.json
+apps/web/package.json
+packages/shared/src/writing.ts
+packages/shared/src/index.ts
+packages/shared/src/errors.ts
+packages/shared/test/writing.test.ts
 apps/web/src/features/writing/
   characters.ts
+  characters.test.ts
   writer.adapter.ts
+  writer.adapter.test.ts
   writing.api.ts
+  writing.api.test.ts
   WritingPage.vue
+  WritingPage.test.ts
   components/WritingCanvas.vue
+  components/WritingCanvas.test.ts
   components/WritingToolbar.vue
+  components/WritingSessionSummary.vue
+apps/web/src/features/study/study.store.ts
+apps/web/src/features/study/study.store.test.ts
+apps/web/src/app/router.ts
+apps/web/src/app/router.test.ts
+apps/web/src/features/decks/DeckDetailPage.vue
+apps/web/src/features/decks/DeckPagesLifecycle.test.ts
 apps/api/src/modules/writing/
+  writing.repository.ts
   writing.service.ts
   writing.routes.ts
-packages/shared/src/writing.ts
+apps/api/src/modules/study/study.service.ts
+apps/api/src/app.ts
+apps/api/src/errors.ts
+apps/api/test/errors.test.ts
+apps/api/test/writing.integration.test.ts
+docker/nginx.conf
+.github/workflows/ci.yml
+tests/e2e/writing.spec.ts
+README.md
 ```
 
 ---
 
-### Task 1: Local Stroke-Data Build Pipeline
+### Task 1: Canonical CJK Contract and Local Stroke-Data Pipeline
 
 **Files:**
-- Create: `scripts/build-hanzi-data.ts`
+- Create: `packages/shared/src/writing.ts`, `packages/shared/test/writing.test.ts`
 - Create: `apps/web/src/features/writing/characters.ts`, `characters.test.ts`
-- Modify: root `package.json`, `apps/web/package.json`, `Dockerfile.web`
+- Create: `scripts/build-hanzi-data.ts`
 - Generated: `apps/web/public/hanzi-data/*.json`
+- Modify: `packages/shared/src/index.ts`, root `package.json`, `package-lock.json`, `apps/web/package.json`
+- Modify: `docker/nginx.conf`, `.github/workflows/ci.yml`
 
 **Interfaces:**
-- Produces `extractCjkCharacters(text: string): string[]`.
-- Produces `npm run build:hanzi-data`.
-- Runtime URL contract: `/hanzi-data/${encodeURIComponent(character)}.json`; generated filenames use the actual validated CJK character, for example `你.json`.
+- Produces `isCjkIdeograph(value: string): boolean` and `extractCjkCharacters(text: string): string[]` from `@hanzi/shared`.
+- Produces validated `HanziCharacterData = { strokes: string[]; medians: [number, number][][]; radStrokes?: number[] }`.
+- Produces root commands `npm run build:hanzi-data` and read-only `npm run verify:hanzi-data`.
+- Runtime URL is exactly `/hanzi-data/${encodeURIComponent(character)}.json`; filenames use one validated code point, for example `你.json`.
 
-- [ ] **Step 1: Install dependencies and write failing extraction tests**
+- [ ] **Step 1: Pin dependencies and write failing Unicode tests**
 
 ```powershell
-npm install -w apps/web hanzi-writer
-npm install -D hanzi-writer-data
+npm install --save-exact -w apps/web hanzi-writer@3.7.3
+npm install --save-exact -D hanzi-writer-data@2.0.1
 ```
+
+Add shared and web tests that require unique display order for `谢谢你，Alice！谢谢`, Extension A, astral unified ideographs, Extensions G/H, compatibility ideographs, variation-selector removal, rejection of surrogate fragments/path separators, and rejection of representative unassigned gaps. Implement the predicate with the JavaScript `\p{Unified_Ideograph}` binary property over exactly one Unicode code point, not a broad numeric span.
+
+- [ ] **Step 2: Run RED**
+
+```powershell
+npm run test -w @hanzi/shared -- writing.test.ts
+npm run build -w @hanzi/shared
+npm run test -w apps/web -- characters.test.ts
+```
+
+Expected: FAIL because the shared writing contract and web wrapper do not exist.
+
+- [ ] **Step 3: Implement the canonical contract and exact build/verify commands**
+
+`apps/web/src/features/writing/characters.ts` re-exports the shared functions; it does not define a second predicate. `scripts/build-hanzi-data.ts` imports the 30 starter cards and imports the canonical extractor source-relatively from `../packages/shared/src/writing.js` (resolved by `tsx`), so clean `npm ci` verification, `predev`, and `prebuild` never depend on an existing untracked shared `dist`. It resolves every dependency/source/destination path, asserts every source and destination remains inside its expected root, parses each dependency JSON, and validates:
 
 ```ts
-// apps/web/src/features/writing/characters.test.ts
-import { describe, expect, it } from 'vitest'
-import { extractCjkCharacters } from './characters.js'
-
-describe('extractCjkCharacters', () => {
-  it('returns unique CJK ideographs in display order', () => {
-    expect(extractCjkCharacters('谢谢你，Alice！谢谢')).toEqual(['谢', '你'])
-  })
-
-  it('supports extension-A characters and ignores punctuation', () => {
-    expect(extractCjkCharacters('㐀。你好')).toEqual(['㐀', '你', '好'])
-  })
-})
+type HanziCharacterData = {
+  strokes: string[]
+  medians: [number, number][][]
+  radStrokes?: number[]
+}
 ```
 
-- [ ] **Step 2: Verify failure**
+Each stroke is a non-empty SVG path, `medians.length === strokes.length`, and every median has at least two finite `[x,y]` points. Validate against Hanzi Writer 3.7.3's exact 1024-unit Make Me a Hanzi bounds from `Positioner.ts`: `x` is `0..1024` and `y` is `-124..900`; include accepted boundary/negative-y fixtures and just-outside rejection tests. Build validates all source data into a temporary sibling directory before removing/replacing only `apps/web/public/hanzi-data`. Verify is read-only and fails on missing/extra files, parse/shape errors, or any byte mismatch from pinned `hanzi-writer-data`.
 
-Run: `npm run test -w apps/web -- characters.test.ts`
+- [ ] **Step 4: Wire build, Nginx, and CI**
 
-Expected: FAIL because the extractor is missing.
+Add root scripts:
 
-- [ ] **Step 3: Implement Unicode extraction**
+```json
+{
+  "build:hanzi-data": "tsx scripts/build-hanzi-data.ts build",
+  "verify:hanzi-data": "tsx scripts/build-hanzi-data.ts verify"
+}
+```
 
-Use code-point iteration and these ranges: `3400–4DBF`, `4E00–9FFF`, `F900–FAFF`, `20000–2FA1F`. Deduplicate with a Set while preserving first occurrence.
+Add these exact web hooks so both clean direct workspace dev/build and root builds create shared `dist` before Vite imports `@hanzi/shared`, then validate/copy stroke data:
 
-- [ ] **Step 4: Build the exact local data set**
+```json
+{
+  "dev": "vite",
+  "predev": "npm --prefix ../.. run build -w @hanzi/shared && tsx ../../scripts/build-hanzi-data.ts build",
+  "prebuild": "npm --prefix ../.. run build -w @hanzi/shared && tsx ../../scripts/build-hanzi-data.ts build"
+}
+```
 
-`build-hanzi-data.ts` imports the 30 phase-1 starter cards, extracts every CJK character from `hanzi`, verifies the corresponding JSON exists under `hanzi-writer-data`, and copies each file to `apps/web/public/hanzi-data/` using the actual character plus `.json` as its filename. The extractor guarantees the filename stem is exactly one CJK code point, so path separators cannot enter the output path. It empties only that generated directory before rebuilding and fails if a starter character is missing.
+Add this Nginx block before `location /` so missing/corrupt data is never converted to SPA HTML:
 
-Add `predev` and `prebuild` in the web workspace so the data is generated before Vite runs. Ensure the final Nginx image contains the directory.
+```nginx
+location ^~ /hanzi-data/ {
+  try_files $uri =404;
+}
+```
 
-- [ ] **Step 5: Verify generated assets and no CDN reference**
+CI runs `npm run verify:hanzi-data` immediately after `npm ci` and before typecheck/build. Vite already copies `public/` into `dist`, so `Dockerfile.web` is unchanged.
+
+- [ ] **Step 5: Run GREEN and production-asset checks**
 
 ```powershell
+npm run build -w @hanzi/shared
 npm run build:hanzi-data
+npm run verify:hanzi-data
+npm run test -w @hanzi/shared -- writing.test.ts
 npm run test -w apps/web -- characters.test.ts
 npm run build -w apps/web
-rg -n "cdn|jsdelivr" apps/web/src apps/web/dist
 ```
 
-Expected: tests/build pass; each unique starter character has one JSON; ripgrep finds no CDN reference.
+Expected: exact starter set generated; a modified, missing, extra, or malformed JSON makes verification fail without rewriting output.
 
-- [ ] **Step 6: Commit source and deterministic generated assets**
+- [ ] **Step 6: Commit**
 
 ```powershell
-git add scripts apps/web/public/hanzi-data apps/web/src/features/writing/characters.ts apps/web/src/features/writing/characters.test.ts apps/web/package.json package.json package-lock.json Dockerfile.web
+git add scripts apps/web/public/hanzi-data apps/web/src/features/writing/characters.ts apps/web/src/features/writing/characters.test.ts apps/web/package.json packages/shared package.json package-lock.json docker/nginx.conf .github/workflows/ci.yml
 git commit -m "feat: package local Hanzi stroke data"
 ```
 
 ---
 
-### Task 2: Hanzi Writer Adapter and Canvas Component
+### Task 2: Real Hanzi Writer Adapter and Responsive Canvas
 
 **Files:**
 - Create: `apps/web/src/features/writing/writer.adapter.ts`, `writer.adapter.test.ts`
 - Create: `apps/web/src/features/writing/components/WritingCanvas.vue`, `WritingCanvas.test.ts`
 
 **Interfaces:**
-- Produces `createWriterAdapter(target, character, callbacks): WriterAdapter`.
-- `WriterAdapter` methods: `animate()`, `startQuiz()`, `undoCurrentStroke()`, `restartQuiz()`, `showHint()`, `destroy()`.
-- Callback result: `{ character; strokeCount; mistakes; hints; completed }`.
+- Produces `createWriterAdapter(target, callbacks): WriterAdapter` and typed `WritingDataUnavailable`/`WritingOperationCancelled` errors.
+- `load(character)` resolves `{ character; strokeCount }` from validated local JSON.
+- `startQuiz()` resolves `{ character; strokeCount; mistakes; hints; completed: true }` only on completion.
+- `cancelActiveStroke()` cancels the active gesture and returns the replacement quiz promise from the current accepted stroke.
+- `restartQuiz()` restarts at stroke zero and returns the replacement quiz promise; cumulative mistakes/hints remain part of the same attempt.
+- `animate()` and `showHint()` are Promise-returning, single-flight operations.
+- `updateDimensions({ width, height })` delegates to the real writer; `dispose()` cancels operations, gates callbacks, clears the target, and resolves after local references are released.
 
-- [ ] **Step 1: Write failing adapter tests**
+- [ ] **Step 1: Write RED adapter/canvas tests against the real 3.7.3 surface**
 
-Test local URL loading, completion metadata, mistake count, hint count, unfinished-stroke cancellation, full-character restart, cleanup, and a 404 path yielding typed error `WRITING_DATA_UNAVAILABLE` without unhandled promise rejection.
+Tests mock only documented Hanzi Writer methods: `create`, `setCharacter`, `quiz`, `cancelQuiz`, `animateCharacter`, `highlightStroke`, and `updateDimensions`. Cover local URL/status/JSON/schema failures mapping to `WRITING_DATA_UNAVAILABLE`, `strokes.length` metadata, `acceptBackwardsStrokes:false`, `showHintAfterMisses:false`, mistake/accepted-stroke tracking, manual current-stroke hint count, active-gesture cancel/restart using `quizStartStrokeNum`, stale load/animation callbacks, concurrent hint/reset suppression, generation gating after dispose, and no unhandled rejection.
 
-- [ ] **Step 2: Verify failure**
+Canvas tests cover one adapter reused through character changes, Tianzige labelling, reduced motion, gesture-active state, zero-size fallback, `ResizeObserver` updates, observer teardown, and old-character callback suppression.
 
-Run: `npm run test -w apps/web -- writer.adapter.test.ts WritingCanvas.test.ts`
+- [ ] **Step 2: Run RED**
+
+```powershell
+npm run build -w @hanzi/shared
+npm run test -w apps/web -- writer.adapter.test.ts WritingCanvas.test.ts
+```
 
 Expected: FAIL because adapter/component are absent.
 
-- [ ] **Step 3: Implement the adapter boundary**
+- [ ] **Step 3: Implement local loader and real library lifecycle**
 
-Create Hanzi Writer with width/height derived from the target container, padding 14, stroke color `#8c491a`, radical color `#7a8a5e`, outline color `rgba(140,73,26,.16)`, and `charDataLoader` that fetches only `/hanzi-data/${encodeURIComponent(character)}.json`. Track `onMistake` and `onComplete` from quiz mode. `undoCurrentStroke` dispatches a pointer-cancel for the currently active, not-yet-accepted gesture and is disabled between gestures; accepted strokes are not undone. `restartQuiz` cancels and restarts the whole character. `showHint` animates the full character, increments the hint counter, then restarts quiz mode.
+Fetch only `/hanzi-data/${encodeURIComponent(character)}.json`, require HTTP 200 JSON with the Task-1 shape, and derive `strokeCount` from `strokes.length`. Create one writer with width/height from the component, padding `14`, stroke `#8c491a`, radical `#7a8a5e`, outline `rgba(140,73,26,.16)`, `acceptBackwardsStrokes:false`, `showHintAfterMisses:false`, and a loader backed only by validated local data. Reuse it with `setCharacter` rather than creating one writer per queue item.
 
-- [ ] **Step 4: Implement the canvas component**
+Track accepted strokes from `onCorrectStroke` and mistakes from `onMistake`/`onComplete`. `showHint()` calls `highlightStroke(acceptedStrokeCount)` exactly once and never animates the whole character. `cancelActiveStroke()` calls `cancelQuiz()` before document `mouseup/touchend`, then restarts with `{ quizStartStrokeNum: acceptedStrokeCount }`; accepted strokes are never described as undoable. `restartQuiz()` cancels and starts from zero. The library has no `destroy()` API: local `dispose()` increments generation, cancels quiz, settles/cancels adapter promises, clears the target, and makes all later callbacks no-ops; tests must not claim Hanzi Writer removes global listeners.
 
-The component owns one adapter instance, destroys it on character change/unmount, emits `complete` and `unavailable`, labels the practice region, includes a Tianzige-style dashed grid behind SVG, tracks whether a pointer gesture is active, and honors reduced motion by skipping automatic animation.
+- [ ] **Step 4: Implement responsive canvas**
 
-- [ ] **Step 5: Verify**
+The component keeps one adapter instance, loads the new character through it, and never calls a nonexistent library cleanup method. A `ResizeObserver` computes a square canvas from the target width with a deterministic `280px` fallback when zero-sized, calls `updateDimensions`, and disconnects on unmount. It emits `complete`, `unavailable`, and gesture-state events, and ignores cancellation errors while surfacing typed data errors via `aria-live`.
+
+- [ ] **Step 5: Run GREEN**
 
 ```powershell
+npm run build -w @hanzi/shared
 npm run test -w apps/web -- writer.adapter.test.ts WritingCanvas.test.ts
 npm run typecheck -w apps/web
 ```
-
-Expected: PASS; changing characters calls `destroy` exactly once per old instance.
 
 - [ ] **Step 6: Commit**
 
@@ -157,35 +229,24 @@ git commit -m "feat: add guided Hanzi writing canvas"
 
 ---
 
-### Task 3: Writing Attempt API
+### Task 3: Retry-Safe Writing Attempt API
 
 **Files:**
-- Create: `packages/shared/src/writing.ts`
-- Create: `apps/api/src/modules/writing/writing.service.ts`, `writing.routes.ts`
-- Modify: `apps/api/src/app.ts`, `packages/shared/src/index.ts`
-- Test: `apps/api/test/writing.integration.test.ts`
+- Modify: `packages/shared/src/writing.ts`, `packages/shared/test/writing.test.ts`, `packages/shared/src/errors.ts`
+- Create: `apps/api/src/modules/writing/writing.repository.ts`, `writing.service.ts`, `writing.routes.ts`
+- Create: `apps/api/test/writing.integration.test.ts`
+- Modify: `apps/api/src/app.ts`, `apps/api/src/errors.ts`, `apps/api/src/modules/study/study.service.ts`
+- Modify: `apps/api/test/errors.test.ts`
 
 **Interfaces:**
-- Produces `POST /api/v1/writing/attempts`.
-- Input: `{ sessionId; cardId; character; strokeCount; mistakes; hints; completed; clientAttemptId }`.
-- Output: `{ attemptId; recordedAt }`.
-
-- [ ] **Step 1: Write failing validation/authorization tests**
-
-Cover: successful WRITING session; replay of `clientAttemptId` returns the same attempt; non-WRITING session 409; another user's session/card 403; character not present in card 400; negative/over-limit counters 400; incomplete attempts may record but do not increment `completedItems`.
-
-- [ ] **Step 2: Verify failure**
-
-Run: `npm run test:integration -w apps/api -- writing.integration.test.ts`
-
-Expected: FAIL with route not found.
-
-- [ ] **Step 3: Define exact validation**
-
-`character` must be one CJK code point and occur in the source card. `strokeCount` 1–64, `mistakes` 0–200, `hints` 0–50, `clientAttemptId` UUID. Metadata stored under:
+- Produces `POST /api/v1/writing/attempts` with required shared `IdempotencyHeaders`.
+- Body is exact/strict:
 
 ```ts
-type WritingAttemptMetadata = {
+type RecordWritingAttemptInput = {
+  sessionId: string
+  deckId: string
+  cardId: string
   character: string
   strokeCount: number
   mistakes: number
@@ -194,117 +255,202 @@ type WritingAttemptMetadata = {
 }
 ```
 
-- [ ] **Step 4: Implement transactional persistence**
+- Output reuses `StudyAttemptResult = { attemptId; answeredAt }`.
+- Metadata is `{ character; strokeCount; mistakes; hints; completed }`.
+- Validation: `strokeCount` is `0..64`; `completed:true` requires `strokeCount >= 1`; `mistakes` is `0..200`; `hints` is `0..50`; `character` is one canonical CJK ideograph contained in the source card.
 
-Verify session ownership/mode and card visibility. Upsert by `clientAttemptId` through the unique StudyAttempt column from phase 2. Create mode `WRITING`, `isCorrect = completed`, and increment session `completedItems` only for a newly inserted completed attempt.
-
-- [ ] **Step 5: Verify**
+- [ ] **Step 1: Build shared output and write RED integration tests**
 
 ```powershell
+npm run build -w @hanzi/shared
 npm run test:integration -w apps/api -- writing.integration.test.ts
-npm run typecheck
 ```
 
-Expected: PASS, including idempotent retry.
+Tests cover a completed WRITING attempt on an owned deck and a public foreign deck; incomplete missing-data skip with zero strokes; conditional counter/character/body validation; wrong/closed/non-WRITING/foreign session; hidden/private/missing/replaced deck/card; session/deck/card mismatch; required key; same-key exact replay; changed-body conflict; concurrent same-key deep equality with one row/streak transition; no `completedItems` mutation; request-scoped clock timestamp; replay after source deletion; and attempt-vs-delete/private/card-replacement in both commit orders.
+
+Expected RED: route is absent.
+
+- [ ] **Step 2: Implement exact contracts and error fields**
+
+Use strict TypeBox objects with `additionalProperties:false`. Add `character`, `strokeCount`, `mistakes`, `hints`, and `completed` to the shared/API safe validation field sets, and extend `apps/api/test/errors.test.ts` so only those field identifiers—not messages, values, or schema params—can cross the error boundary. Missing/foreign sessions are `404 STUDY_SESSION_NOT_FOUND`; hidden/missing deck is `404 DECK_NOT_FOUND`; missing/replaced card is `404 CARD_NOT_FOUND`; closed/mode/deck mismatch and changed idempotency reuse follow landed study error codes/statuses. No foreign-resource identifier leaks through 403.
+
+- [ ] **Step 3: Implement repository/service with landed idempotency engine**
+
+`WritingRepository` supplies transaction lock methods for Deck, StudySession, and Card. Extend the exported `studyAttemptRequestHash` operation union with `'writing'`; `WritingService` calls `studyAttemptRequestHash('writing', input)` so the canonical domain-separated SHA-256 covers the exact body without inventing a second hashing implementation. It composes a landed `StudyService` and calls its public `executeIdempotentAttempt` so required `idempotencyKey`, exact `resultSnapshot`, unique-race recovery, request-scoped `Clock`, and one streak update are identical to other study attempts.
+
+For a new key, `executeIdempotentAttempt` locks User first; the callback locks `Deck → StudySession → Card`, then verifies session owned/open/WRITING, `session.deckId === input.deckId`, `card.deckId === input.deckId`, and deck owned-or-PUBLIC. Store `mode:'WRITING'`, `rating:null`, `isCorrect:completed`, metadata above, and the clock instant. Do not update `StudySession.completedItems`. Exact replay returns the stored snapshot before current source validation so lost responses recover after source mutation/deletion.
+
+- [ ] **Step 4: Register the route**
+
+`registerWritingRoutes(app, { clock, jwtAccessSecret })` constructs `WritingRepository` plus the landed study repository/service and is registered after authentication alongside study routes. It never constructs a standalone `SystemClock`.
+
+- [ ] **Step 5: Run GREEN, concurrency repetitions, and schema checks**
+
+```powershell
+npm run build -w @hanzi/shared
+npm run test:integration -w apps/api -- writing.integration.test.ts
+npm run typecheck
+npx prisma validate
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+```
+
+Run the same-key and deck-mutation race cases at least ten times. Expected: one attempt/streak transition, no deadlock, no completed-item server mutation, and no schema migration.
 
 - [ ] **Step 6: Commit**
 
 ```powershell
-git add apps/api packages/shared
+git add packages/shared apps/api/src/modules/writing apps/api/src/modules/study/study.service.ts apps/api/src/app.ts apps/api/src/errors.ts apps/api/test/errors.test.ts apps/api/test/writing.integration.test.ts
 git commit -m "feat: record Hanzi writing attempts"
 ```
 
 ---
 
-### Task 4: Writing Session UI
+### Task 4: Writing Client and Landed Study Lifecycle
 
 **Files:**
-- Create: `apps/web/src/features/writing/writing.api.ts`, `WritingPage.vue`
-- Create: `apps/web/src/features/writing/components/WritingToolbar.vue`, `WritingSessionSummary.vue`
-- Test: `apps/web/src/features/writing/WritingPage.test.ts`
-- Modify: `apps/web/src/app/router.ts`, `apps/web/src/features/decks/DeckDetailPage.vue`
+- Create: `apps/web/src/features/writing/writing.api.ts`, `writing.api.test.ts`
+- Modify: `apps/web/src/features/study/study.store.ts`, `study.store.test.ts`
 
 **Interfaces:**
-- Produces route `/write/:deckId`.
-- Consumes phase-2 StudySession and Task-3 attempt API.
-- Keyboard: `H` hint, `R` reset, `Enter` next after completion.
+- Produces `writingApi.recordAttempt(input, idempotencyKey, signal)` through landed `authorizedFetch`.
+- Produces `studyStore.recordWritingAttempt(input, signal)` with identity `writing:${sessionId}:${cardId}:${character}`.
+- The interaction payload identity includes every request field; retry retains one key/body after network loss, changed payload while pending conflicts locally, and successful/replayed `completed:true` increments local `completedItems` exactly once.
 
-- [ ] **Step 1: Write failing page tests**
+- [ ] **Step 1: Write RED API/store lifecycle tests**
 
-Test unique-character queue across cards, visible card/pinyin/meaning context, undo disabled outside an active gesture, hint/restart controls, completed attempt submission, duplicate retry ID, next-character transition, missing-data skip, all-unavailable zero state, progress, and final summary.
+Cover strict endpoint/body/header, token refresh, one retry key/body, changed-payload conflict, duplicate pending coalescing, completed replay increment once, incomplete skip increment zero, ordinary failure retaining the key, success releasing the key, logout/direct user crossover/reset releasing queued keys, late response suppression, active accepted-session credential cleanup, completion snapshot, and no bearer stored in Pinia or error values.
 
-- [ ] **Step 2: Verify failure**
-
-Run: `npm run test -w apps/web -- WritingPage.test.ts`
-
-Expected: FAIL because page is absent.
-
-- [ ] **Step 3: Implement queue and API state**
-
-Load deck cards, map each unique character to its first source card, create WRITING StudySession, and generate one stable clientAttemptId per character. Do not submit on every stroke; submit once on completion or explicit skip with `completed: false`.
-
-- [ ] **Step 4: Implement approved mobile-first UI**
-
-Use paper background, surface canvas, clay strokes, olive success state, current character/pinyin/meaning, progress pill, Tianzige grid, undo-equivalent reset, hint, and next action. Announce correct stroke and unavailable-data states with `aria-live`. Disable shortcut handling while a form control has focus.
-
-- [ ] **Step 5: Verify**
+- [ ] **Step 2: Run RED**
 
 ```powershell
-npm run test -w apps/web -- WritingPage.test.ts
+npm run build -w @hanzi/shared
+npm run test -w apps/web -- writing.api.test.ts study.store.test.ts
+```
+
+- [ ] **Step 3: Implement the client and extend interaction accounting**
+
+`writing.api.ts` uses the same `authorizedFetch`/error mapping as study API. Extend `InteractionKind` with `writing`. Generalize `runInteraction` with an explicit `countsCompleted(result)` predicate; flashcard/rate/quiz keep `true`, writing returns `input.completed`. The store remains the sole owner of session cleanup, unload keepalive, first-close state, user generation, interaction keys, and late-response publication.
+
+- [ ] **Step 4: Run GREEN and lifecycle stress**
+
+```powershell
+npm run build -w @hanzi/shared
+npm run test -w apps/web -- writing.api.test.ts study.store.test.ts
+npm run typecheck -w apps/web
+```
+
+Repeat logout/crossover/lost-response/complete-vs-skip ordering cases ten times; all must settle with no duplicate count or credential retention.
+
+- [ ] **Step 5: Commit**
+
+```powershell
+git add apps/web/src/features/writing/writing.api.ts apps/web/src/features/writing/writing.api.test.ts apps/web/src/features/study/study.store.ts apps/web/src/features/study/study.store.test.ts
+git commit -m "feat: add retry-safe writing client"
+```
+
+---
+
+### Task 5: Writing Session Page, Router, and Accessible UX
+
+**Files:**
+- Create: `apps/web/src/features/writing/WritingPage.vue`, `WritingPage.test.ts`
+- Create: `apps/web/src/features/writing/components/WritingToolbar.vue`, `WritingSessionSummary.vue`
+- Modify: `apps/web/src/app/router.ts`, `router.test.ts`
+- Modify: `apps/web/src/features/decks/DeckDetailPage.vue`, `DeckPagesLifecycle.test.ts`
+
+**Interfaces:**
+- Produces protected route `/write/:deckId`.
+- Keyboard: `H` current-stroke hint, `R` restart character, `Enter` next only after recorded completion/skip; form controls and modified shortcuts are ignored.
+- Uses landed `studyStore.startSession({ mode:'WRITING', deckId })`, `recordWritingAttempt`, normal `completeSession`, unload keepalive, and accepted-session cleanup.
+
+- [ ] **Step 1: Write RED page/router/CTA tests**
+
+Cover unique-character queue mapped to first source card; multi-character/duplicate/punctuation extraction; no-CJK zero state without creating a session; card/pinyin/meaning context; real canvas event wiring; hint/restart/gesture cancel; stable completed retry; missing-data retry that succeeds without advancing or recording, missing-data skip with zero strokes; all-unavailable summary distinct from no-CJK; pointer/keyboard double completion; skip-vs-complete race; progress and final summary; completion first-close retry; protected route with full redirect; public deck CTA redirect to login; and owner/public deck access.
+
+Lifecycle tests use inverted/deferred promises for route deck-id change, direct unmount, normal route leave, beforeunload duplication, logout/direct user crossover during start/attempt/close, accepted late start, lost attempt response, stale completion response, and both response-before/after teardown. No route may publish another user's character/session data.
+
+- [ ] **Step 2: Run RED**
+
+```powershell
+npm run build -w @hanzi/shared
+npm run test -w apps/web -- WritingPage.test.ts router.test.ts DeckPagesLifecycle.test.ts
+```
+
+- [ ] **Step 3: Implement queue and lifecycle**
+
+Load visible deck cards, derive one queue entry per unique CJK character using its first card, and create a WRITING session only when the queue is non-empty. Keep one `AbortController`/route generation per page instance. On `WRITING_DATA_UNAVAILABLE`, retain the same queue item and expose `Thử tải lại` plus `Bỏ qua`; retry re-runs the local data load under a new adapter generation and never records or advances unless it succeeds. Submit exactly once per item after canvas completion or explicit unavailable skip. Do not advance until the retry-safe attempt returns; close with the store's server-confirmed local count. Mirror the landed Flashcard/Review/Quiz accepted-session cleanup and credential release contracts instead of creating a page-local bearer or raw authenticated fetch.
+
+- [ ] **Step 4: Implement approved UI and three distinct empty outcomes**
+
+Use paper surface, clay stroke, olive completion, Tianzige grid, character/pinyin/meaning, progress pill, and Vietnamese actions. Distinguish: deck has no CJK; every character data file is unavailable; user completed/skipped all items. `aria-live` announces accepted stroke/completion/unavailable/retry states. Do not describe restart as undoing accepted strokes or grading handwriting quality.
+
+- [ ] **Step 5: Run GREEN and stress**
+
+```powershell
+npm run build -w @hanzi/shared
+npm run test -w apps/web -- WritingPage.test.ts router.test.ts DeckPagesLifecycle.test.ts
 npm run typecheck -w apps/web
 npm run build -w apps/web
 ```
 
-Expected: PASS; page remains usable when every local JSON fetch rejects.
+Repeat route/logout/unload/late-response cases ten times.
 
 - [ ] **Step 6: Commit**
 
 ```powershell
-git add apps/web
+git add apps/web/src/features/writing apps/web/src/app/router.ts apps/web/src/app/router.test.ts apps/web/src/features/decks/DeckDetailPage.vue apps/web/src/features/decks/DeckPagesLifecycle.test.ts
 git commit -m "feat: add Hanzi writing practice flow"
 ```
 
 ---
 
-### Task 5: Writing E2E, Fallback, and Documentation
+### Task 6: Real-Writer E2E, Fallback, Documentation, and Completion Gate
 
 **Files:**
 - Create: `tests/e2e/writing.spec.ts`
-- Modify: `README.md`, CI workflow if generated-data validation needs an explicit command
+- Modify: `README.md`
 
 **Interfaces:**
-- Produces regression coverage for local data, persistence, keyboard controls, and fallback.
+- Produces browser regression coverage for local data, real median drawing, persisted completed/incomplete attempts, session summary, auth routing, and zero external origins.
 
-- [ ] **Step 1: Write E2E journey**
+- [ ] **Step 1: Write the supported-character E2E journey with the real bundle**
 
-Open the starter deck, start writing, complete one supported character through the deterministic Hanzi Writer test adapter, use one hint, finish, and assert the session summary plus dashboard attempt increase.
+Install a Playwright `request` listener before navigation and fail if any request origin differs from `http://127.0.0.1:8080`. Open the official starter deck, enter `/write/:deckId`, fetch the current character's real local JSON from the same origin, validate it, and draw every median with Playwright mouse events. Map each Hanzi Writer point to the canvas square as:
 
-- [ ] **Step 2: Add missing-data journey**
+```text
+screenX = left + padding + (x / 1024) * (size - 2 * padding)
+screenY = top  + padding + ((900 - y) / 1024) * (size - 2 * padding)
+```
 
-Create a deck with `龘` only, intercept its local JSON with 404, verify the unavailable message and skip action, and verify no completed writing count is added.
+Use one real hint before completing. Assert saved completion, session summary, exact dashboard attempt increase, and persisted reload. Do not inject a factory, query flag, global hook, debug endpoint, or test-only branch into the production bundle.
 
-- [ ] **Step 3: Add build integrity check**
+- [ ] **Step 2: Add fallback/auth/local-asset E2E**
 
-Add `npm run verify:hanzi-data` that compares the starter character set with generated filenames and fails on missing/extra files. Run it in CI before the web build.
+Create a deck containing `龘`, verify `/hanzi-data/%E9%BE%98.json` is a real Nginx 404 (never `index.html`), verify Vietnamese unavailable/skip UI, record `{ strokeCount:0, completed:false }`, and assert no completed-item count. Test the no-CJK zero state separately. Signed-out `/write/:deckId` redirects with full target; public deck remains readable and its writing CTA routes through login.
 
-- [ ] **Step 4: Run completion gate**
+- [ ] **Step 3: Run the complete Phase-3 gate on final source**
 
 ```powershell
 npm run verify:hanzi-data
+npm run lint
 npm run typecheck
 npm run test
+npm run test:integration
+npm run test:e2e-lifecycle
+npm run build
+docker compose --file compose.yaml build
 npm run test:e2e
-rg -n "cdn|jsdelivr" apps/web/src apps/web/dist
+git status --short
 ```
 
-Expected: all checks pass; no runtime CDN reference.
+Expected: all gates pass on Node 24 Docker; local-data verifier is read-only; writing E2E emits no external request; API races create one attempt/streak transition; health inspection precedes exact `hanzi-e2e` cleanup; any pre-existing development web container used for port 8080 is restored healthy.
 
-- [ ] **Step 5: Document and commit**
+- [ ] **Step 4: Document exact scope and commit**
 
-README explains supported starter characters, local-data behavior, keyboard controls, and that stroke practice does not grade handwriting quality.
+README explains supported starter characters, local-origin data, `H`/`R`/`Enter`, missing-data skip, and that practice checks order/direction rather than visual quality. It does not promise disconnected first-load support.
 
 ```powershell
-git add tests/e2e/writing.spec.ts README.md .github package.json package-lock.json
+git add tests/e2e/writing.spec.ts README.md
 git commit -m "test: cover Hanzi writing practice"
 ```
 
@@ -313,9 +459,14 @@ git commit -m "test: cover Hanzi writing practice"
 ```powershell
 git status --short
 npm run verify:hanzi-data
+npm run lint
 npm run typecheck
 npm run test
+npm run test:integration
+npm run test:e2e-lifecycle
+npm run build
+docker compose --file compose.yaml build
 npm run test:e2e
 ```
 
-Expected: clean worktree; all checks pass; writing works offline for starter characters.
+Expected: clean worktree; all checks pass; starter writing works without third-party network; unsupported data is an explicit 404/skip; exact replay is stable; no GET creates state; lifecycle cleanup remains account-safe; no exam files or behaviors are included.
