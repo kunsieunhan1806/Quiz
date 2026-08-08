@@ -68,6 +68,7 @@ describe('course assessment API', () => {
       payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[0].id },
     })
     expect(answered.statusCode, answered.body).toBe(200)
+    expect(answered.headers['cache-control']).toBe('private, no-store')
     expect(noPrivateAssessmentMaterial(answered.json())).toBe(true)
 
     const replay = await instance.inject({
@@ -82,12 +83,14 @@ describe('course assessment API', () => {
       payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[1].id },
     })
     expectError(conflict, 409, 'IDEMPOTENCY_CONFLICT')
+    expect(conflict.headers['cache-control']).toBe('private, no-store')
     const stale = await instance.inject({
       method: 'PUT', url: `/api/v1/course-assessments/${attempt.attemptId}/answers/${first.index}`,
       headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() },
       payload: { expectedRevision: attempt.revision, selectedOptionId: first.options[0].id },
     })
     expectError(stale, 409, 'COURSE_ASSESSMENT_STALE')
+    expect(stale.headers['cache-control']).toBe('private, no-store')
 
     let revision = answered.json().revision as number
     for (const question of attempt.questions.slice(1)) {
@@ -107,6 +110,8 @@ describe('course assessment API', () => {
     })))
     expect(one.statusCode, one.body).toBe(200)
     expect(two.statusCode, two.body).toBe(200)
+    expect(one.headers['cache-control']).toBe('private, no-store')
+    expect(two.headers['cache-control']).toBe('private, no-store')
     expect(one.json()).toMatchObject({ attemptId: attempt.attemptId, status: 'SUBMITTED' })
     expect(await prisma.studyAttempt.count({ where: { userId: owner.id, mode: 'COURSE' } })).toBe(attempt.questions.length)
     const anotherSubmit = await instance.inject({
@@ -126,6 +131,27 @@ describe('course assessment API', () => {
 
     const foreign = await instance.inject({ method: 'GET', url: `/api/v1/course-assessments/${attempt.attemptId}/result`, headers: auth(other.accessToken) })
     expectError(foreign, 404, 'COURSE_ASSESSMENT_NOT_FOUND')
+    expect(foreign.headers['cache-control']).toBe('private, no-store')
+
+    const ownedResult = await instance.inject({ method: 'GET', url: `/api/v1/course-assessments/${attempt.attemptId}/result`, headers: auth(owner.accessToken) })
+    expect(ownedResult.statusCode, ownedResult.body).toBe(200)
+    expect(ownedResult.headers['cache-control']).toBe('private, no-store')
+    expect(ownedResult.json().questions[0]).toHaveProperty('explanation')
+  })
+
+  it('marks authentication and validation failures on assessment resources private and no-store', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance, 'assessment-cache-errors')
+    const missingAuth = await instance.inject({ method: 'GET', url: `/api/v1/course-assessments/${randomUUID()}/result` })
+    const invalidId = await instance.inject({ method: 'GET', url: '/api/v1/course-assessments/not-a-uuid/result', headers: auth(learner.accessToken) })
+    const missingAttempt = await instance.inject({ method: 'GET', url: `/api/v1/course-assessments/${randomUUID()}/result`, headers: auth(learner.accessToken) })
+
+    expectError(missingAuth, 401, 'AUTH_REQUIRED')
+    expectError(invalidId, 400, 'VALIDATION_FAILED')
+    expectError(missingAttempt, 404, 'COURSE_ASSESSMENT_NOT_FOUND')
+    for (const response of [missingAuth, invalidId, missingAttempt]) {
+      expect(response.headers['cache-control']).toBe('private, no-store')
+    }
   })
 
   it.each([

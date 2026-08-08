@@ -83,7 +83,7 @@ export async function buildApp(
   app.addHook('onSend', async (request, reply, payload) => {
     reply.header('x-request-id', request.id)
     if (request.url.startsWith('/api/v1/exams')) reply.header('cache-control', 'no-store')
-    if (request.url.startsWith('/api/v1/courses')) reply.header('cache-control', 'private, no-store')
+    if (request.url.startsWith('/api/v1/courses') || request.url.startsWith('/api/v1/course-assessments/')) reply.header('cache-control', 'private, no-store')
     return payload
   })
   app.get('/api/health', async () => {
