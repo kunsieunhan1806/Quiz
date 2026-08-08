@@ -65,13 +65,14 @@ export const SourceManifestSchema = Type.Object({
   selectedAssets: Type.Array(Type.Object({ sourcePath: Text, runtimePath: Text, sha256: Sha256 }, { additionalProperties: false })),
 }, { additionalProperties: false })
 export const CourseContentAttestationSchema = Type.Object({
-  schema: Type.Literal('hanzi-course-content-attestation/v1'),
+  schema: Type.Literal('hanzi-course-content-attestation/v2'),
   courseId: Id,
   courseVersion: Type.Integer({ minimum: 1 }),
   sourceAggregateSha256: Sha256,
   sourceVerificationSnapshotSha256: Sha256,
   courseDocumentSha256: Sha256,
   mediaManifestSha256: Sha256,
+  registeredContentSha256: Sha256,
 }, { additionalProperties: false })
 
 export type PrivateStep = Static<typeof PrivateStepSchema>

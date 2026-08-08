@@ -179,14 +179,17 @@ describe('course content loader', () => {
     const attestedRoot = await createFixture()
     const attestation = await writeFixtureAttestation(attestedRoot)
     expect(attestation).toEqual({
-      schema: 'hanzi-course-content-attestation/v1',
+      schema: 'hanzi-course-content-attestation/v2',
       courseId: 'hsk1',
       courseVersion: 1,
       sourceAggregateSha256: 'e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca',
       sourceVerificationSnapshotSha256: '722f9808cd1fe1643c34e43ecdddbbdbbdf86824e27132f74dd5c8f62525ed55',
       courseDocumentSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
       mediaManifestSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
+      registeredContentSha256: expect.stringMatching(/^[a-f0-9]{64}$/),
     })
+    expect(Object.keys(attestation)).toHaveLength(8)
+    expect(Object.values(attestation).some((value) => typeof value === 'string' && /(?:lessons|checkpoints)[\\/]|\.json$/i.test(value))).toBe(false)
     await rm(join(attestedRoot, 'hsk1', 'source-manifest.json'))
     await expect(loadCourse(attestedRoot, 'hsk1')).resolves.toMatchObject({ id: 'hsk1' })
     await expect(validateCourseRoot(attestedRoot)).rejects.toThrow(/source manifest.*could not be read/i)
@@ -213,6 +216,38 @@ describe('course content loader', () => {
     await writeFile(mediaPath, `${(await readFile(mediaPath, 'utf8')).trim()}\n\n`)
     await rm(join(staleMediaRoot, 'hsk1', 'source-manifest.json'))
     await expect(loadCourse(staleMediaRoot, 'hsk1')).rejects.toThrow(/attestation.*media manifest SHA-256/i)
+  })
+
+  it.each([
+    ['lesson', 'missing'],
+    ['lesson', 'tampered'],
+    ['checkpoint', 'missing'],
+    ['checkpoint', 'tampered'],
+  ] as const)('rejects a %s document that is %s after a sanitized attestation is emitted', async (kind, mutation) => {
+    const fixtureRoot = await createFixture()
+    const courseRoot = join(fixtureRoot, 'hsk1')
+    let registeredPath = join(courseRoot, 'lessons', '01-ni-hao.json')
+    if (kind === 'checkpoint') {
+      const coursePath = join(courseRoot, 'course.json')
+      const course = JSON.parse(await readFile(coursePath, 'utf8')) as { checkpoints: unknown[] }
+      course.checkpoints = [{ id: 'hsk1-checkpoint-01', order: 1, path: 'checkpoints/01-foundation.json' }]
+      await writeJson(coursePath, course)
+      registeredPath = join(courseRoot, 'checkpoints', '01-foundation.json')
+      await mkdir(dirname(registeredPath), { recursive: true })
+      await writeJson(registeredPath, { id: 'hsk1-checkpoint-01', title: 'Foundation checkpoint' })
+    }
+    await writeFixtureAttestation(fixtureRoot)
+    await rm(join(courseRoot, 'source-manifest.json'))
+
+    if (mutation === 'missing') await rm(registeredPath)
+    else {
+      const registered = JSON.parse(await readFile(registeredPath, 'utf8')) as Record<string, unknown>
+      if (kind === 'lesson') registered.titleVi = 'Tampered after attestation'
+      else registered.title = 'Tampered after attestation'
+      await writeJson(registeredPath, registered)
+    }
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/attestation.*registered content SHA-256/i)
   })
 
   it('requires every selected media mapping to be referenced by course content', async () => {

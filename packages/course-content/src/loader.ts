@@ -171,6 +171,24 @@ async function fileSha256(path: string) {
   return hash.digest('hex')
 }
 
+async function registeredContentSha256(courseRoot: string, document: CourseDocument): Promise<string | null> {
+  let resolvedRoot: string
+  try { resolvedRoot = await realpath(courseRoot) } catch { return null }
+  const hash = createHash('sha256')
+  for (const [kind, registrations] of [['lesson', document.lessons], ['checkpoint', document.checkpoints]] as const) {
+    for (const registration of registrations) {
+      const candidate = resolve(courseRoot, registration.path)
+      if (!isWithin(courseRoot, candidate)) return null
+      try {
+        const resolvedDocument = await realpath(candidate)
+        if (!isWithin(resolvedRoot, resolvedDocument)) return null
+        hash.update(`${kind}\t${registration.id}\t${registration.order}\t${await fileSha256(resolvedDocument)}\n`, 'utf8')
+      } catch { return null }
+    }
+  }
+  return hash.digest('hex')
+}
+
 async function validateCourseContentAttestation(courseRoot: string, courseId: string, document: CourseDocument, attestation: CourseContentAttestation, errors: string[]) {
   if (attestation.courseId !== courseId) errors.push('course content attestation course id does not match')
   if (attestation.courseVersion !== document.version) errors.push('course content attestation course version does not match')
@@ -178,6 +196,7 @@ async function validateCourseContentAttestation(courseRoot: string, courseId: st
   if (attestation.sourceVerificationSnapshotSha256 !== HSK1_SOURCE_LOCK.verificationSnapshotSha256) errors.push('course content attestation verification snapshot does not match the locked HSK1 snapshot')
   if (attestation.courseDocumentSha256 !== await fileSha256(resolve(courseRoot, 'course.json'))) errors.push('course content attestation course document SHA-256 does not match')
   if (attestation.mediaManifestSha256 !== await fileSha256(resolve(courseRoot, 'media-manifest.json'))) errors.push('course content attestation media manifest SHA-256 does not match')
+  if (attestation.registeredContentSha256 !== await registeredContentSha256(courseRoot, document)) errors.push('course content attestation registered content SHA-256 does not match')
 }
 
 async function listSourceFiles(root: string, directory = root): Promise<string[]> {
@@ -396,14 +415,18 @@ export async function validateCourseRoot(root: string, options: { sourceRoot?: s
 export async function writeCourseContentAttestation(root: string, courseId: string): Promise<CourseContentAttestation> {
   const { course, report } = await validateCourse(root, courseId)
   const courseRoot = resolve(root, courseId)
+  const document = JSON.parse(await readFile(resolve(courseRoot, 'course.json'), 'utf8')) as CourseDocument
+  const registeredContent = await registeredContentSha256(courseRoot, document)
+  if (!registeredContent) throw new CourseValidationError(['registered course content could not be attested'])
   const attestation: CourseContentAttestation = {
-    schema: 'hanzi-course-content-attestation/v1',
+    schema: 'hanzi-course-content-attestation/v2',
     courseId: course.id,
     courseVersion: course.version,
     sourceAggregateSha256: report.sourceAggregateSha256,
     sourceVerificationSnapshotSha256: report.sourceVerificationSnapshotSha256,
     courseDocumentSha256: await fileSha256(resolve(courseRoot, 'course.json')),
     mediaManifestSha256: await fileSha256(resolve(courseRoot, 'media-manifest.json')),
+    registeredContentSha256: registeredContent,
   }
   await writeFile(resolve(courseRoot, 'course-content-attestation.json'), `${JSON.stringify(attestation, null, 2)}\n`, 'utf8')
   return attestation
