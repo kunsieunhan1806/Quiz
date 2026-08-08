@@ -58,7 +58,7 @@ const path = ['Khởi đầu với HSK 1', 'Mở rộng vốn từ và chữ Há
 main { max-width: 90rem; margin: 0 auto; padding: clamp(2.5rem, 6vw, 4.5rem) clamp(1.25rem, 5vw, 3rem); }
 .hero { display: grid; grid-template-columns: 1.1fr 1fr; align-items: center; gap: clamp(2rem, 5vw, 4rem); }
 .hero-copy { display: grid; justify-items: start; gap: 1.35rem; }
-h1, h2 { font-family: var(--hz-font-heading); font-weight: 400; }
+h1, h2 { font-family: var(--hz-font-heading); font-weight: 700; }
 h1 { margin: 0; font-size: clamp(2.75rem, 6vw, 4.4rem); line-height: 1.08; letter-spacing: -.03em; }
 h2 { margin: 0; font-size: clamp(1.45rem, 3vw, 2.15rem); line-height: 1.2; }
 p { margin: 0; color: rgb(32 30 29 / 82%); font-size: 1.04rem; line-height: 1.65; }
