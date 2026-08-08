@@ -73,7 +73,7 @@ describe('seedDatabase', () => {
       include: { cards: true },
     })
 
-    expect(decks).toHaveLength(11)
+    expect(decks).toHaveLength(16)
     const starter = decks.find((deck) => deck.id === '00000000-0000-4000-8000-000000000001')
     expect(starter).toMatchObject({
       visibility: 'PUBLIC',
@@ -235,19 +235,19 @@ describe('seedDatabase', () => {
   })
 
   it('rolls back all starter and lesson writes when a user deck owns the final lesson identity', async () => {
-    const lessonTen = (await officialCourseDeckSeeds())[9]!
+    const lessonFifteen = (await officialCourseDeckSeeds())[14]!
     const user = await prisma.user.create({ data: {
       id: '10000000-0000-4000-8000-000000000105', email: 'last-lesson-owner@example.test', passwordHash: 'hash', displayName: 'Last lesson owner',
     } })
     await prisma.deck.create({ data: {
-      id: lessonTen.id, ownerId: user.id, title: 'Private last lesson', visibility: 'PRIVATE', tags: ['private'],
+      id: lessonFifteen.id, ownerId: user.id, title: 'Private last lesson', visibility: 'PRIVATE', tags: ['private'],
     } })
 
     await expect(seedDatabase(prisma)).rejects.toThrow(/already belongs to another owner/i)
 
     await expect(prisma.deck.findUnique({ where: { id: STARTER_DECK_ID } })).resolves.toBeNull()
     await expect(prisma.deck.findUnique({ where: { id: LESSON_ONE_DECK_ID } })).resolves.toBeNull()
-    await expect(prisma.deck.findUniqueOrThrow({ where: { id: lessonTen.id } })).resolves.toMatchObject({ ownerId: user.id, title: 'Private last lesson' })
+    await expect(prisma.deck.findUniqueOrThrow({ where: { id: lessonFifteen.id } })).resolves.toMatchObject({ ownerId: user.id, title: 'Private last lesson' })
   })
 
   it('rolls back all seed writes when a user card owns a Lesson 2 fixed card identity', async () => {

@@ -16,6 +16,83 @@ const HSK1_SOURCE_LOCK = {
   inventory: { fileCount: 129, pdfCount: 5, mp3Count: 123, pageCount: 354, audioDuration: 'about 4h20m' },
 } as const
 
+const HSK1_CONTENT_INVENTORY_LOCK = {
+  outOfLevelVocabulary: [
+    '10000000-0000-4000-8201-000000000003\t您',
+    '10000000-0000-4000-8205-000000000003\t口',
+    '10000000-0000-4000-8206-000000000006\t好吃',
+    '10000000-0000-4000-8207-000000000002\t问',
+    '10000000-0000-4000-8212-000000000009\t身体',
+    '10000000-0000-4000-8213-000000000002\t也',
+    '10000000-0000-4000-8213-000000000008\t给',
+    '10000000-0000-4000-8213-000000000010\t吧',
+    '10000000-0000-4000-8214-000000000013\t啊',
+    '10000000-0000-4000-8215-000000000006\t一起',
+  ],
+  canonicalAliases: [
+    '10000000-0000-4000-8209-000000000008\t在\t在',
+    '10000000-0000-4000-8209-000000000009\t哪儿\t哪儿',
+    '10000000-0000-4000-8210-000000000009\t这儿\t这',
+  ],
+  writing: {
+    characterIntroductions: [
+      'hsk1-lesson-01\t一\0二\0三\0十\0八\0六', 'hsk1-lesson-02\t口\0见\0山\0小\0不',
+      'hsk1-lesson-03\t月\0心\0中\0人', 'hsk1-lesson-04\t七\0儿\0几\0九',
+      'hsk1-lesson-05\t水\0女\0了\0大', 'hsk1-lesson-06\t东\0我\0西',
+      'hsk1-lesson-07\t四\0五\0书', 'hsk1-lesson-08\t少\0个', 'hsk1-lesson-09\t在\0子\0工',
+      'hsk1-lesson-10\t上\0下\0本\0来', 'hsk1-lesson-11\t午\0电', 'hsk1-lesson-12\t天\0气\0雨',
+      'hsk1-lesson-13\t日\0目\0习', 'hsk1-lesson-14\t开\0车\0回', 'hsk1-lesson-15\t年\0出\0飞',
+    ],
+    strokes: [
+      'hsk1-lesson-01\t横\0竖\0撇\0点\0捺', 'hsk1-lesson-02\t横折\0竖折\0竖钩',
+      'hsk1-lesson-03\t横折钩\0卧钩', 'hsk1-lesson-04\t竖弯钩\0横折弯钩',
+      'hsk1-lesson-05\t横撇\0撇点', 'hsk1-lesson-06\t撇折\0斜钩\0提',
+    ],
+    strokeOrderRules: [
+      'hsk1-lesson-03\t先横后竖\0先撇后捺', 'hsk1-lesson-04\t从上到下\0从左到右',
+      'hsk1-lesson-05\t先外后内\0先中间后两边',
+    ],
+    structures: [
+      'hsk1-lesson-06\t独体结构', 'hsk1-lesson-07\t左右结构\0左中右结构',
+      'hsk1-lesson-08\t上下结构\0上中下结构', 'hsk1-lesson-09\t半包围结构',
+      'hsk1-lesson-10\t全包围结构',
+    ],
+    components: [
+      'hsk1-lesson-07\t氵\0讠', 'hsk1-lesson-08\t钅\0口', 'hsk1-lesson-09\t辶\0门',
+      'hsk1-lesson-10\t囗\0木', 'hsk1-lesson-11\t阝\0亻', 'hsk1-lesson-12\t女\0夂',
+      'hsk1-lesson-13\t日\0目', 'hsk1-lesson-14\t月\0扌', 'hsk1-lesson-15\t艹\0宀',
+    ],
+  },
+  counts: { officialVocabulary: 150, outOfLevelVocabulary: 10, characterIntroductions: 52, strokes: 17, strokeOrderRules: 6, structures: 7, components: 18 },
+} as const
+
+const HSK1_CHECKPOINT_REGISTRATION_LOCK = [
+  { id: 'hsk1-checkpoint-01', order: 1, path: 'checkpoints/checkpoint-01.json' },
+  { id: 'hsk1-checkpoint-02', order: 2, path: 'checkpoints/checkpoint-02.json' },
+  { id: 'hsk1-checkpoint-03', order: 3, path: 'checkpoints/checkpoint-03.json' },
+] as const
+
+const HSK1_CHECKPOINT_BANK_LOCK = [
+  'hsk1-lesson-01\thsk1-lesson-01-checkpoint-question-listening\tLISTENING\thsk1-audio-course-01-03\t10000000-0000-4000-8201-000000000006',
+  'hsk1-lesson-02\thsk1-lesson-02-checkpoint-question-listening\tLISTENING\thsk1-audio-course-02-02\t10000000-0000-4000-8202-000000000003',
+  'hsk1-lesson-03\thsk1-lesson-03-checkpoint-question-listening\tLISTENING\thsk1-audio-course-03-01\t',
+  'hsk1-lesson-04\thsk1-lesson-04-checkpoint-question-listening\tLISTENING\thsk1-audio-course-04-01\t10000000-0000-4000-8204-000000000003',
+  'hsk1-lesson-05\thsk1-lesson-05-checkpoint-question-listening\tLISTENING\thsk1-audio-course-05-01\t10000000-0000-4000-8205-000000000003',
+] as const
+
+const HSK1_CHECKPOINT_THREE_LISTENING_LOCK = [
+  'hsk1-checkpoint-03-question-01\thsk1-lesson-01\thsk1-lesson-01-checkpoint-question-listening\thsk1-audio-course-01-03\t10000000-0000-4000-8201-000000000006',
+  'hsk1-checkpoint-03-question-04\thsk1-lesson-02\thsk1-lesson-02-checkpoint-question-listening\thsk1-audio-course-02-02\t10000000-0000-4000-8202-000000000003',
+  'hsk1-checkpoint-03-question-07\thsk1-lesson-03\thsk1-lesson-03-checkpoint-question-listening\thsk1-audio-course-03-01\t',
+  'hsk1-checkpoint-03-question-10\thsk1-lesson-04\thsk1-lesson-04-checkpoint-question-listening\thsk1-audio-course-04-01\t10000000-0000-4000-8204-000000000003',
+  'hsk1-checkpoint-03-question-13\thsk1-lesson-05\thsk1-lesson-05-checkpoint-question-listening\thsk1-audio-course-05-01\t10000000-0000-4000-8205-000000000003',
+  'hsk1-checkpoint-03-question-26\thsk1-lesson-11\thsk1-lesson-11-question-listening\thsk1-audio-course-11-02\t10000000-0000-4000-8211-000000000003',
+  'hsk1-checkpoint-03-question-29\thsk1-lesson-12\thsk1-lesson-12-question-listening\thsk1-audio-course-12-01\t10000000-0000-4000-8212-000000000005',
+  'hsk1-checkpoint-03-question-32\thsk1-lesson-13\thsk1-lesson-13-question-listening\thsk1-audio-course-13-01\t10000000-0000-4000-8213-000000000003',
+  'hsk1-checkpoint-03-question-35\thsk1-lesson-14\thsk1-lesson-14-question-listening\thsk1-audio-course-14-01\t10000000-0000-4000-8214-000000000003',
+  'hsk1-checkpoint-03-question-38\thsk1-lesson-15\thsk1-lesson-15-question-listening\thsk1-audio-course-15-03\t10000000-0000-4000-8215-000000000009',
+] as const
+
 class CourseValidationError extends Error {
   constructor(errors: string[]) {
     super(errors.join('; '))
@@ -266,6 +343,123 @@ async function verifyExternalSourceRoot(sourceRoot: string, source: SourceManife
   }
 }
 
+function inventoryRows(entries: Array<{ lessonId: string; items: string[] }>) {
+  return entries.map((entry) => `${entry.lessonId}\t${entry.items.join('\0')}`)
+}
+
+function validateSourceInventory(document: CourseDocument, lessons: PrivateLesson[], errors: string[]) {
+  const cards = lessons.flatMap((lesson) => lesson.deck.cards)
+  const completeHsk1 = document.id === 'hsk1' && document.version >= 4
+  if (!completeHsk1) {
+    return { officialVocabularyCount: new Set(cards.map((card) => card.hanzi)).size, outOfLevelVocabularyCount: 0 }
+  }
+  const inventory = document.sourceInventory
+  if (!inventory) {
+    errors.push('complete HSK1 course requires an explicit private source inventory')
+    return { officialVocabularyCount: 0, outOfLevelVocabularyCount: 0 }
+  }
+
+  const checkpointBankRows = lessons.flatMap((lesson) => (lesson.checkpointQuestionBank ?? []).map((question) => [
+    lesson.id,
+    question.id,
+    question.kind,
+    (question.audioAssetIds ?? []).join('\0'),
+    question.sourceCardId ?? '',
+  ].join('\t')))
+  if (JSON.stringify(checkpointBankRows) !== JSON.stringify(HSK1_CHECKPOINT_BANK_LOCK)) {
+    errors.push('checkpoint question bank must match exactly the five reviewed lessons and sources')
+  }
+
+  const actualOutOfLevel = inventory.vocabulary.outOfLevelVocabulary.map((entry) => `${entry.cardId}\t${entry.hanzi}`)
+  if (JSON.stringify(actualOutOfLevel) !== JSON.stringify(HSK1_CONTENT_INVENTORY_LOCK.outOfLevelVocabulary)) {
+    errors.push('out-of-level vocabulary inventory does not match the locked HSK1 source review')
+  }
+  const actualAliases = inventory.vocabulary.canonicalAliases.map((entry) => `${entry.cardId}\t${entry.sourceHanzi}\t${entry.canonicalHanzi}`)
+  if (JSON.stringify(actualAliases) !== JSON.stringify(HSK1_CONTENT_INVENTORY_LOCK.canonicalAliases)) {
+    errors.push('canonical alias inventory does not match the locked HSK1 source review')
+  }
+  for (const field of ['characterIntroductions', 'strokes', 'strokeOrderRules', 'structures', 'components'] as const) {
+    const rows = inventoryRows(inventory.writing[field])
+    if (JSON.stringify(rows) !== JSON.stringify(HSK1_CONTENT_INVENTORY_LOCK.writing[field])) {
+      errors.push(`writing inventory ${field} does not match the locked HSK1 source review`)
+    }
+    const count = inventory.writing[field].reduce((total, entry) => total + entry.items.length, 0)
+    if (count !== HSK1_CONTENT_INVENTORY_LOCK.counts[field]) {
+      errors.push(`writing inventory ${field} must contain exactly ${HSK1_CONTENT_INVENTORY_LOCK.counts[field]} items`)
+    }
+  }
+
+  const cardById = new Map(cards.map((card) => [card.id, card]))
+  const outOfLevelIds = new Set<string>()
+  for (const entry of inventory.vocabulary.outOfLevelVocabulary) {
+    if (outOfLevelIds.has(entry.cardId)) errors.push(`duplicate out-of-level vocabulary card id: ${entry.cardId}`)
+    outOfLevelIds.add(entry.cardId)
+    const card = cardById.get(entry.cardId)
+    if (!card) errors.push(`out-of-level vocabulary inventory references missing card ${entry.cardId}`)
+    else if (card.hanzi !== entry.hanzi) errors.push(`out-of-level vocabulary inventory card ${entry.cardId} does not match source hanzi ${entry.hanzi}`)
+  }
+  const aliasById = new Map<string, string>()
+  for (const entry of inventory.vocabulary.canonicalAliases) {
+    if (aliasById.has(entry.cardId)) errors.push(`duplicate canonical alias card id: ${entry.cardId}`)
+    aliasById.set(entry.cardId, entry.canonicalHanzi)
+    const card = cardById.get(entry.cardId)
+    if (!card) errors.push(`canonical alias inventory references missing card ${entry.cardId}`)
+    else if (card.hanzi !== entry.sourceHanzi) errors.push(`canonical alias inventory card ${entry.cardId} does not match source hanzi ${entry.sourceHanzi}`)
+  }
+  const officialCards = cards.filter((card) => !outOfLevelIds.has(card.id))
+  const officialSourceHanzi = new Set(officialCards.map((card) => card.hanzi))
+  for (const entry of inventory.vocabulary.canonicalAliases) {
+    if (!officialCards.some((card) => card.id !== entry.cardId && card.hanzi === entry.canonicalHanzi)) {
+      errors.push(`canonical alias ${entry.cardId} does not resolve to another official source card for ${entry.canonicalHanzi}`)
+    }
+  }
+  const canonicalVocabulary = new Set<string>()
+  for (const card of officialCards) {
+    const canonicalHanzi = aliasById.get(card.id) ?? card.hanzi
+    if (canonicalVocabulary.has(canonicalHanzi) && !aliasById.has(card.id)) {
+      errors.push(`undeclared duplicate official vocabulary identity: ${card.hanzi}`)
+    }
+    canonicalVocabulary.add(canonicalHanzi)
+  }
+  if (officialSourceHanzi.size < canonicalVocabulary.size) errors.push('canonical vocabulary projection cannot exceed source vocabulary identities')
+  if (canonicalVocabulary.size !== HSK1_CONTENT_INVENTORY_LOCK.counts.officialVocabulary) {
+    errors.push(`official vocabulary inventory must resolve to exactly ${HSK1_CONTENT_INVENTORY_LOCK.counts.officialVocabulary} canonical entries`)
+  }
+  if (outOfLevelIds.size !== HSK1_CONTENT_INVENTORY_LOCK.counts.outOfLevelVocabulary) {
+    errors.push(`out-of-level vocabulary inventory must contain exactly ${HSK1_CONTENT_INVENTORY_LOCK.counts.outOfLevelVocabulary} cards`)
+  }
+  return { officialVocabularyCount: canonicalVocabulary.size, outOfLevelVocabularyCount: outOfLevelIds.size }
+}
+
+function validateAssessmentQuestion(
+  question: PrivateLesson['assessment']['questions'][number],
+  label: string,
+  cards: Set<string>,
+  mediaIds: Set<string>,
+  publicRuntime: Set<string>,
+  ids: Set<string>,
+  referencedMediaIds: Set<string>,
+  errors: string[],
+) {
+  addUnique(ids, question.id, 'question', errors)
+  if ([question.prompt, question.explanation, ...question.options.map((option) => option.text)].some(containsPrivateOrSourcePath)) {
+    errors.push(`${label} must not expose a private or source path`)
+  }
+  const options = new Set<string>()
+  for (const option of question.options) {
+    addUnique(ids, option.id, 'option', errors)
+    options.add(option.id)
+  }
+  if (!options.has(question.correctOptionId)) errors.push(`${label} must have exactly one correct option`)
+  if (question.sourceCardId !== null && !cards.has(question.sourceCardId)) errors.push(`${label} references missing source card ${question.sourceCardId}`)
+  if (question.kind === 'LISTENING' && !question.audioAssetIds?.length) errors.push(`listening ${label} must reference at least one audio asset`)
+  for (const audioId of question.audioAssetIds ?? []) {
+    referencedMediaIds.add(audioId)
+    if (!mediaIds.has(audioId)) errors.push(`${label} references missing audio asset ${audioId}`)
+    else if (!publicRuntime.has(audioId)) errors.push(`${label} audio asset ${audioId} is not a public course-media MP3`)
+  }
+}
+
 function validateLesson(lesson: PrivateLesson, registration: CourseDocument['lessons'][number], media: MediaManifest, ids: Set<string>, referencedMediaIds: Set<string>, errors: string[]) {
   if (lesson.id !== registration.id) errors.push(`lesson file id ${lesson.id} does not match registration ${registration.id}`)
   if (lesson.order !== registration.order) errors.push(`lesson ${lesson.id} order does not match registration`)
@@ -279,21 +473,11 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
   const publicRuntime = new Set(media.assets.filter((asset) => /^course-media\/[a-z0-9][a-z0-9/_-]*\.mp3$/.test(asset.runtimePath)).map((asset) => asset.id))
   const questions = new Set<string>()
   for (const question of lesson.assessment.questions) {
-    addUnique(ids, question.id, 'question', errors)
+    validateAssessmentQuestion(question, `question ${question.id}`, cards, mediaIds, publicRuntime, ids, referencedMediaIds, errors)
     questions.add(question.id)
-    const options = new Set<string>()
-    for (const option of question.options) {
-      addUnique(ids, option.id, 'option', errors)
-      options.add(option.id)
-    }
-    if (!options.has(question.correctOptionId)) errors.push(`question ${question.id} must have exactly one correct option`)
-    if (question.sourceCardId !== null && !cards.has(question.sourceCardId)) errors.push(`question ${question.id} references missing source card ${question.sourceCardId}`)
-    if (question.kind === 'LISTENING' && !question.audioAssetIds?.length) errors.push(`listening question ${question.id} must reference at least one audio asset`)
-    for (const audioId of question.audioAssetIds ?? []) {
-      referencedMediaIds.add(audioId)
-      if (!mediaIds.has(audioId)) errors.push(`question ${question.id} references missing audio asset ${audioId}`)
-      else if (!publicRuntime.has(audioId)) errors.push(`question ${question.id} audio asset ${audioId} is not a public course-media MP3`)
-    }
+  }
+  for (const question of lesson.checkpointQuestionBank ?? []) {
+    validateAssessmentQuestion(question, `checkpoint bank question ${question.id}`, cards, mediaIds, publicRuntime, ids, referencedMediaIds, errors)
   }
   for (const step of lesson.steps) {
     addUnique(ids, step.id, 'step', errors)
@@ -326,7 +510,7 @@ function validateCheckpoint(
   if (expectedLessonOrder.length === checkpoint.lessonIds.length && expectedLessonOrder.some((lessonId, index) => lessonId !== checkpoint.lessonIds[index])) {
     errors.push(`checkpoint ${checkpoint.id} lesson scope must use canonical lesson order`)
   }
-  const cumulativeLessonOrder = registration.order * 5
+  const cumulativeLessonOrder = Math.min(registration.order * 5, 15)
   const cumulativeLessonIds = [...plannedLessons.entries()]
     .filter(([, order]) => order <= cumulativeLessonOrder)
     .sort(([, leftOrder], [, rightOrder]) => leftOrder - rightOrder)
@@ -360,7 +544,10 @@ function validateCheckpoint(
     const sourceReference = `${question.lessonId}\0${question.sourceQuestionId}`
     if (sourceReferences.has(sourceReference)) errors.push(`duplicate checkpoint source question reference: ${question.sourceQuestionId}`)
     sourceReferences.add(sourceReference)
-    const sourceQuestion = lesson?.assessment.questions.find((candidate) => candidate.id === question.sourceQuestionId)
+    const sourceQuestion = [
+      ...(lesson?.assessment.questions ?? []),
+      ...(lesson?.checkpointQuestionBank ?? []),
+    ].find((candidate) => candidate.id === question.sourceQuestionId)
     if (!sourceQuestion) {
       errors.push(`checkpoint question ${question.id} references missing source question ${question.sourceQuestionId}`)
     } else {
@@ -387,25 +574,49 @@ function validateCheckpoint(
     }
     if (!options.has(question.correctOptionId)) errors.push(`checkpoint question ${question.id} must have exactly one correct option`)
     if (question.kind === 'LISTENING' && !question.audioAssetIds?.length) errors.push(`listening checkpoint question ${question.id} must reference at least one audio asset`)
+    if (registration.order === 3 && question.kind === 'LISTENING') {
+      if (question.audioAssetIds?.length !== 1) errors.push(`checkpoint ${checkpoint.id} listening question ${question.id} must use exactly one short source`)
+      else if (!question.audioAssetIds[0]?.startsWith('hsk1-audio-course-')) errors.push(`checkpoint ${checkpoint.id} listening question ${question.id} must use a canonical course dialogue source`)
+    }
     for (const audioId of question.audioAssetIds ?? []) {
       referencedMediaIds.add(audioId)
       if (!mediaIds.has(audioId)) errors.push(`checkpoint question ${question.id} references missing audio asset ${audioId}`)
       else if (!publicRuntime.has(audioId)) errors.push(`checkpoint question ${question.id} audio asset ${audioId} is not a public course-media MP3`)
     }
   }
+  if (checkpoint.id === 'hsk1-checkpoint-03') {
+    const listeningRows = checkpoint.questions
+      .filter((question) => question.kind === 'LISTENING')
+      .map((question) => [question.id, question.lessonId, question.sourceQuestionId, (question.audioAssetIds ?? []).join('\0'), question.sourceCardId ?? ''].join('\t'))
+    if (JSON.stringify(listeningRows) !== JSON.stringify(HSK1_CHECKPOINT_THREE_LISTENING_LOCK)) {
+      errors.push('checkpoint 3 listening provenance must match the ten reviewed source questions and tracks')
+    }
+  }
+  const expectedKindCount = registration.order === 3 ? 10 : 5
   for (const kind of ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING']) {
-    if (kindCounts.get(kind) !== 5) errors.push(`checkpoint ${checkpoint.id} must contain exactly 5 ${kind} questions`)
+    if (kindCounts.get(kind) !== expectedKindCount) errors.push(`checkpoint ${checkpoint.id} must contain exactly ${expectedKindCount} ${kind} questions`)
   }
   const previousCheckpointLessonOrder = (registration.order - 1) * 5
   const currentStageLessonIds = [...plannedLessons.entries()]
     .filter(([, order]) => order > previousCheckpointLessonOrder && order <= cumulativeLessonOrder)
     .sort(([, leftOrder], [, rightOrder]) => leftOrder - rightOrder)
     .map(([lessonId]) => lessonId)
-  for (const lessonId of currentStageLessonIds) {
+  const requiredLessonIds = registration.order === 3 ? checkpoint.lessonIds : currentStageLessonIds
+  for (const lessonId of requiredLessonIds) {
     if ((lessonCounts.get(lessonId) ?? 0) < 2) errors.push(`checkpoint ${checkpoint.id} lesson ${lessonId} must contribute at least two questions`)
   }
-  const currentStageQuestionCount = currentStageLessonIds.reduce((count, lessonId) => count + (lessonCounts.get(lessonId) ?? 0), 0)
-  if (currentStageQuestionCount < 12) errors.push(`checkpoint ${checkpoint.id} must contain at least 12 questions from its current five-lesson stage`)
+  if (registration.order === 3) {
+    for (let firstLessonOrder = 1; firstLessonOrder <= 11; firstLessonOrder += 5) {
+      const stageLessonIds = [...plannedLessons.entries()]
+        .filter(([, order]) => order >= firstLessonOrder && order < firstLessonOrder + 5)
+        .map(([lessonId]) => lessonId)
+      const stageQuestionCount = stageLessonIds.reduce((count, lessonId) => count + (lessonCounts.get(lessonId) ?? 0), 0)
+      if (stageQuestionCount < 10) errors.push(`checkpoint ${checkpoint.id} must contain at least 10 questions from stage ${Math.ceil(firstLessonOrder / 5)}`)
+    }
+  } else {
+    const currentStageQuestionCount = currentStageLessonIds.reduce((count, lessonId) => count + (lessonCounts.get(lessonId) ?? 0), 0)
+    if (currentStageQuestionCount < 12) errors.push(`checkpoint ${checkpoint.id} must contain at least 12 questions from its current five-lesson stage`)
+  }
 }
 
 function containsPrivateOrSourcePath(value: string) {
@@ -436,6 +647,13 @@ async function validateCourse(root: string, courseId: string, options: Validatio
   if (!document || !media || sourceFile.status === 'invalid' || (!source && !attestation)) throw new CourseValidationError(errors)
   if (source) validateSourceManifest(courseId, source, media, errors)
   if (attestation) await validateCourseContentAttestation(courseRoot, courseId, document, attestation, errors)
+  if (
+    document.id === 'hsk1'
+    && document.version >= 4
+    && JSON.stringify(document.checkpoints) !== JSON.stringify(HSK1_CHECKPOINT_REGISTRATION_LOCK)
+  ) {
+    errors.push('complete HSK1 course must register exactly checkpoints 01, 02, and 03')
+  }
   const ids = new Set<string>()
   addUnique(ids, document.id, 'course', errors)
   if (document.id !== courseId) errors.push(`course id ${document.id} does not match directory ${courseId}`)
@@ -475,6 +693,7 @@ async function validateCourse(root: string, courseId: string, options: Validatio
     validateLesson(lesson, registration, media, ids, referencedMediaIds, errors)
     lessons.push(lesson)
   }
+  const vocabularyCounts = validateSourceInventory(document, lessons, errors)
   const runtimeMediaRoot = resolve(contentRoot, '..', '..', 'apps', 'web', 'public', 'course-media')
   for (const asset of media.assets) {
     const sourcePath = mediaAssetPath(courseRoot, runtimeMediaRoot, asset.sourcePath, `source audio asset ${asset.id}`, errors)
@@ -504,8 +723,12 @@ async function validateCourse(root: string, courseId: string, options: Validatio
   for (const asset of media.assets) if (!referencedMediaIds.has(asset.id)) errors.push(`media asset ${asset.id} is not referenced by course content`)
   if (source && options.sourceRoot) await verifyExternalSourceRoot(options.sourceRoot, source, errors)
   if (errors.length) throw new CourseValidationError(errors)
-  const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, stages: document.stages.map((stage) => ({ ...stage, lessons: [...stage.lessons].sort((left, right) => left.order - right.order) })).sort((left, right) => left.order - right.order), lessons: lessons.sort((a, b) => a.order - b.order), checkpoints: checkpoints.sort((a, b) => a.order - b.order), audio: media.assets.map(({ id, runtimePath }) => ({ id, runtimePath })) }
-  return { course, report: { courseId: course.id, lessonCount: lessons.length, checkpointCount: document.checkpoints.length, sourceAudioCount: media.assets.filter((asset) => asset.sourcePath.length > 0).length, runtimeAudioCount: media.assets.filter((asset) => asset.runtimePath.length > 0).length, sourceAggregateSha256: source?.aggregateSha256 ?? attestation?.sourceAggregateSha256 ?? HSK1_SOURCE_LOCK.aggregateSha256, sourceVerificationSnapshotSha256: source?.verificationSnapshot.sha256 ?? attestation?.sourceVerificationSnapshotSha256 ?? HSK1_SOURCE_LOCK.verificationSnapshotSha256 } }
+  const projectedLessons = lessons
+    .sort((a, b) => a.order - b.order)
+    .map(({ checkpointQuestionBank: _privateCheckpointQuestionBank, ...lesson }) => lesson)
+  const introAudioCount = media.assets.filter((asset) => asset.id === 'hsk1-audio-course-intro').length
+  const course: PrivateCourse = { id: document.id, version: document.version, title: document.title, completionLessonId: document.completionLessonId, stages: document.stages.map((stage) => ({ ...stage, lessons: [...stage.lessons].sort((left, right) => left.order - right.order) })).sort((left, right) => left.order - right.order), lessons: projectedLessons, checkpoints: checkpoints.sort((a, b) => a.order - b.order), audio: media.assets.map(({ id, runtimePath }) => ({ id, runtimePath })) }
+  return { course, report: { courseId: course.id, lessonCount: lessons.length, checkpointCount: document.checkpoints.length, officialVocabularyCount: vocabularyCounts.officialVocabularyCount, outOfLevelVocabularyCount: vocabularyCounts.outOfLevelVocabularyCount, lessonAudioCount: media.assets.length - introAudioCount, introAudioCount, sourceAudioCount: media.assets.filter((asset) => asset.sourcePath.length > 0).length, runtimeAudioCount: media.assets.filter((asset) => asset.runtimePath.length > 0).length, sourceAggregateSha256: source?.aggregateSha256 ?? attestation?.sourceAggregateSha256 ?? HSK1_SOURCE_LOCK.aggregateSha256, sourceVerificationSnapshotSha256: source?.verificationSnapshot.sha256 ?? attestation?.sourceVerificationSnapshotSha256 ?? HSK1_SOURCE_LOCK.verificationSnapshotSha256 } }
 }
 
 export async function loadCourse(root: string, courseId: string): Promise<PrivateCourse> {

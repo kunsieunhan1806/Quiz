@@ -77,5 +77,8 @@
       { "id": "hsk1-lesson-01-question-vocabulary", "kind": "VOCABULARY", "prompt": "Từ nào nghĩa là “các bạn”?", "options": [{ "id": "hsk1-lesson-01-option-vocabulary-a", "text": "你们" }, { "id": "hsk1-lesson-01-option-vocabulary-b", "text": "您好" }, { "id": "hsk1-lesson-01-option-vocabulary-c", "text": "对不起" }], "correctOptionId": "hsk1-lesson-01-option-vocabulary-a", "explanation": "你们 là đại từ ngôi thứ hai số nhiều.", "sourceCardId": "10000000-0000-4000-8201-000000000004" },
       { "id": "hsk1-lesson-01-question-grammar", "kind": "GRAMMAR", "prompt": "Cách đọc tự nhiên của 你好 là gì?", "options": [{ "id": "hsk1-lesson-01-option-grammar-a", "text": "ní hǎo" }, { "id": "hsk1-lesson-01-option-grammar-b", "text": "nǐ hǎo" }, { "id": "hsk1-lesson-01-option-grammar-c", "text": "nì hào" }], "correctOptionId": "hsk1-lesson-01-option-grammar-a", "explanation": "Hai thanh 3 liên tiếp làm âm tiết đầu được đọc thành thanh 2; chính tả pinyin vẫn là nǐ hǎo.", "sourceCardId": "10000000-0000-4000-8201-000000000001" }
     ]
-  }
+  },
+  "checkpointQuestionBank": [
+    { "id": "hsk1-lesson-01-checkpoint-question-listening", "kind": "LISTENING", "prompt": "Nghe hội thoại. Người nghe đáp lại lời xin lỗi như thế nào?", "audioAssetIds": ["hsk1-audio-course-01-03"], "options": [{ "id": "hsk1-lesson-01-checkpoint-option-listening-a", "text": "没关系！" }, { "id": "hsk1-lesson-01-checkpoint-option-listening-b", "text": "你们好！" }, { "id": "hsk1-lesson-01-checkpoint-option-listening-c", "text": "谢谢你！" }], "correctOptionId": "hsk1-lesson-01-checkpoint-option-listening-a", "explanation": "Trong hội thoại 01-03, 没关系 là lời đáp trực tiếp sau 对不起.", "sourceCardId": "10000000-0000-4000-8201-000000000006" }
+  ]
 }

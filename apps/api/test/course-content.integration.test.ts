@@ -116,13 +116,21 @@ describe('course content API', () => {
         questionCount: 20, kinds: ['LISTENING', 'READING', 'VOCABULARY', 'GRAMMAR'],
       }, {
         id: 'hsk1-checkpoint-02', order: 2,
+      }, {
+        id: 'hsk1-checkpoint-03', order: 3,
       }],
     })
-    expect(detail.checkpoints).toHaveLength(2)
+    expect(detail.checkpoints).toHaveLength(3)
     expect(detail.checkpoints[1]).toMatchObject({
       id: 'hsk1-checkpoint-02', order: 2,
       lessonIds: Array.from({ length: 10 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`),
       questionCount: 20,
+      kinds: ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING'],
+    })
+    expect(detail.checkpoints[2]).toMatchObject({
+      id: 'hsk1-checkpoint-03', order: 3,
+      lessonIds: Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`),
+      questionCount: 40,
       kinds: ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING'],
     })
     for (const checkpoint of detail.checkpoints) expect(checkpoint).not.toHaveProperty('questions')

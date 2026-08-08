@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { cp, mkdtemp, mkdir, readFile, rm, symlink, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { afterEach, describe, expect, it } from 'vitest'
@@ -195,6 +195,18 @@ async function createFixture({ invalid = false, corruptRuntime = false, checkpoi
   return root
 }
 
+async function cloneProductionCourseFixture() {
+  const workspace = await mkdtemp(join(tmpdir(), 'hanzi-production-course-'))
+  fixtureRoots.push(workspace)
+  const root = join(workspace, 'content', 'courses')
+  await mkdir(root, { recursive: true })
+  await cp(join(import.meta.dirname, '../../../content/courses/hsk1'), join(root, 'hsk1'), { recursive: true })
+  const runtimeMediaParent = join(workspace, 'apps', 'web', 'public')
+  await mkdir(runtimeMediaParent, { recursive: true })
+  await symlink(join(import.meta.dirname, '../../../apps/web/public/course-media'), join(runtimeMediaParent, 'course-media'), 'junction')
+  return root
+}
+
 afterEach(async () => {
   await Promise.all(fixtureRoots.splice(0).map((root) => rm(root, { recursive: true, force: true })))
 })
@@ -226,6 +238,137 @@ describe('course content loader', () => {
       '现在几点', '明天天气怎么样', '他在学做中国菜呢', '她买了不少衣服', '我是坐飞机来的',
     ])
     expect(course.lessons.map((lesson) => (lesson as typeof lesson & { version?: number }).version)).toEqual(Array(15).fill(1))
+  })
+
+  it('declares the exact private source-grounded vocabulary and writing inventories', async () => {
+    const courseRoot = join(import.meta.dirname, '../../../content/courses/hsk1')
+    const document = JSON.parse(await readFile(join(courseRoot, 'course.json'), 'utf8')) as Record<string, unknown>
+
+    expect(document.sourceInventory).toEqual({
+      vocabulary: {
+        outOfLevelVocabulary: [
+          { cardId: '10000000-0000-4000-8201-000000000003', hanzi: '您' },
+          { cardId: '10000000-0000-4000-8205-000000000003', hanzi: '口' },
+          { cardId: '10000000-0000-4000-8206-000000000006', hanzi: '好吃' },
+          { cardId: '10000000-0000-4000-8207-000000000002', hanzi: '问' },
+          { cardId: '10000000-0000-4000-8212-000000000009', hanzi: '身体' },
+          { cardId: '10000000-0000-4000-8213-000000000002', hanzi: '也' },
+          { cardId: '10000000-0000-4000-8213-000000000008', hanzi: '给' },
+          { cardId: '10000000-0000-4000-8213-000000000010', hanzi: '吧' },
+          { cardId: '10000000-0000-4000-8214-000000000013', hanzi: '啊' },
+          { cardId: '10000000-0000-4000-8215-000000000006', hanzi: '一起' },
+        ],
+        canonicalAliases: [
+          { cardId: '10000000-0000-4000-8209-000000000008', sourceHanzi: '在', canonicalHanzi: '在' },
+          { cardId: '10000000-0000-4000-8209-000000000009', sourceHanzi: '哪儿', canonicalHanzi: '哪儿' },
+          { cardId: '10000000-0000-4000-8210-000000000009', sourceHanzi: '这儿', canonicalHanzi: '这' },
+        ],
+      },
+      writing: {
+        characterIntroductions: [
+          { lessonId: 'hsk1-lesson-01', items: ['一', '二', '三', '十', '八', '六'] },
+          { lessonId: 'hsk1-lesson-02', items: ['口', '见', '山', '小', '不'] },
+          { lessonId: 'hsk1-lesson-03', items: ['月', '心', '中', '人'] },
+          { lessonId: 'hsk1-lesson-04', items: ['七', '儿', '几', '九'] },
+          { lessonId: 'hsk1-lesson-05', items: ['水', '女', '了', '大'] },
+          { lessonId: 'hsk1-lesson-06', items: ['东', '我', '西'] },
+          { lessonId: 'hsk1-lesson-07', items: ['四', '五', '书'] },
+          { lessonId: 'hsk1-lesson-08', items: ['少', '个'] },
+          { lessonId: 'hsk1-lesson-09', items: ['在', '子', '工'] },
+          { lessonId: 'hsk1-lesson-10', items: ['上', '下', '本', '来'] },
+          { lessonId: 'hsk1-lesson-11', items: ['午', '电'] },
+          { lessonId: 'hsk1-lesson-12', items: ['天', '气', '雨'] },
+          { lessonId: 'hsk1-lesson-13', items: ['日', '目', '习'] },
+          { lessonId: 'hsk1-lesson-14', items: ['开', '车', '回'] },
+          { lessonId: 'hsk1-lesson-15', items: ['年', '出', '飞'] },
+        ],
+        strokes: [
+          { lessonId: 'hsk1-lesson-01', items: ['横', '竖', '撇', '点', '捺'] },
+          { lessonId: 'hsk1-lesson-02', items: ['横折', '竖折', '竖钩'] },
+          { lessonId: 'hsk1-lesson-03', items: ['横折钩', '卧钩'] },
+          { lessonId: 'hsk1-lesson-04', items: ['竖弯钩', '横折弯钩'] },
+          { lessonId: 'hsk1-lesson-05', items: ['横撇', '撇点'] },
+          { lessonId: 'hsk1-lesson-06', items: ['撇折', '斜钩', '提'] },
+        ],
+        strokeOrderRules: [
+          { lessonId: 'hsk1-lesson-03', items: ['先横后竖', '先撇后捺'] },
+          { lessonId: 'hsk1-lesson-04', items: ['从上到下', '从左到右'] },
+          { lessonId: 'hsk1-lesson-05', items: ['先外后内', '先中间后两边'] },
+        ],
+        structures: [
+          { lessonId: 'hsk1-lesson-06', items: ['独体结构'] },
+          { lessonId: 'hsk1-lesson-07', items: ['左右结构', '左中右结构'] },
+          { lessonId: 'hsk1-lesson-08', items: ['上下结构', '上中下结构'] },
+          { lessonId: 'hsk1-lesson-09', items: ['半包围结构'] },
+          { lessonId: 'hsk1-lesson-10', items: ['全包围结构'] },
+        ],
+        components: [
+          { lessonId: 'hsk1-lesson-07', items: ['氵', '讠'] },
+          { lessonId: 'hsk1-lesson-08', items: ['钅', '口'] },
+          { lessonId: 'hsk1-lesson-09', items: ['辶', '门'] },
+          { lessonId: 'hsk1-lesson-10', items: ['囗', '木'] },
+          { lessonId: 'hsk1-lesson-11', items: ['阝', '亻'] },
+          { lessonId: 'hsk1-lesson-12', items: ['女', '夂'] },
+          { lessonId: 'hsk1-lesson-13', items: ['日', '目'] },
+          { lessonId: 'hsk1-lesson-14', items: ['月', '扌'] },
+          { lessonId: 'hsk1-lesson-15', items: ['艹', '宀'] },
+        ],
+      },
+    })
+
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    expect(course).not.toHaveProperty('sourceInventory')
+  })
+
+  it('fails closed when complete-course vocabulary or writing provenance drifts', async () => {
+    const workspace = await mkdtemp(join(tmpdir(), 'hanzi-course-inventory-'))
+    fixtureRoots.push(workspace)
+    const fixtureRoot = join(workspace, 'content', 'courses')
+    const sourceCourseRoot = join(import.meta.dirname, '../../../content/courses/hsk1')
+    const fixtureCourseRoot = join(fixtureRoot, 'hsk1')
+    await mkdir(fixtureRoot, { recursive: true })
+    await cp(sourceCourseRoot, fixtureCourseRoot, { recursive: true })
+    const coursePath = join(fixtureCourseRoot, 'course.json')
+    const pristine = JSON.parse(await readFile(coursePath, 'utf8')) as {
+      sourceInventory: {
+        vocabulary: { outOfLevelVocabulary: unknown[]; canonicalAliases: Array<{ canonicalHanzi: string }> }
+        writing: { characterIntroductions: Array<{ items: string[] }> }
+      }
+    }
+    const cases: Array<[string, (document: typeof pristine) => void]> = [
+      ['out-of-level vocabulary inventory', (document) => { document.sourceInventory.vocabulary.outOfLevelVocabulary.pop() }],
+      ['out-of-level vocabulary inventory', (document) => { document.sourceInventory.vocabulary.outOfLevelVocabulary.push({ cardId: 'missing-extra-card', hanzi: '外' }) }],
+      ['out-of-level vocabulary inventory', (document) => { (document.sourceInventory.vocabulary.outOfLevelVocabulary[0] as { hanzi: string }).hanzi = '你' }],
+      ['out-of-level vocabulary inventory', (document) => { (document.sourceInventory.vocabulary.outOfLevelVocabulary[0] as { cardId: string }).cardId = 'missing-out-of-level-card' }],
+      ['canonical alias inventory', (document) => { document.sourceInventory.vocabulary.canonicalAliases[2]!.canonicalHanzi = '这儿' }],
+      ['writing inventory', (document) => { document.sourceInventory.writing.characterIntroductions[0]!.items.reverse() }],
+      ['writing inventory', (document) => { document.sourceInventory.writing.characterIntroductions[0]!.items.pop() }],
+      ['writing inventory', (document) => { (document.sourceInventory.writing.characterIntroductions[0] as { lessonId: string }).lessonId = 'hsk1-lesson-99' }],
+    ]
+
+    for (const [label, mutate] of cases) {
+      const document = structuredClone(pristine)
+      mutate(document)
+      await writeJson(coursePath, document)
+      await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(new RegExp(label, 'i'))
+    }
+
+    const missingInventory = structuredClone(pristine) as unknown as Record<string, unknown>
+    delete missingInventory.sourceInventory
+    await writeJson(coursePath, missingInventory)
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/requires an explicit private source inventory/i)
+
+    const duplicateWritingItem = structuredClone(pristine)
+    duplicateWritingItem.sourceInventory.writing.characterIntroductions[0]!.items.push('一')
+    await writeJson(coursePath, duplicateWritingItem)
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/sourceInventory.*characterIntroductions/i)
+
+    await writeJson(coursePath, pristine)
+    const lessonTwoPath = join(fixtureCourseRoot, 'lessons', '02-xie-xie-ni.json')
+    const lessonTwo = JSON.parse(await readFile(lessonTwoPath, 'utf8')) as { deck: { cards: Array<{ hanzi: string }> } }
+    lessonTwo.deck.cards[0]!.hanzi = '你'
+    await writeJson(lessonTwoPath, lessonTwo)
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/undeclared duplicate official vocabulary identity: 你/i)
   })
 
   it('loads Lessons 11–15 with exact titles, six-step progression, writing, grammar, and deterministic IDs', async () => {
@@ -410,14 +553,170 @@ describe('course content loader', () => {
     expect(course).not.toHaveProperty('aggregateSha256')
   })
 
-  it('loads both production checkpoints with exact cumulative scope and scored-kind distribution', async () => {
+  it('keeps the dedicated checkpoint listening bank private and outside normal lesson assessments', async () => {
+    const courseRoot = join(import.meta.dirname, '../../../content/courses/hsk1')
+    const expectedTracks = ['01-03', '02-02', '03-01', '04-01', '05-01']
+
+    for (const [index, track] of expectedTracks.entries()) {
+      const order = index + 1
+      const registration = (JSON.parse(await readFile(join(courseRoot, 'course.json'), 'utf8')) as {
+        lessons: Array<{ order: number; path: string }>
+      }).lessons.find((lesson) => lesson.order === order)!
+      const lesson = JSON.parse(await readFile(join(courseRoot, registration.path), 'utf8')) as {
+        checkpointQuestionBank?: Array<{ id: string; kind: string; audioAssetIds?: string[] }>
+        assessment: { questions: Array<{ id: string }> }
+        steps: Array<{ type: string; questionIds?: string[] }>
+      }
+      expect(lesson.checkpointQuestionBank).toEqual([
+        expect.objectContaining({
+          id: `hsk1-lesson-${String(order).padStart(2, '0')}-checkpoint-question-listening`,
+          kind: 'LISTENING',
+          audioAssetIds: [`hsk1-audio-course-${track}`],
+        }),
+      ])
+      expect(lesson.assessment.questions).toHaveLength(4)
+      expect(lesson.steps.find((step) => step.type === 'ASSESSMENT')?.questionIds)
+        .toEqual(lesson.assessment.questions.map((question) => question.id))
+      expect(lesson.assessment.questions.some((question) => question.id.includes('checkpoint-question'))).toBe(false)
+    }
+
+    const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
+    expect(course.lessons.slice(0, 5).every((lesson) => !Object.hasOwn(lesson, 'checkpointQuestionBank'))).toBe(true)
+  })
+
+  it('fails closed for invalid private checkpoint-bank IDs, card/audio references, and paths', async () => {
+    const cases: Array<{
+      mutate: (question: Record<string, unknown>) => void
+      expected: RegExp
+    }> = [
+      {
+        mutate: (question) => { question.id = 'hsk1-lesson-01-question-01' },
+        expected: /duplicate question id: hsk1-lesson-01-question-01/i,
+      },
+      {
+        mutate: (question) => { question.sourceCardId = 'missing-bank-card' },
+        expected: /checkpoint bank question .* references missing source card missing-bank-card/i,
+      },
+      {
+        mutate: (question) => { question.audioAssetIds = ['missing-bank-track'] },
+        expected: /checkpoint bank question .* references missing audio asset missing-bank-track/i,
+      },
+      {
+        mutate: (question) => { question.prompt = 'Read E:\\private\\HSK1\\source.pdf page 14' },
+        expected: /checkpoint bank question .* must not expose a private or source path/i,
+      },
+    ]
+
+    for (const testCase of cases) {
+      const fixtureRoot = await createFixture()
+      const lessonPath = join(fixtureRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+      const lesson = JSON.parse(await readFile(lessonPath, 'utf8')) as Record<string, unknown>
+      const question: Record<string, unknown> = {
+        id: 'hsk1-lesson-01-checkpoint-question-listening',
+        kind: 'LISTENING',
+        prompt: 'Nghe hội thoại rồi chọn câu trả lời.',
+        audioAssetIds: ['hsk1-audio-01'],
+        options: [
+          { id: 'hsk1-lesson-01-checkpoint-option-a', text: 'A' },
+          { id: 'hsk1-lesson-01-checkpoint-option-b', text: 'B' },
+        ],
+        correctOptionId: 'hsk1-lesson-01-checkpoint-option-a',
+        explanation: 'A is grounded in the dialogue.',
+        sourceCardId: 'hsk1-lesson-01-card-01',
+      }
+      testCase.mutate(question)
+      lesson.checkpointQuestionBank = [question]
+      await writeJson(lessonPath, lesson)
+
+      await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(testCase.expected)
+    }
+  })
+
+  it('locks the exact three complete-HSK1 checkpoint registrations', async () => {
+    const extraRoot = await cloneProductionCourseFixture()
+    const extraCourseRoot = join(extraRoot, 'hsk1')
+    const extraCoursePath = join(extraCourseRoot, 'course.json')
+    const extraCourse = JSON.parse(await readFile(extraCoursePath, 'utf8')) as {
+      checkpoints: Array<{ id: string; order: number; path: string }>
+    }
+    extraCourse.checkpoints.push({ id: 'hsk1-checkpoint-04', order: 4, path: 'checkpoints/checkpoint-04.json' })
+    await writeJson(extraCoursePath, extraCourse)
+    const checkpointFour = JSON.parse((await readFile(join(extraCourseRoot, 'checkpoints', 'checkpoint-02.json'), 'utf8'))
+      .replaceAll('hsk1-checkpoint-02', 'hsk1-checkpoint-04')) as { id: string; order: number; lessonIds: string[] }
+    checkpointFour.order = 4
+    checkpointFour.lessonIds = Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`)
+    await writeJson(join(extraCourseRoot, 'checkpoints', 'checkpoint-04.json'), checkpointFour)
+    await expect(loadCourse(extraRoot, 'hsk1')).rejects.toThrow(/must register exactly checkpoints 01, 02, and 03/i)
+
+    const renamedRoot = await cloneProductionCourseFixture()
+    const renamedCourseRoot = join(renamedRoot, 'hsk1')
+    const renamedCoursePath = join(renamedCourseRoot, 'course.json')
+    const renamedCourse = JSON.parse(await readFile(renamedCoursePath, 'utf8')) as {
+      checkpoints: Array<{ id: string; order: number; path: string }>
+    }
+    renamedCourse.checkpoints[2] = { id: 'hsk1-capstone-03', order: 3, path: 'checkpoints/capstone-03.json' }
+    await writeJson(renamedCoursePath, renamedCourse)
+    const renamedCheckpoint = JSON.parse(await readFile(join(renamedCourseRoot, 'checkpoints', 'checkpoint-03.json'), 'utf8')) as { id: string }
+    renamedCheckpoint.id = 'hsk1-capstone-03'
+    await writeJson(join(renamedCourseRoot, 'checkpoints', 'capstone-03.json'), renamedCheckpoint)
+    await expect(loadCourse(renamedRoot, 'hsk1')).rejects.toThrow(/must register exactly checkpoints 01, 02, and 03/i)
+  })
+
+  it('locks the five reviewed bank questions and ten Checkpoint 3 listening sources', async () => {
+    const extraBankRoot = await cloneProductionCourseFixture()
+    const extraBankLessonPath = join(extraBankRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+    const extraBankLesson = JSON.parse(await readFile(extraBankLessonPath, 'utf8')) as {
+      checkpointQuestionBank: Array<Record<string, unknown> & { id: string; options: Array<{ id: string }> }>
+    }
+    const extraQuestion = structuredClone(extraBankLesson.checkpointQuestionBank[0]!)
+    extraQuestion.id = 'hsk1-lesson-01-checkpoint-question-extra'
+    extraQuestion.options = extraQuestion.options.map((option) => ({ ...option, id: option.id.replace('listening', 'extra') }))
+    extraQuestion.correctOptionId = String(extraQuestion.correctOptionId).replace('listening', 'extra')
+    extraBankLesson.checkpointQuestionBank.push(extraQuestion)
+    await writeJson(extraBankLessonPath, extraBankLesson)
+    await expect(loadCourse(extraBankRoot, 'hsk1')).rejects.toThrow(/checkpoint question bank must match exactly the five reviewed lessons and sources/i)
+
+    const misplacedRoot = await cloneProductionCourseFixture()
+    const misplacedLessonPath = join(misplacedRoot, 'hsk1', 'lessons', '06-wo-hui-shuo-hanyu.json')
+    const misplacedLesson = JSON.parse(await readFile(misplacedLessonPath, 'utf8')) as {
+      assessment: { questions: Array<Record<string, unknown> & { id: string; options: Array<{ id: string }> }> }
+      checkpointQuestionBank?: unknown[]
+    }
+    const misplacedQuestion = structuredClone(misplacedLesson.assessment.questions.find((question) => question.id.endsWith('listening'))!)
+    misplacedQuestion.id = 'hsk1-lesson-06-checkpoint-question-listening'
+    misplacedQuestion.options = misplacedQuestion.options.map((option) => ({ ...option, id: option.id.replace('option-listening', 'checkpoint-option-listening') }))
+    misplacedQuestion.correctOptionId = String(misplacedQuestion.correctOptionId).replace('option-listening', 'checkpoint-option-listening')
+    misplacedLesson.checkpointQuestionBank = [misplacedQuestion]
+    await writeJson(misplacedLessonPath, misplacedLesson)
+    await expect(loadCourse(misplacedRoot, 'hsk1')).rejects.toThrow(/checkpoint question bank must match exactly the five reviewed lessons and sources/i)
+
+    const driftRoot = await cloneProductionCourseFixture()
+    const driftLessonPath = join(driftRoot, 'hsk1', 'lessons', '01-ni-hao.json')
+    const driftLesson = JSON.parse(await readFile(driftLessonPath, 'utf8')) as {
+      checkpointQuestionBank: Array<{ audioAssetIds: string[] }>
+    }
+    driftLesson.checkpointQuestionBank[0]!.audioAssetIds = ['hsk1-audio-course-intro']
+    await writeJson(driftLessonPath, driftLesson)
+    const driftCheckpointPath = join(driftRoot, 'hsk1', 'checkpoints', 'checkpoint-03.json')
+    const driftCheckpoint = JSON.parse(await readFile(driftCheckpointPath, 'utf8')) as {
+      questions: Array<{ sourceQuestionId: string; audioAssetIds?: string[] }>
+    }
+    driftCheckpoint.questions.find((question) => question.sourceQuestionId === 'hsk1-lesson-01-checkpoint-question-listening')!.audioAssetIds = ['hsk1-audio-course-intro']
+    await writeJson(driftCheckpointPath, driftCheckpoint)
+    await expect(loadCourse(driftRoot, 'hsk1')).rejects.toThrow(/checkpoint 3 listening provenance must match the ten reviewed source questions and tracks/i)
+  })
+
+  it('loads all three production checkpoints with exact cumulative scope and scored-kind distribution', async () => {
+    const checkpointRoot = join(import.meta.dirname, '../../../content/courses/hsk1/checkpoints')
+    expect(sha256(await readFile(join(checkpointRoot, 'checkpoint-01.json'), 'utf8'))).toBe('66c7ade622ae7e826cfc515e8d77d9bd69286a5a921582491a9379518d55aebc')
+    expect(sha256(await readFile(join(checkpointRoot, 'checkpoint-02.json'), 'utf8'))).toBe('973d2b34ca7a0e5ff44fd035aa7e37a8a2a600ab4b7eca6536d2679ca5921f9d')
     const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
     const checkpoint = course.checkpoints[0] as unknown as {
       id: string; order: number; lessonIds: string[]
       questions: Array<{ id: string; lessonId: string; kind: string }>
     }
 
-    expect(course.checkpoints).toHaveLength(2)
+    expect(course.checkpoints).toHaveLength(3)
     expect(checkpoint).toMatchObject({
       id: 'hsk1-checkpoint-01', order: 1,
       lessonIds: ['hsk1-lesson-01', 'hsk1-lesson-02', 'hsk1-lesson-03', 'hsk1-lesson-04', 'hsk1-lesson-05'],
@@ -447,6 +746,39 @@ describe('course content loader', () => {
     for (const lessonId of currentStageLessonIds) {
       expect(checkpointTwo.questions.filter((question) => question.lessonId === lessonId).length).toBeGreaterThanOrEqual(2)
     }
+
+    const checkpointThree = course.checkpoints[2] as unknown as typeof checkpoint
+    expect(checkpointThree).toMatchObject({
+      id: 'hsk1-checkpoint-03', order: 3,
+      lessonIds: Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`),
+    })
+    expect(checkpointThree.questions).toHaveLength(40)
+    expect(checkpointThree.questions.reduce<Record<string, number>>((counts, question) => {
+      counts[question.kind] = (counts[question.kind] ?? 0) + 1
+      return counts
+    }, {})).toEqual({ LISTENING: 10, READING: 10, VOCABULARY: 10, GRAMMAR: 10 })
+    for (const lessonId of checkpointThree.lessonIds) {
+      expect(checkpointThree.questions.filter((question) => question.lessonId === lessonId).length).toBeGreaterThanOrEqual(2)
+    }
+    for (const stageLessonIds of [checkpointThree.lessonIds.slice(0, 5), checkpointThree.lessonIds.slice(5, 10), checkpointThree.lessonIds.slice(10)]) {
+      expect(checkpointThree.questions.filter((question) => stageLessonIds.includes(question.lessonId)).length).toBeGreaterThanOrEqual(10)
+    }
+    const productionDocument = JSON.parse(await readFile(join(import.meta.dirname, '../../../content/courses/hsk1/course.json'), 'utf8')) as {
+      lessons: Array<{ id: string; path: string }>
+    }
+    const rawQuestionsByLessonId = new Map(await Promise.all(productionDocument.lessons.map(async (registration) => {
+      const rawLesson = JSON.parse(await readFile(join(import.meta.dirname, '../../../content/courses/hsk1', registration.path), 'utf8')) as {
+        assessment: { questions: Array<{ id: string; audioAssetIds?: string[] }> }
+        checkpointQuestionBank?: Array<{ id: string; audioAssetIds?: string[] }>
+      }
+      return [registration.id, [...rawLesson.assessment.questions, ...(rawLesson.checkpointQuestionBank ?? [])]] as const
+    })))
+    expect(checkpointThree.questions.filter((question) => question.kind === 'LISTENING').every((question) => {
+      const sourceQuestionId = (question as typeof question & { sourceQuestionId: string }).sourceQuestionId
+      const source = rawQuestionsByLessonId.get(question.lessonId)
+        ?.find((candidate) => candidate.id === sourceQuestionId)
+      return source?.audioAssetIds?.length === 1
+    })).toBe(true)
   })
 
   it('fails closed for checkpoint registration drift and duplicate question IDs', async () => {
@@ -766,12 +1098,22 @@ describe('course content loader', () => {
     await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/SHA-256 mismatch.*runtime/i)
   })
 
-  it('reports validated lesson, checkpoint, source audio, and runtime audio counts', async () => {
+  it('reports validated vocabulary, lesson, checkpoint, and audio counts', async () => {
     const fixtureRoot = await createFixture()
     await expect(validateCourseRoot(fixtureRoot)).resolves.toEqual({
       courseId: 'hsk1', lessonCount: 1, checkpointCount: 0, sourceAudioCount: 1, runtimeAudioCount: 1,
+      officialVocabularyCount: 1, outOfLevelVocabularyCount: 0, lessonAudioCount: 1, introAudioCount: 0,
       sourceAggregateSha256: 'e3c3e315cd688defe71c5f62a43cdd462fb92e3a79a6d97468875db5592a47ca',
       sourceVerificationSnapshotSha256: '722f9808cd1fe1643c34e43ecdddbbdbbdf86824e27132f74dd5c8f62525ed55',
+    })
+  })
+
+  it('reports the exact complete production HSK 1 invariants', async () => {
+    await expect(validateCourseRoot(join(import.meta.dirname, '../../../content/courses'))).resolves.toMatchObject({
+      courseId: 'hsk1', lessonCount: 15, checkpointCount: 3,
+      officialVocabularyCount: 150, outOfLevelVocabularyCount: 10,
+      lessonAudioCount: 121, introAudioCount: 1,
+      sourceAudioCount: 122, runtimeAudioCount: 122,
     })
   })
 

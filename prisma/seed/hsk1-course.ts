@@ -3,7 +3,7 @@ import { resolve } from 'node:path'
 
 export const OFFICIAL_LESSON_ONE_DECK_ID = '10000000-0000-4000-8101-000000000001'
 
-const HSK1_LESSON_CARD_COUNTS = [6, 4, 9, 10, 10, 12, 12, 15, 14, 12] as const
+const HSK1_LESSON_CARD_COUNTS = [6, 4, 9, 10, 10, 12, 12, 15, 14, 12, 11, 13, 10, 16, 9] as const
 const OFFICIAL_LESSON_ONE_CARDS = [
   { id: '10000000-0000-4000-8201-000000000001', hanzi: '你' },
   { id: '10000000-0000-4000-8201-000000000002', hanzi: '好' },
@@ -50,7 +50,7 @@ export function validateOfficialLessonOneDeck(seed: OfficialDeckSeed): void {
 
 export function validateOfficialCourseDeckSeeds(seeds: readonly OfficialDeckSeed[]): void {
   if (seeds.length !== HSK1_LESSON_CARD_COUNTS.length) {
-    throw new Error('HSK 1 must contain exactly ten official lesson decks')
+    throw new Error(`HSK 1 must contain exactly ${HSK1_LESSON_CARD_COUNTS.length} official lesson decks`)
   }
   for (const [index, seed] of seeds.entries()) {
     validateOfficialLessonDeck(seed, index + 1)

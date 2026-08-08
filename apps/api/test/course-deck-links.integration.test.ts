@@ -51,13 +51,13 @@ describe('official HSK 1 course deck links', () => {
     }
   })
 
-  it('produces a byte-stable ten-lesson official deck snapshot across two seed runs', async () => {
+  it('produces a byte-stable fifteen-lesson official deck snapshot across two seed runs', async () => {
     const deckIds = (await officialCourseDeckSeeds()).map((seed) => seed.id)
     await seedDatabase(prisma)
     const first = JSON.stringify(await officialDeckSnapshot(deckIds))
     await seedDatabase(prisma)
 
     expect(JSON.stringify(await officialDeckSnapshot(deckIds))).toBe(first)
-    expect(JSON.parse(first)).toHaveLength(10)
+    expect(JSON.parse(first)).toHaveLength(15)
   })
 })

@@ -64,6 +64,34 @@ describe('course assessment API', () => {
     expect(noPrivateAssessmentMaterial(response.json())).toBe(true)
   })
 
+  it('starts Checkpoint 3 directly with forty balanced, sanitized questions across all lessons and stages', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance, 'checkpoint-three-start')
+    await enroll(instance, learner.accessToken)
+
+    const response = await startCheckpoint(instance, learner.accessToken, randomUUID(), 'hsk1-checkpoint-03')
+
+    expect(response.statusCode, response.body).toBe(201)
+    expect(response.headers['cache-control']).toBe('private, no-store')
+    expect(response.json()).toMatchObject({
+      courseId, lessonId: null, checkpointId: 'hsk1-checkpoint-03', kind: 'CHECKPOINT', status: 'IN_PROGRESS',
+    })
+    const questions = response.json().questions as Array<{ lessonId: string; kind: string; audio?: Array<{ id: string; url: string }> }>
+    expect(questions).toHaveLength(40)
+    expect(questions.reduce<Record<string, number>>((counts, question) => {
+      counts[question.kind] = (counts[question.kind] ?? 0) + 1
+      return counts
+    }, {})).toEqual({ LISTENING: 10, READING: 10, VOCABULARY: 10, GRAMMAR: 10 })
+    const lessonIds = Array.from({ length: 15 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`)
+    expect(new Set(questions.map((question) => question.lessonId))).toEqual(new Set(lessonIds))
+    for (const lesson of lessonIds) expect(questions.filter((question) => question.lessonId === lesson).length).toBeGreaterThanOrEqual(2)
+    for (const stage of [lessonIds.slice(0, 5), lessonIds.slice(5, 10), lessonIds.slice(10)]) {
+      expect(questions.filter((question) => stage.includes(question.lessonId)).length).toBeGreaterThanOrEqual(10)
+    }
+    expect(questions.filter((question) => question.kind === 'LISTENING').every((question) => question.audio?.length === 1)).toBe(true)
+    expect(noPrivateAssessmentMaterial(response.json())).toBe(true)
+  })
+
   it('starts Checkpoint 1 directly from only Lessons 1-5 and hides answers', async () => {
     const instance = await app()
     const learner = await registerLearner(instance, 'checkpoint-start')
@@ -82,46 +110,51 @@ describe('course assessment API', () => {
     expect(noPrivateAssessmentMaterial(response.json())).toBe(true)
   })
 
-  it.each(['hsk1-checkpoint-01', 'hsk1-checkpoint-02'] as const)('keeps %s lifecycle idempotent, isolated, review-safe, and separate from lesson scores', async (checkpointId) => {
+  it.each(['hsk1-checkpoint-01', 'hsk1-checkpoint-02', 'hsk1-checkpoint-03'] as const)('keeps %s lifecycle idempotent, isolated, review-safe, and separate from lesson scores', async (checkpointId) => {
     const instance = await app()
-    const suffix = checkpointId.endsWith('02') ? 'two' : 'one'
+    const suffix = checkpointId.slice(-2)
     const owner = await registerLearner(instance, `checkpoint-${suffix}-lifecycle-owner`)
     const other = await registerLearner(instance, `checkpoint-${suffix}-lifecycle-other`)
     await enroll(instance, owner.accessToken)
     const progressBefore = await prisma.lessonProgress.findFirstOrThrow({ where: { userId: owner.id, courseId, lessonId } })
     await prisma.lessonProgress.update({ where: { id: progressBefore.id }, data: { latestScore: 33, bestScore: 33, attemptCount: 2 } })
-    let checkpointOneHistory: null | { attemptId: string; attemptSnapshot: string; studyHistorySnapshot: string } = null
-    if (checkpointId === 'hsk1-checkpoint-02') {
-      const checkpointOneStarted = await startCheckpoint(instance, owner.accessToken, randomUUID(), 'hsk1-checkpoint-01')
-      expect(checkpointOneStarted.statusCode, checkpointOneStarted.body).toBe(201)
-      const checkpointOneAttempt = checkpointOneStarted.json() as {
+    const earlierCheckpointHistories: Array<{ attemptId: string; attemptSnapshot: string; studyHistorySnapshot: string }> = []
+    const earlierCheckpointIds = checkpointId === 'hsk1-checkpoint-02'
+      ? ['hsk1-checkpoint-01']
+      : checkpointId === 'hsk1-checkpoint-03'
+        ? ['hsk1-checkpoint-01', 'hsk1-checkpoint-02']
+        : []
+    for (const earlierCheckpointId of earlierCheckpointIds) {
+      const earlierStarted = await startCheckpoint(instance, owner.accessToken, randomUUID(), earlierCheckpointId)
+      expect(earlierStarted.statusCode, earlierStarted.body).toBe(201)
+      const earlierAttempt = earlierStarted.json() as {
         attemptId: string; revision: number
         questions: Array<{ index: number; options: Array<{ id: string }> }>
       }
-      const checkpointOneStored = await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: checkpointOneAttempt.attemptId } })
-      const checkpointOnePrivateQuestions = checkpointOneStored.questionSnapshot as Array<{ correctOptionId: string }>
-      let checkpointOneRevision = checkpointOneAttempt.revision
-      for (const question of checkpointOneAttempt.questions) {
+      const earlierStored = await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: earlierAttempt.attemptId } })
+      const earlierPrivateQuestions = earlierStored.questionSnapshot as Array<{ correctOptionId: string }>
+      let earlierRevision = earlierAttempt.revision
+      for (const question of earlierAttempt.questions) {
         const answer = await instance.inject({
-          method: 'PUT', url: `/api/v1/course-assessments/${checkpointOneAttempt.attemptId}/answers/${question.index}`,
+          method: 'PUT', url: `/api/v1/course-assessments/${earlierAttempt.attemptId}/answers/${question.index}`,
           headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() },
-          payload: { expectedRevision: checkpointOneRevision, selectedOptionId: checkpointOnePrivateQuestions[question.index]!.correctOptionId },
+          payload: { expectedRevision: earlierRevision, selectedOptionId: earlierPrivateQuestions[question.index]!.correctOptionId },
         })
         expect(answer.statusCode, answer.body).toBe(200)
-        checkpointOneRevision = answer.json().revision as number
+        earlierRevision = answer.json().revision as number
       }
-      const checkpointOneSubmitted = await instance.inject({
-        method: 'POST', url: `/api/v1/course-assessments/${checkpointOneAttempt.attemptId}/submit`,
+      const earlierSubmitted = await instance.inject({
+        method: 'POST', url: `/api/v1/course-assessments/${earlierAttempt.attemptId}/submit`,
         headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() }, payload: {},
       })
-      expect(checkpointOneSubmitted.statusCode, checkpointOneSubmitted.body).toBe(200)
-      const checkpointOneAttemptSnapshot = await checkpointAttemptSnapshot(checkpointOneAttempt.attemptId)
-      expect(checkpointOneAttemptSnapshot).toMatchObject({ status: 'SUBMITTED', score: 100, resultSnapshot: expect.any(Object) })
-      checkpointOneHistory = {
-        attemptId: checkpointOneAttempt.attemptId,
-        attemptSnapshot: JSON.stringify(checkpointOneAttemptSnapshot),
-        studyHistorySnapshot: JSON.stringify(await assessmentStudyHistory(owner.id, checkpointOneAttempt.attemptId)),
-      }
+      expect(earlierSubmitted.statusCode, earlierSubmitted.body).toBe(200)
+      const earlierAttemptSnapshot = await checkpointAttemptSnapshot(earlierAttempt.attemptId)
+      expect(earlierAttemptSnapshot).toMatchObject({ status: 'SUBMITTED', score: 100, resultSnapshot: expect.any(Object) })
+      earlierCheckpointHistories.push({
+        attemptId: earlierAttempt.attemptId,
+        attemptSnapshot: JSON.stringify(earlierAttemptSnapshot),
+        studyHistorySnapshot: JSON.stringify(await assessmentStudyHistory(owner.id, earlierAttempt.attemptId)),
+      })
     }
 
     const startKey = randomUUID()
@@ -202,13 +235,14 @@ describe('course assessment API', () => {
     expect(withoutServerNow(retry.json())).toEqual(withoutServerNow(submitted.json()))
 
     expect(await prisma.reviewState.count({ where: { userId: owner.id, cardId: reviewQuestion.sourceCardId } })).toBe(1)
-    expect(await prisma.studyAttempt.count({ where: { userId: owner.id, mode: 'COURSE' } })).toBe(checkpointOneHistory ? 40 : 20)
+    const expectedStudyAttemptCount = earlierCheckpointHistories.length * 20 + (checkpointId === 'hsk1-checkpoint-03' ? 40 : 20)
+    expect(await prisma.studyAttempt.count({ where: { userId: owner.id, mode: 'COURSE' } })).toBe(expectedStudyAttemptCount)
     expect(await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).toMatchObject({ currentStreak: 1 })
     expect(await prisma.lessonProgress.findUniqueOrThrow({ where: { id: progressBefore.id } })).toMatchObject({ latestScore: 33, bestScore: 33, attemptCount: 2 })
     expect(await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: attempt.attemptId } })).toMatchObject({ kind: 'CHECKPOINT', checkpointId, lessonId: null })
-    if (checkpointOneHistory) {
-      expect(JSON.stringify(await checkpointAttemptSnapshot(checkpointOneHistory.attemptId))).toBe(checkpointOneHistory.attemptSnapshot)
-      expect(JSON.stringify(await assessmentStudyHistory(owner.id, checkpointOneHistory.attemptId))).toBe(checkpointOneHistory.studyHistorySnapshot)
+    for (const earlierCheckpointHistory of earlierCheckpointHistories) {
+      expect(JSON.stringify(await checkpointAttemptSnapshot(earlierCheckpointHistory.attemptId))).toBe(earlierCheckpointHistory.attemptSnapshot)
+      expect(JSON.stringify(await assessmentStudyHistory(owner.id, earlierCheckpointHistory.attemptId))).toBe(earlierCheckpointHistory.studyHistorySnapshot)
     }
 
     const foreign = await instance.inject({ method: 'GET', url: `/api/v1/course-assessments/${attempt.attemptId}/result`, headers: auth(other.accessToken) })
@@ -258,6 +292,8 @@ describe('course assessment API', () => {
     const started = await start(instance, owner.accessToken, startKey)
     expect(started.statusCode, started.body).toBe(201)
     expect(noPrivateAssessmentMaterial(started.json())).toBe(true)
+    expect(started.json().questions).toHaveLength(4)
+    expect(JSON.stringify(started.json())).not.toMatch(/checkpoint-question|checkpointQuestionBank/i)
     expect(started.json().questions[0]).toMatchObject({
       kind: 'LISTENING',
       audio: [
