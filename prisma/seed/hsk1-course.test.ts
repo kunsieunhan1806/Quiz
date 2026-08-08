@@ -4,17 +4,17 @@ import { resolve } from 'node:path'
 import { officialCourseDeckSeeds, officialLessonOneDeckSeed, validateOfficialLessonOneDeck } from './hsk1-course.js'
 
 describe('official Lesson 1 deck seed', () => {
-  it('projects the exact five registered course decks with canonical identities and vocabulary links', async () => {
+  it('projects the exact ten registered course decks with canonical identities and vocabulary links', async () => {
     const [course, seeds] = await Promise.all([
       loadCourse(resolve(import.meta.dirname, '../../content/courses'), 'hsk1'),
       officialCourseDeckSeeds(),
     ])
 
-    expect(seeds).toHaveLength(5)
-    expect(seeds.map((seed) => seed.cards.length)).toEqual([6, 4, 9, 10, 10])
-    expect(seeds.flatMap((seed) => seed.cards)).toHaveLength(39)
-    expect(new Set(seeds.map((seed) => seed.id)).size).toBe(5)
-    expect(new Set(seeds.flatMap((seed) => seed.cards.map((card) => card.id))).size).toBe(39)
+    expect(seeds).toHaveLength(10)
+    expect(seeds.map((seed) => seed.cards.length)).toEqual([6, 4, 9, 10, 10, 12, 12, 15, 14, 12])
+    expect(seeds.flatMap((seed) => seed.cards)).toHaveLength(104)
+    expect(new Set(seeds.map((seed) => seed.id)).size).toBe(10)
+    expect(new Set(seeds.flatMap((seed) => seed.cards.map((card) => card.id))).size).toBe(104)
 
     for (const [index, seed] of seeds.entries()) {
       const order = index + 1

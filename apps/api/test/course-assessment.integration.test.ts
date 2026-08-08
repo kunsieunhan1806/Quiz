@@ -38,12 +38,31 @@ describe('course assessment API', () => {
     })
   }
 
-  async function startCheckpoint(instance: Awaited<ReturnType<typeof buildApp>>, token: string, key = randomUUID()) {
+  async function startCheckpoint(instance: Awaited<ReturnType<typeof buildApp>>, token: string, key = randomUUID(), checkpointId = 'hsk1-checkpoint-01') {
     return instance.inject({
-      method: 'POST', url: `/api/v1/courses/${courseId}/checkpoints/hsk1-checkpoint-01/assessments`,
+      method: 'POST', url: `/api/v1/courses/${courseId}/checkpoints/${checkpointId}/assessments`,
       headers: { ...auth(token), 'idempotency-key': key }, payload: {},
     })
   }
+
+  it('starts Checkpoint 2 directly with only sanitized Lessons 1-10 questions', async () => {
+    const instance = await app()
+    const learner = await registerLearner(instance, 'checkpoint-two-start')
+    await enroll(instance, learner.accessToken)
+
+    const response = await startCheckpoint(instance, learner.accessToken, randomUUID(), 'hsk1-checkpoint-02')
+
+    expect(response.statusCode, response.body).toBe(201)
+    expect(response.headers['cache-control']).toBe('private, no-store')
+    expect(response.json()).toMatchObject({
+      courseId, lessonId: null, checkpointId: 'hsk1-checkpoint-02', kind: 'CHECKPOINT', status: 'IN_PROGRESS',
+    })
+    expect(response.json().questions).toHaveLength(20)
+    const lessons = response.json().questions.map((question: { lessonId: string }) => question.lessonId)
+    expect(lessons.every((id: string) => /^hsk1-lesson-(?:0[1-9]|10)$/.test(id))).toBe(true)
+    expect(lessons.filter((id: string) => /^hsk1-lesson-(?:0[6-9]|10)$/.test(id))).toHaveLength(15)
+    expect(noPrivateAssessmentMaterial(response.json())).toBe(true)
+  })
 
   it('starts Checkpoint 1 directly from only Lessons 1-5 and hides answers', async () => {
     const instance = await app()
@@ -63,18 +82,52 @@ describe('course assessment API', () => {
     expect(noPrivateAssessmentMaterial(response.json())).toBe(true)
   })
 
-  it('keeps checkpoint lifecycle idempotent, isolated, review-safe, and separate from lesson scores', async () => {
+  it.each(['hsk1-checkpoint-01', 'hsk1-checkpoint-02'] as const)('keeps %s lifecycle idempotent, isolated, review-safe, and separate from lesson scores', async (checkpointId) => {
     const instance = await app()
-    const owner = await registerLearner(instance, 'checkpoint-lifecycle-owner')
-    const other = await registerLearner(instance, 'checkpoint-lifecycle-other')
+    const suffix = checkpointId.endsWith('02') ? 'two' : 'one'
+    const owner = await registerLearner(instance, `checkpoint-${suffix}-lifecycle-owner`)
+    const other = await registerLearner(instance, `checkpoint-${suffix}-lifecycle-other`)
     await enroll(instance, owner.accessToken)
     const progressBefore = await prisma.lessonProgress.findFirstOrThrow({ where: { userId: owner.id, courseId, lessonId } })
     await prisma.lessonProgress.update({ where: { id: progressBefore.id }, data: { latestScore: 33, bestScore: 33, attemptCount: 2 } })
+    let checkpointOneHistory: null | { attemptId: string; attemptSnapshot: string; studyHistorySnapshot: string } = null
+    if (checkpointId === 'hsk1-checkpoint-02') {
+      const checkpointOneStarted = await startCheckpoint(instance, owner.accessToken, randomUUID(), 'hsk1-checkpoint-01')
+      expect(checkpointOneStarted.statusCode, checkpointOneStarted.body).toBe(201)
+      const checkpointOneAttempt = checkpointOneStarted.json() as {
+        attemptId: string; revision: number
+        questions: Array<{ index: number; options: Array<{ id: string }> }>
+      }
+      const checkpointOneStored = await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: checkpointOneAttempt.attemptId } })
+      const checkpointOnePrivateQuestions = checkpointOneStored.questionSnapshot as Array<{ correctOptionId: string }>
+      let checkpointOneRevision = checkpointOneAttempt.revision
+      for (const question of checkpointOneAttempt.questions) {
+        const answer = await instance.inject({
+          method: 'PUT', url: `/api/v1/course-assessments/${checkpointOneAttempt.attemptId}/answers/${question.index}`,
+          headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() },
+          payload: { expectedRevision: checkpointOneRevision, selectedOptionId: checkpointOnePrivateQuestions[question.index]!.correctOptionId },
+        })
+        expect(answer.statusCode, answer.body).toBe(200)
+        checkpointOneRevision = answer.json().revision as number
+      }
+      const checkpointOneSubmitted = await instance.inject({
+        method: 'POST', url: `/api/v1/course-assessments/${checkpointOneAttempt.attemptId}/submit`,
+        headers: { ...auth(owner.accessToken), 'idempotency-key': randomUUID() }, payload: {},
+      })
+      expect(checkpointOneSubmitted.statusCode, checkpointOneSubmitted.body).toBe(200)
+      const checkpointOneAttemptSnapshot = await checkpointAttemptSnapshot(checkpointOneAttempt.attemptId)
+      expect(checkpointOneAttemptSnapshot).toMatchObject({ status: 'SUBMITTED', score: 100, resultSnapshot: expect.any(Object) })
+      checkpointOneHistory = {
+        attemptId: checkpointOneAttempt.attemptId,
+        attemptSnapshot: JSON.stringify(checkpointOneAttemptSnapshot),
+        studyHistorySnapshot: JSON.stringify(await assessmentStudyHistory(owner.id, checkpointOneAttempt.attemptId)),
+      }
+    }
 
     const startKey = randomUUID()
-    const started = await startCheckpoint(instance, owner.accessToken, startKey)
+    const started = await startCheckpoint(instance, owner.accessToken, startKey, checkpointId)
     expect(started.statusCode, started.body).toBe(201)
-    const replayedStart = await startCheckpoint(instance, owner.accessToken, startKey)
+    const replayedStart = await startCheckpoint(instance, owner.accessToken, startKey, checkpointId)
     expect(replayedStart.statusCode, replayedStart.body).toBe(201)
     expect(withoutServerNow(replayedStart.json())).toEqual(withoutServerNow(started.json()))
     const changedStart = await start(instance, owner.accessToken, startKey)
@@ -149,10 +202,14 @@ describe('course assessment API', () => {
     expect(withoutServerNow(retry.json())).toEqual(withoutServerNow(submitted.json()))
 
     expect(await prisma.reviewState.count({ where: { userId: owner.id, cardId: reviewQuestion.sourceCardId } })).toBe(1)
-    expect(await prisma.studyAttempt.count({ where: { userId: owner.id, mode: 'COURSE' } })).toBe(20)
+    expect(await prisma.studyAttempt.count({ where: { userId: owner.id, mode: 'COURSE' } })).toBe(checkpointOneHistory ? 40 : 20)
     expect(await prisma.user.findUniqueOrThrow({ where: { id: owner.id } })).toMatchObject({ currentStreak: 1 })
     expect(await prisma.lessonProgress.findUniqueOrThrow({ where: { id: progressBefore.id } })).toMatchObject({ latestScore: 33, bestScore: 33, attemptCount: 2 })
-    expect(await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: attempt.attemptId } })).toMatchObject({ kind: 'CHECKPOINT', checkpointId: 'hsk1-checkpoint-01', lessonId: null })
+    expect(await prisma.courseAssessmentAttempt.findUniqueOrThrow({ where: { id: attempt.attemptId } })).toMatchObject({ kind: 'CHECKPOINT', checkpointId, lessonId: null })
+    if (checkpointOneHistory) {
+      expect(JSON.stringify(await checkpointAttemptSnapshot(checkpointOneHistory.attemptId))).toBe(checkpointOneHistory.attemptSnapshot)
+      expect(JSON.stringify(await assessmentStudyHistory(owner.id, checkpointOneHistory.attemptId))).toBe(checkpointOneHistory.studyHistorySnapshot)
+    }
 
     const foreign = await instance.inject({ method: 'GET', url: `/api/v1/course-assessments/${attempt.attemptId}/result`, headers: auth(other.accessToken) })
     expectError(foreign, 404, 'COURSE_ASSESSMENT_NOT_FOUND')
@@ -465,6 +522,26 @@ describe('course assessment API', () => {
     expect(withoutServerNow(replay.json())).toEqual(withoutServerNow(submitted.json()))
   })
 })
+
+async function checkpointAttemptSnapshot(attemptId: string) {
+  return prisma.courseAssessmentAttempt.findUniqueOrThrow({
+    where: { id: attemptId },
+    include: {
+      answers: { orderBy: { questionIndex: 'asc' } },
+      mutations: { orderBy: { id: 'asc' } },
+    },
+  })
+}
+
+async function assessmentStudyHistory(userId: string, attemptId: string) {
+  const attempts = await prisma.studyAttempt.findMany({
+    where: { userId, mode: 'COURSE' },
+    orderBy: { id: 'asc' },
+  })
+  return attempts.filter((attempt) => (
+    (attempt.metadata as { assessmentAttemptId?: string }).assessmentAttemptId === attemptId
+  ))
+}
 
 function courseWithQuestions(questionCount: number): CourseContentProvider {
   const questions = Array.from({ length: questionCount }, (_, index) => ({

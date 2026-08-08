@@ -310,6 +310,7 @@ function validateLesson(lesson: PrivateLesson, registration: CourseDocument['les
 function validateCheckpoint(
   checkpoint: PrivateCheckpoint,
   registration: CourseDocument['checkpoints'][number],
+  plannedLessons: Map<string, number>,
   lessons: PrivateLesson[],
   media: MediaManifest,
   ids: Set<string>,
@@ -326,10 +327,10 @@ function validateCheckpoint(
     errors.push(`checkpoint ${checkpoint.id} lesson scope must use canonical lesson order`)
   }
   const cumulativeLessonOrder = registration.order * 5
-  const cumulativeLessonIds = lessons
-    .filter((lesson) => lesson.order <= cumulativeLessonOrder)
-    .sort((left, right) => left.order - right.order)
-    .map((lesson) => lesson.id)
+  const cumulativeLessonIds = [...plannedLessons.entries()]
+    .filter(([, order]) => order <= cumulativeLessonOrder)
+    .sort(([, leftOrder], [, rightOrder]) => leftOrder - rightOrder)
+    .map(([lessonId]) => lessonId)
   if (JSON.stringify(checkpoint.lessonIds) !== JSON.stringify(cumulativeLessonIds)) {
     errors.push(`checkpoint ${checkpoint.id} must cover exactly the canonical lessons through order ${cumulativeLessonOrder}`)
   }
@@ -395,9 +396,16 @@ function validateCheckpoint(
   for (const kind of ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING']) {
     if (kindCounts.get(kind) !== 5) errors.push(`checkpoint ${checkpoint.id} must contain exactly 5 ${kind} questions`)
   }
-  for (const lessonId of checkpoint.lessonIds) {
+  const previousCheckpointLessonOrder = (registration.order - 1) * 5
+  const currentStageLessonIds = [...plannedLessons.entries()]
+    .filter(([, order]) => order > previousCheckpointLessonOrder && order <= cumulativeLessonOrder)
+    .sort(([, leftOrder], [, rightOrder]) => leftOrder - rightOrder)
+    .map(([lessonId]) => lessonId)
+  for (const lessonId of currentStageLessonIds) {
     if ((lessonCounts.get(lessonId) ?? 0) < 2) errors.push(`checkpoint ${checkpoint.id} lesson ${lessonId} must contribute at least two questions`)
   }
+  const currentStageQuestionCount = currentStageLessonIds.reduce((count, lessonId) => count + (lessonCounts.get(lessonId) ?? 0), 0)
+  if (currentStageQuestionCount < 12) errors.push(`checkpoint ${checkpoint.id} must contain at least 12 questions from its current five-lesson stage`)
 }
 
 function containsPrivateOrSourcePath(value: string) {
@@ -490,7 +498,7 @@ async function validateCourse(root: string, courseId: string, options: Validatio
     if (!checkpointPath) continue
     const parsed = await parseFile<PrivateCheckpoint>(checkpointPath.path, PrivateCheckpointSchema, `checkpoint ${checkpoint.id}`, errors)
     if (!parsed) continue
-    validateCheckpoint(parsed, checkpoint, lessons, media, ids, referencedMediaIds, errors)
+    validateCheckpoint(parsed, checkpoint, plannedLessons, lessons, media, ids, referencedMediaIds, errors)
     checkpoints.push(parsed)
   }
   for (const asset of media.assets) if (!referencedMediaIds.has(asset.id)) errors.push(`media asset ${asset.id} is not referenced by course content`)

@@ -109,9 +109,18 @@ describe('course content API', () => {
         description: 'Bài kiểm tra tích lũy cho năm bài HSK 1 đầu tiên.',
         lessonIds: ['hsk1-lesson-01', 'hsk1-lesson-02', 'hsk1-lesson-03', 'hsk1-lesson-04', 'hsk1-lesson-05'],
         questionCount: 20, kinds: ['LISTENING', 'READING', 'VOCABULARY', 'GRAMMAR'],
+      }, {
+        id: 'hsk1-checkpoint-02', order: 2,
       }],
     })
-    expect(detail.checkpoints[0]).not.toHaveProperty('questions')
+    expect(detail.checkpoints).toHaveLength(2)
+    expect(detail.checkpoints[1]).toMatchObject({
+      id: 'hsk1-checkpoint-02', order: 2,
+      lessonIds: Array.from({ length: 10 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`),
+      questionCount: 20,
+      kinds: ['LISTENING', 'VOCABULARY', 'GRAMMAR', 'READING'],
+    })
+    for (const checkpoint of detail.checkpoints) expect(checkpoint).not.toHaveProperty('questions')
     expect(detail.stages).toHaveLength(3)
     expect(detail.stages[0]).toMatchObject({ id: 'hsk1-foundations', order: 1 })
     expect(detail.stages[0]?.lessons).toEqual(expect.arrayContaining([

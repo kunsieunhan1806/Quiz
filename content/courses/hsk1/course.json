@@ -54,6 +54,7 @@
     { "id": "hsk1-lesson-10", "order": 10, "path": "lessons/10-wo-neng-zuo-zher-ma.json" }
   ],
   "checkpoints": [
-    { "id": "hsk1-checkpoint-01", "order": 1, "path": "checkpoints/checkpoint-01.json" }
+    { "id": "hsk1-checkpoint-01", "order": 1, "path": "checkpoints/checkpoint-01.json" },
+    { "id": "hsk1-checkpoint-02", "order": 2, "path": "checkpoints/checkpoint-02.json" }
   ]
 }

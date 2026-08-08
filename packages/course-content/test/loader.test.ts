@@ -90,6 +90,58 @@ async function writeCheckpointFixture(root: string, mutate?: (checkpoint: Record
   return checkpointPath
 }
 
+async function writeCheckpointTwoWithMissingLessonFixture(root: string) {
+  const checkpointOnePath = await writeCheckpointFixture(root)
+  const courseRoot = join(root, 'hsk1')
+  const coursePath = join(courseRoot, 'course.json')
+  const lessonOnePath = join(courseRoot, 'lessons', '01-ni-hao.json')
+  const course = JSON.parse(await readFile(coursePath, 'utf8')) as {
+    stages: Array<{ id: string; order: number; titleVi: string; lessons: Array<Record<string, unknown>> }>
+    lessons: Array<Record<string, unknown>>
+    checkpoints: Array<Record<string, unknown>>
+  }
+  const lessonOne = JSON.parse(await readFile(lessonOnePath, 'utf8')) as Record<string, unknown>
+  const plannedLessons = Array.from({ length: 10 }, (_, index) => {
+    const order = index + 1
+    const id = `hsk1-lesson-${String(order).padStart(2, '0')}`
+    return { id, order, titleZh: `Lesson ${order}`, titleVi: `Lesson ${order}` }
+  })
+  course.stages = [{ id: 'stage-two-fixture', order: 1, titleVi: 'Fixture', lessons: plannedLessons }]
+  course.lessons = plannedLessons
+    .filter((lesson) => lesson.order !== 6)
+    .map((lesson) => ({ id: lesson.id, order: lesson.order, path: `lessons/${String(lesson.order).padStart(2, '0')}-fixture.json` }))
+  course.lessons[0]!.path = 'lessons/01-ni-hao.json'
+  course.checkpoints = [{ id: 'hsk1-checkpoint-02', order: 2, path: 'checkpoints/checkpoint-02.json' }]
+  await writeJson(coursePath, course)
+
+  for (const lesson of plannedLessons.slice(1).filter((candidate) => candidate.order !== 6)) {
+    const cloned = JSON.parse(JSON.stringify(lessonOne)
+      .replaceAll('hsk1-lesson-01', lesson.id as string)
+      .replaceAll('hsk1-deck-01', `hsk1-deck-${String(lesson.order).padStart(2, '0')}`)) as Record<string, unknown>
+    cloned.order = lesson.order
+    await writeJson(join(courseRoot, 'lessons', `${String(lesson.order).padStart(2, '0')}-fixture.json`), cloned)
+  }
+
+  const checkpoint = JSON.parse((await readFile(checkpointOnePath, 'utf8'))
+    .replaceAll('hsk1-checkpoint-01', 'hsk1-checkpoint-02')) as {
+      id: string; order: number; lessonIds: string[]
+      questions: Array<{ lessonId: string; sourceQuestionId: string; sourceCardId: string | null }>
+    }
+  checkpoint.order = 2
+  checkpoint.lessonIds = plannedLessons.filter((lesson) => lesson.order !== 6).map((lesson) => lesson.id)
+  const questionLessonOrders = [1, 6, 7, 8, 9, 2, 6, 7, 8, 10, 3, 6, 7, 9, 10, 4, 5, 8, 9, 10]
+  for (const [index, question] of checkpoint.questions.entries()) {
+    const order = questionLessonOrders[index] === 6 ? 7 : questionLessonOrders[index]!
+    const lessonId = `hsk1-lesson-${String(order).padStart(2, '0')}`
+    question.lessonId = lessonId
+    question.sourceQuestionId = question.sourceQuestionId.replace('hsk1-lesson-01', lessonId)
+    question.sourceCardId = `${lessonId}-card-01`
+  }
+  const checkpointTwoPath = join(courseRoot, 'checkpoints', 'checkpoint-02.json')
+  await writeJson(checkpointTwoPath, checkpoint)
+  return checkpointTwoPath
+}
+
 async function createFixture({ invalid = false, corruptRuntime = false, checkpointPath, documentCourseId = 'hsk1', publicRuntime = true, configuredRuntimePath }: { invalid?: boolean; corruptRuntime?: boolean; checkpointPath?: string; documentCourseId?: string; publicRuntime?: boolean; configuredRuntimePath?: string } = {}) {
   const workspace = await mkdtemp(join(tmpdir(), 'hanzi-course-content-'))
   fixtureRoots.push(workspace)
@@ -261,14 +313,14 @@ describe('course content loader', () => {
     expect(course).not.toHaveProperty('aggregateSha256')
   })
 
-  it('loads the production Checkpoint 1 with exact cumulative scope and scored-kind distribution', async () => {
+  it('loads both production checkpoints with exact cumulative scope and scored-kind distribution', async () => {
     const course = await loadCourse(join(import.meta.dirname, '../../../content/courses'), 'hsk1')
     const checkpoint = course.checkpoints[0] as unknown as {
       id: string; order: number; lessonIds: string[]
       questions: Array<{ id: string; lessonId: string; kind: string }>
     }
 
-    expect(course.checkpoints).toHaveLength(1)
+    expect(course.checkpoints).toHaveLength(2)
     expect(checkpoint).toMatchObject({
       id: 'hsk1-checkpoint-01', order: 1,
       lessonIds: ['hsk1-lesson-01', 'hsk1-lesson-02', 'hsk1-lesson-03', 'hsk1-lesson-04', 'hsk1-lesson-05'],
@@ -281,6 +333,22 @@ describe('course content loader', () => {
     expect(new Set(checkpoint.questions.map((question) => question.lessonId))).toEqual(new Set(checkpoint.lessonIds))
     for (const lessonId of checkpoint.lessonIds) {
       expect(checkpoint.questions.filter((question) => question.lessonId === lessonId).length).toBeGreaterThanOrEqual(2)
+    }
+
+    const checkpointTwo = course.checkpoints[1] as unknown as typeof checkpoint
+    expect(checkpointTwo).toMatchObject({
+      id: 'hsk1-checkpoint-02', order: 2,
+      lessonIds: Array.from({ length: 10 }, (_, index) => `hsk1-lesson-${String(index + 1).padStart(2, '0')}`),
+    })
+    expect(checkpointTwo.questions).toHaveLength(20)
+    expect(checkpointTwo.questions.reduce<Record<string, number>>((counts, question) => {
+      counts[question.kind] = (counts[question.kind] ?? 0) + 1
+      return counts
+    }, {})).toEqual({ LISTENING: 5, VOCABULARY: 5, GRAMMAR: 5, READING: 5 })
+    const currentStageLessonIds = new Set(Array.from({ length: 5 }, (_, index) => `hsk1-lesson-${String(index + 6).padStart(2, '0')}`))
+    expect(checkpointTwo.questions.filter((question) => currentStageLessonIds.has(question.lessonId))).toHaveLength(15)
+    for (const lessonId of currentStageLessonIds) {
+      expect(checkpointTwo.questions.filter((question) => question.lessonId === lessonId).length).toBeGreaterThanOrEqual(2)
     }
   })
 
@@ -318,6 +386,13 @@ describe('course content loader', () => {
       delete questions[0]!.audioAssetIds
     })
     await expect(loadCourse(distributionRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-01 must contain exactly 5 LISTENING questions/i)
+  })
+
+  it('fails closed when Checkpoint 2 omits a required planned stage-two lesson', async () => {
+    const fixtureRoot = await createFixture()
+    await writeCheckpointTwoWithMissingLessonFixture(fixtureRoot)
+
+    await expect(loadCourse(fixtureRoot, 'hsk1')).rejects.toThrow(/checkpoint hsk1-checkpoint-02 must cover exactly the canonical lessons through order 10/i)
   })
 
   it('rejects a registered lesson outside Checkpoint 1 cumulative scope even when every reference resolves', async () => {

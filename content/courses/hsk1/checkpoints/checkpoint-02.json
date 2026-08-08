@@ -1,0 +1,517 @@
+{
+  "id": "hsk1-checkpoint-02",
+  "version": 1,
+  "order": 2,
+  "titleVi": "Checkpoint 2: Bài 1-10",
+  "description": "Bài kiểm tra tích lũy cho mười bài HSK 1 đầu tiên, trọng tâm Bài 6-10.",
+  "lessonIds": [
+    "hsk1-lesson-01",
+    "hsk1-lesson-02",
+    "hsk1-lesson-03",
+    "hsk1-lesson-04",
+    "hsk1-lesson-05",
+    "hsk1-lesson-06",
+    "hsk1-lesson-07",
+    "hsk1-lesson-08",
+    "hsk1-lesson-09",
+    "hsk1-lesson-10"
+  ],
+  "questions": [
+    {
+      "id": "hsk1-checkpoint-02-question-01",
+      "lessonId": "hsk1-lesson-01",
+      "sourceQuestionId": "hsk1-lesson-01-question-listening",
+      "kind": "LISTENING",
+      "prompt": "Nghe lời chào lịch sự rồi chọn câu bạn nghe được.",
+      "audioAssetIds": [
+        "hsk1-audio-workbook-01-04",
+        "hsk1-audio-workbook-01-05"
+      ],
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-01-option-a",
+          "text": "您好！"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-01-option-b",
+          "text": "你们好！"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-01-option-c",
+          "text": "没关系！"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-01-option-a",
+      "explanation": "您好 dùng để chào một người theo cách lịch sự.",
+      "sourceCardId": "10000000-0000-4000-8201-000000000003"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-02",
+      "lessonId": "hsk1-lesson-06",
+      "sourceQuestionId": "hsk1-lesson-06-question-listening",
+      "kind": "LISTENING",
+      "prompt": "Nghe phần luyện nghe rồi chọn người biết nói tiếng Trung trong câu hỏi về gia đình.",
+      "audioAssetIds": [
+        "hsk1-audio-workbook-06-01"
+      ],
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-02-option-a",
+          "text": "妈妈"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-02-option-b",
+          "text": "朋友"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-02-option-c",
+          "text": "老师"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-02-option-a",
+      "explanation": "Đoạn nghe trả lời 我妈妈会说汉语。",
+      "sourceCardId": "10000000-0000-4000-8206-000000000003"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-03",
+      "lessonId": "hsk1-lesson-07",
+      "sourceQuestionId": "hsk1-lesson-07-question-listening",
+      "kind": "LISTENING",
+      "prompt": "Nghe phần luyện nghe rồi chọn ngày được trả lời cho câu 今天是几月几号？",
+      "audioAssetIds": [
+        "hsk1-audio-workbook-07-01"
+      ],
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-03-option-a",
+          "text": "9月12号"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-03-option-b",
+          "text": "8月20号"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-03-option-c",
+          "text": "1月22号"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-03-option-a",
+      "explanation": "Đoạn hội thoại trả lời 今天是9月12号。",
+      "sourceCardId": "10000000-0000-4000-8207-000000000005"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-04",
+      "lessonId": "hsk1-lesson-08",
+      "sourceQuestionId": "hsk1-lesson-08-question-listening",
+      "kind": "LISTENING",
+      "prompt": "Nghe phần luyện nghe rồi chọn giá của cái cốc trong hội thoại.",
+      "audioAssetIds": [
+        "hsk1-audio-workbook-08-01"
+      ],
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-04-option-a",
+          "text": "38块"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-04-option-b",
+          "text": "28块"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-04-option-c",
+          "text": "18块"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-04-option-a",
+      "explanation": "Người bán trả lời 三十八块。",
+      "sourceCardId": "10000000-0000-4000-8208-000000000014"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-05",
+      "lessonId": "hsk1-lesson-09",
+      "sourceQuestionId": "hsk1-lesson-09-question-listening",
+      "kind": "LISTENING",
+      "prompt": "Nghe phần luyện nghe rồi chọn vị trí của con mèo trong hội thoại.",
+      "audioAssetIds": [
+        "hsk1-audio-workbook-09-01"
+      ],
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-05-option-a",
+          "text": "椅子下面"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-05-option-b",
+          "text": "椅子上面"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-05-option-c",
+          "text": "医院"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-05-option-a",
+      "explanation": "Câu trả lời trong đoạn nghe là 在椅子下面。",
+      "sourceCardId": "10000000-0000-4000-8209-000000000007"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-06",
+      "lessonId": "hsk1-lesson-02",
+      "sourceQuestionId": "hsk1-lesson-02-question-vocabulary",
+      "kind": "VOCABULARY",
+      "prompt": "Từ nào nghĩa là “cảm ơn”?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-06-option-a",
+          "text": "谢谢"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-06-option-b",
+          "text": "再见"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-06-option-c",
+          "text": "不"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-06-option-a",
+      "explanation": "谢谢 có nghĩa là cảm ơn.",
+      "sourceCardId": "10000000-0000-4000-8202-000000000001"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-07",
+      "lessonId": "hsk1-lesson-06",
+      "sourceQuestionId": "hsk1-lesson-06-question-vocabulary",
+      "kind": "VOCABULARY",
+      "prompt": "Từ nào có nghĩa là “ngon”?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-07-option-a",
+          "text": "好吃"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-07-option-b",
+          "text": "汉字"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-07-option-c",
+          "text": "怎么"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-07-option-a",
+      "explanation": "好吃 dùng để nhận xét món ăn ngon.",
+      "sourceCardId": "10000000-0000-4000-8206-000000000006"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-08",
+      "lessonId": "hsk1-lesson-07",
+      "sourceQuestionId": "hsk1-lesson-07-question-vocabulary",
+      "kind": "VOCABULARY",
+      "prompt": "Từ nào có nghĩa là “hôm qua”?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-08-option-a",
+          "text": "昨天"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-08-option-b",
+          "text": "今天"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-08-option-c",
+          "text": "明天"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-08-option-a",
+      "explanation": "昨天 là hôm qua.",
+      "sourceCardId": "10000000-0000-4000-8207-000000000007"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-09",
+      "lessonId": "hsk1-lesson-08",
+      "sourceQuestionId": "hsk1-lesson-08-question-vocabulary",
+      "kind": "VOCABULARY",
+      "prompt": "Từ nào dùng để hỏi “bao nhiêu”?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-09-option-a",
+          "text": "多少"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-09-option-b",
+          "text": "什么"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-09-option-c",
+          "text": "怎么"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-09-option-a",
+      "explanation": "多少 dùng để hỏi số lượng hoặc kết hợp với 钱 để hỏi giá.",
+      "sourceCardId": "10000000-0000-4000-8208-000000000012"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-10",
+      "lessonId": "hsk1-lesson-10",
+      "sourceQuestionId": "hsk1-lesson-10-question-vocabulary",
+      "kind": "VOCABULARY",
+      "prompt": "Lượng từ nào dùng cho sách trong 一本书?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-10-option-a",
+          "text": "本"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-10-option-b",
+          "text": "个"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-10-option-c",
+          "text": "口"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-10-option-a",
+      "explanation": "本 là lượng từ cho sách.",
+      "sourceCardId": "10000000-0000-4000-8210-000000000005"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-11",
+      "lessonId": "hsk1-lesson-03",
+      "sourceQuestionId": "hsk1-lesson-03-question-grammar",
+      "kind": "GRAMMAR",
+      "prompt": "Muốn đổi 你是老师 thành câu hỏi có-không, cần thêm gì?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-11-option-a",
+          "text": "吗 ở cuối câu"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-11-option-b",
+          "text": "什么 ở đầu câu"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-11-option-c",
+          "text": "不 sau 老师"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-11-option-a",
+      "explanation": "你是老师吗？ là câu hỏi có-không với trợ từ 吗 ở cuối.",
+      "sourceCardId": "10000000-0000-4000-8203-000000000007"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-12",
+      "lessonId": "hsk1-lesson-06",
+      "sourceQuestionId": "hsk1-lesson-06-question-grammar",
+      "kind": "GRAMMAR",
+      "prompt": "Chọn câu phủ định đúng của 我会做中国菜。",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-12-option-a",
+          "text": "我不会做中国菜。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-12-option-b",
+          "text": "我会不做中国菜。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-12-option-c",
+          "text": "我不做会中国菜。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-12-option-a",
+      "explanation": "Phủ định của 会 là 不会, đứng trước động từ 做.",
+      "sourceCardId": "10000000-0000-4000-8206-000000000001"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-13",
+      "lessonId": "hsk1-lesson-07",
+      "sourceQuestionId": "hsk1-lesson-07-question-grammar",
+      "kind": "GRAMMAR",
+      "prompt": "Câu nào dùng chuỗi động từ để nói mục đích đến trường?",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-13-option-a",
+          "text": "我去学校看书。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-13-option-b",
+          "text": "今天星期三。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-13-option-c",
+          "text": "明天是9月2号。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-13-option-a",
+      "explanation": "去学校 nêu nơi đến, 看书 nêu mục đích.",
+      "sourceCardId": "10000000-0000-4000-8207-000000000011"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-14",
+      "lessonId": "hsk1-lesson-09",
+      "sourceQuestionId": "hsk1-lesson-09-question-grammar",
+      "kind": "GRAMMAR",
+      "prompt": "Câu nào hỏi đúng “Bạn làm việc ở đâu?”",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-14-option-a",
+          "text": "你在哪儿工作？"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-14-option-b",
+          "text": "你工作在哪儿吗？"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-14-option-c",
+          "text": "哪儿你在工作？"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-14-option-a",
+      "explanation": "在 + 哪儿 đứng trước động từ 工作.",
+      "sourceCardId": "10000000-0000-4000-8209-000000000009"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-15",
+      "lessonId": "hsk1-lesson-10",
+      "sourceQuestionId": "hsk1-lesson-10-question-grammar",
+      "kind": "GRAMMAR",
+      "prompt": "Chọn câu đúng để nói trên bàn có một máy tính và một quyển sách.",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-15-option-a",
+          "text": "桌子上有一个电脑和一本书。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-15-option-b",
+          "text": "桌子上在一个电脑和一本书。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-15-option-c",
+          "text": "桌子上没有一个电脑和一本书吗。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-15-option-a",
+      "explanation": "Nơi chốn + 有 + người/vật là mẫu câu tồn tại.",
+      "sourceCardId": "10000000-0000-4000-8210-000000000004"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-16",
+      "lessonId": "hsk1-lesson-04",
+      "sourceQuestionId": "hsk1-lesson-04-question-reading",
+      "kind": "READING",
+      "prompt": "Chọn câu hỏi có nghĩa “Bạn là người nước nào?”",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-16-option-a",
+          "text": "你是哪国人？"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-16-option-b",
+          "text": "她是谁？"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-16-option-c",
+          "text": "你呢？"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-16-option-a",
+      "explanation": "哪国 hỏi quốc gia hoặc quốc tịch.",
+      "sourceCardId": "10000000-0000-4000-8204-000000000005"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-17",
+      "lessonId": "hsk1-lesson-05",
+      "sourceQuestionId": "hsk1-lesson-05-question-reading",
+      "kind": "READING",
+      "prompt": "Chọn câu phù hợp với nghĩa “Con gái cô ấy năm nay hai mươi tuổi.”",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-17-option-a",
+          "text": "她女儿今年二十岁。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-17-option-b",
+          "text": "她今年五十岁了。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-17-option-c",
+          "text": "我家有三口人。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-17-option-a",
+      "explanation": "Đây là câu kết của hội thoại thứ ba và là tiêu đề bài.",
+      "sourceCardId": "10000000-0000-4000-8205-000000000004"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-18",
+      "lessonId": "hsk1-lesson-08",
+      "sourceQuestionId": "hsk1-lesson-08-question-reading",
+      "kind": "READING",
+      "prompt": "Chọn câu có nghĩa “Tôi muốn mua một cái cốc.”",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-18-option-a",
+          "text": "我想买一个杯子。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-18-option-b",
+          "text": "我想喝茶。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-18-option-c",
+          "text": "我想吃米饭。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-18-option-a",
+      "explanation": "买 là mua, 一个杯子 là một cái cốc.",
+      "sourceCardId": "10000000-0000-4000-8208-000000000010"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-19",
+      "lessonId": "hsk1-lesson-09",
+      "sourceQuestionId": "hsk1-lesson-09-question-reading",
+      "kind": "READING",
+      "prompt": "Chọn câu có nghĩa “Con trai tôi làm việc ở bệnh viện.”",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-19-option-a",
+          "text": "我儿子在医院工作。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-19-option-b",
+          "text": "我在学校工作。"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-19-option-c",
+          "text": "我爸爸不在家。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-19-option-a",
+      "explanation": "儿子 là con trai và 在医院工作 là làm việc ở bệnh viện.",
+      "sourceCardId": "10000000-0000-4000-8209-000000000011"
+    },
+    {
+      "id": "hsk1-checkpoint-02-question-20",
+      "lessonId": "hsk1-lesson-10",
+      "sourceQuestionId": "hsk1-lesson-10-question-reading",
+      "kind": "READING",
+      "prompt": "Chọn câu có nghĩa “Tôi có thể ngồi đây không?”",
+      "options": [
+        {
+          "id": "hsk1-checkpoint-02-question-20-option-a",
+          "text": "我能坐这儿吗？"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-20-option-b",
+          "text": "这儿有人吗？"
+        },
+        {
+          "id": "hsk1-checkpoint-02-question-20-option-c",
+          "text": "请坐。"
+        }
+      ],
+      "correctOptionId": "hsk1-checkpoint-02-question-20-option-a",
+      "explanation": "能 + 坐 hỏi khả năng hoặc sự cho phép ngồi.",
+      "sourceCardId": "10000000-0000-4000-8210-000000000011"
+    }
+  ]
+}

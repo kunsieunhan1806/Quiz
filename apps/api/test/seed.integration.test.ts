@@ -73,7 +73,7 @@ describe('seedDatabase', () => {
       include: { cards: true },
     })
 
-    expect(decks).toHaveLength(6)
+    expect(decks).toHaveLength(11)
     const starter = decks.find((deck) => deck.id === '00000000-0000-4000-8000-000000000001')
     expect(starter).toMatchObject({
       visibility: 'PUBLIC',
@@ -235,19 +235,19 @@ describe('seedDatabase', () => {
   })
 
   it('rolls back all starter and lesson writes when a user deck owns the final lesson identity', async () => {
-    const lessonFive = (await officialCourseDeckSeeds())[4]!
+    const lessonTen = (await officialCourseDeckSeeds())[9]!
     const user = await prisma.user.create({ data: {
       id: '10000000-0000-4000-8000-000000000105', email: 'last-lesson-owner@example.test', passwordHash: 'hash', displayName: 'Last lesson owner',
     } })
     await prisma.deck.create({ data: {
-      id: lessonFive.id, ownerId: user.id, title: 'Private last lesson', visibility: 'PRIVATE', tags: ['private'],
+      id: lessonTen.id, ownerId: user.id, title: 'Private last lesson', visibility: 'PRIVATE', tags: ['private'],
     } })
 
     await expect(seedDatabase(prisma)).rejects.toThrow(/already belongs to another owner/i)
 
     await expect(prisma.deck.findUnique({ where: { id: STARTER_DECK_ID } })).resolves.toBeNull()
     await expect(prisma.deck.findUnique({ where: { id: LESSON_ONE_DECK_ID } })).resolves.toBeNull()
-    await expect(prisma.deck.findUniqueOrThrow({ where: { id: lessonFive.id } })).resolves.toMatchObject({ ownerId: user.id, title: 'Private last lesson' })
+    await expect(prisma.deck.findUniqueOrThrow({ where: { id: lessonTen.id } })).resolves.toMatchObject({ ownerId: user.id, title: 'Private last lesson' })
   })
 
   it('rolls back all seed writes when a user card owns a Lesson 2 fixed card identity', async () => {
@@ -300,26 +300,26 @@ describe('seedDatabase', () => {
     await expect(prisma.card.findUniqueOrThrow({ where: { id: '10000000-0000-4000-8204-000000000100' } })).resolves.toMatchObject({ deckId: userDeck.id })
   })
 
-  it('normalizes Lesson 5 cards from both signed 32-bit position extremes', async () => {
-    const lessonFive = (await officialCourseDeckSeeds())[4]!
+  it('normalizes Lesson 10 cards from both signed 32-bit position extremes', async () => {
+    const lessonTen = (await officialCourseDeckSeeds())[9]!
     await seedDatabase(prisma)
-    await prisma.card.update({ where: { id: lessonFive.cards[0]!.id }, data: { position: 2_147_483_647 } })
+    await prisma.card.update({ where: { id: lessonTen.cards[0]!.id }, data: { position: 2_147_483_647 } })
     await prisma.card.create({ data: {
-      id: '10000000-0000-4000-8205-000000000099', deckId: lessonFive.id, hanzi: '旧', pinyin: 'jiù', meaningVi: 'cũ', position: -2_147_483_648,
+      id: '10000000-0000-4000-8210-000000000099', deckId: lessonTen.id, hanzi: '旧', pinyin: 'jiù', meaningVi: 'cũ', position: -2_147_483_648,
     } })
 
     await seedDatabase(prisma)
 
     const deck = await prisma.deck.findUniqueOrThrow({
-      where: { id: lessonFive.id }, include: { cards: { orderBy: { position: 'asc' } } },
+      where: { id: lessonTen.id }, include: { cards: { orderBy: { position: 'asc' } } },
     })
-    expect(deck.cards.map((card) => card.id)).toEqual(lessonFive.cards.map((card) => card.id))
-    expect(deck.cards.map((card) => card.position)).toEqual(lessonFive.cards.map((_, index) => index + 1))
-    await expect(prisma.card.findUnique({ where: { id: '10000000-0000-4000-8205-000000000099' } })).resolves.toBeNull()
+    expect(deck.cards.map((card) => card.id)).toEqual(lessonTen.cards.map((card) => card.id))
+    expect(deck.cards.map((card) => card.position)).toEqual(lessonTen.cards.map((_, index) => index + 1))
+    await expect(prisma.card.findUnique({ where: { id: '10000000-0000-4000-8210-000000000099' } })).resolves.toBeNull()
   })
 
-  it('fails closed instead of taking over a Lesson 5 deck inserted after preflight', async () => {
-    const lessonFive = (await officialCourseDeckSeeds())[4]!
+  it('fails closed instead of taking over a Lesson 10 deck inserted after preflight', async () => {
+    const lessonTen = (await officialCourseDeckSeeds())[9]!
     const user = await prisma.user.create({ data: {
       id: '10000000-0000-4000-8000-000000000108', email: 'race-owner@example.test', passwordHash: 'hash', displayName: 'Race owner',
     } })
@@ -351,12 +351,12 @@ describe('seedDatabase', () => {
       await waitForSeedAfterPreflight(control)
       await racer.query(
         'INSERT INTO "Deck" ("id", "ownerId", "title", "createdAt", "updatedAt") VALUES ($1, $2, $3, NOW(), NOW())',
-        [lessonFive.id, user.id, 'Race-owned Lesson 5'],
+        [lessonTen.id, user.id, 'Race-owned Lesson 10'],
       )
 
       await expect(seed).rejects.toThrow()
-      await expect(prisma.deck.findUniqueOrThrow({ where: { id: lessonFive.id } })).resolves.toMatchObject({
-        ownerId: user.id, title: 'Race-owned Lesson 5', isOfficialSeed: false,
+      await expect(prisma.deck.findUniqueOrThrow({ where: { id: lessonTen.id } })).resolves.toMatchObject({
+        ownerId: user.id, title: 'Race-owned Lesson 10', isOfficialSeed: false,
       })
       await expect(prisma.deck.findUnique({ where: { id: STARTER_DECK_ID } })).resolves.toBeNull()
     } finally {
